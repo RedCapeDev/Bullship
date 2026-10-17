@@ -1,0 +1,8 @@
+bullship
+*.db*
+web/node_modules
+web/dist/*
+!web/dist/.gitkeep
+.omc
+.claude
+
