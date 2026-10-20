@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"net/http"
 	"sort"
 )
 
@@ -97,4 +98,32 @@ func (s *Store) DeleteProject(ctx context.Context, key string) error {
 	}
 	delete(s.projects, key)
 	return nil
+}
+
+func registerProjectRoutes(mux *http.ServeMux, st *Store) {
+	mux.HandleFunc("GET /api/projects", func(w http.ResponseWriter, r *http.Request) {
+		reply(w, st.Projects(), nil)
+	})
+	mux.HandleFunc("PUT /api/projects/{project}", func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Name        string `json:"name"`
+			Description string `json:"description"`
+		}
+		if err := decode(w, r, &body); err != nil {
+			reply(w, nil, err)
+			return
+		}
+		p := Project{Key: r.PathValue("project"), Name: body.Name, Description: body.Description}
+		if p.Name == "" {
+			p.Name = p.Key
+		}
+		if err := st.PutProject(r.Context(), p); err != nil {
+			reply(w, nil, err)
+			return
+		}
+		reply(w, p, nil)
+	})
+	mux.HandleFunc("DELETE /api/projects/{project}", func(w http.ResponseWriter, r *http.Request) {
+		reply(w, map[string]bool{"ok": true}, st.DeleteProject(r.Context(), r.PathValue("project")))
+	})
 }

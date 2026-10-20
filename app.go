@@ -33,6 +33,7 @@ func (a *App) Handler() http.Handler {
 	mux := http.NewServeMux()
 	a.flagRoutes(mux)
 	a.envRoutes(mux)
+	registerProjectRoutes(mux, a.store)
 	mux.HandleFunc("GET /api/environments/{env}/stream", streamHandler(a.store, streamHeartbeat))
 	dist, _ := fs.Sub(webFS, "web/dist")
 	mux.Handle("/", http.FileServerFS(dist))

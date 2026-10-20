@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -112,5 +113,61 @@ func TestProjectsSurviveReopen(t *testing.T) {
 	}
 	if ps := app.store.Projects(); len(ps) != 2 || ps[1].Name != "Web" {
 		t.Fatalf("projects after reopen: %+v", ps)
+	}
+}
+
+func TestProjectRoutes(t *testing.T) {
+	_, srv := newTestApp(t)
+	if c, b := do(t, srv, "GET", "/api/projects", ""); c != 200 || b != `[{"key":"default","name":"Default","description":""}]`+"\n" {
+		t.Fatalf("%d %q", c, b)
+	}
+	if c, _ := do(t, srv, "PUT", "/api/projects/web", `{"name":"Web","description":"site"}`); c != 200 {
+		t.Fatal(c)
+	}
+	if c, _ := do(t, srv, "PUT", "/api/projects/BAD", `{}`); c != 400 {
+		t.Fatal(c)
+	}
+	put(t, srv, "/api/flags/f", `{"description":"d","project":"web"}`)
+	if c, _ := do(t, srv, "DELETE", "/api/projects/web", ""); c != 409 {
+		t.Fatalf("non-empty delete = %d", c)
+	}
+	if c, _ := do(t, srv, "DELETE", "/api/projects/default", ""); c != 409 {
+		t.Fatalf("default delete = %d", c)
+	}
+	if c, _ := do(t, srv, "DELETE", "/api/projects/nope", ""); c != 404 {
+		t.Fatal(c)
+	}
+	do(t, srv, "DELETE", "/api/flags/f", "")
+	if c, _ := do(t, srv, "DELETE", "/api/projects/web", ""); c != 200 {
+		t.Fatal(c)
+	}
+}
+
+func TestPutFlagProjectCodes(t *testing.T) {
+	_, srv := newTestApp(t)
+	if c, _ := do(t, srv, "PUT", "/api/flags/f", `{"project":"nope"}`); c != 404 {
+		t.Fatalf("unknown project = %d", c)
+	}
+	if c, b := do(t, srv, "PUT", "/api/flags/f", `{"description":"d"}`); c != 200 || !strings.Contains(b, `"project":"default"`) {
+		t.Fatalf("%d %q", c, b)
+	}
+}
+
+func TestFlagsFilterErrors(t *testing.T) {
+	_, srv := newTestApp(t)
+	put(t, srv, "/api/projects/web", `{}`)
+	put(t, srv, "/api/flags/a", `{}`)
+	put(t, srv, "/api/flags/b", `{"project":"web"}`)
+	if c, b := do(t, srv, "GET", "/api/flags?project=web", ""); c != 200 || !strings.Contains(b, `"key":"b"`) || strings.Contains(b, `"key":"a"`) {
+		t.Fatalf("%d %q", c, b)
+	}
+	if c, b := do(t, srv, "GET", "/api/flags", ""); c != 200 || !strings.Contains(b, `"key":"a"`) || !strings.Contains(b, `"key":"b"`) {
+		t.Fatalf("all: %d %q", c, b)
+	}
+	if c, _ := do(t, srv, "GET", "/api/flags?project=nope", ""); c != 404 {
+		t.Fatalf("unknown = %d", c)
+	}
+	if c, _ := do(t, srv, "GET", "/api/flags?project=Bad%20Key", ""); c != 400 {
+		t.Fatalf("malformed = %d", c)
 	}
 }
