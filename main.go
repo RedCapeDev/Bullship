@@ -98,15 +98,6 @@ func (s *Store) Delete(key string) error {
 	return err
 }
 
-func reply(w http.ResponseWriter, v any, err error) {
-	if err != nil {
-		http.Error(w, err.Error(), 500)
-		return
-	}
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(v)
-}
-
 func main() {
 	path := os.Getenv("BULLSHIP_DB")
 	if path == "" {
