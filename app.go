@@ -31,6 +31,8 @@ func newApp(cfg Config) (*App, error) {
 
 func (a *App) Handler() http.Handler {
 	mux := http.NewServeMux()
+	a.flagRoutes(mux)
+	a.envRoutes(mux)
 	dist, _ := fs.Sub(webFS, "web/dist")
 	mux.Handle("/", http.FileServerFS(dist))
 	return mux
