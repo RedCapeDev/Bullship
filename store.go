@@ -46,10 +46,11 @@ type Store struct {
 	defs  map[string]FlagDef
 	envs  map[string]Env
 	state map[string]map[string]State // env key -> flag key -> state
+	broker *Broker
 }
 
 func newStore(db *sql.DB) (*Store, error) {
-	s := &Store{db: db, defs: map[string]FlagDef{}, envs: map[string]Env{}, state: map[string]map[string]State{}}
+	s := &Store{db: db, defs: map[string]FlagDef{}, envs: map[string]Env{}, state: map[string]map[string]State{}, broker: newBroker()}
 	rows, err := db.Query(`SELECT key, description FROM flags`)
 	if err != nil {
 		return nil, err
@@ -219,6 +220,7 @@ func (s *Store) PutFlag(ctx context.Context, d FlagDef) error {
 		return err
 	}
 	s.defs[d.Key] = d
+	s.broker.PublishAll()
 	return nil
 }
 
@@ -245,6 +247,7 @@ func (s *Store) DeleteFlag(ctx context.Context, key string) error {
 	for _, m := range s.state {
 		delete(m, key)
 	}
+	s.broker.PublishAll()
 	return nil
 }
 
@@ -298,6 +301,7 @@ func (s *Store) DeleteEnv(ctx context.Context, key string) error {
 	}
 	delete(s.envs, key)
 	delete(s.state, key)
+	s.broker.CloseEnv(key)
 	return nil
 }
 
@@ -336,5 +340,6 @@ func (s *Store) PutState(ctx context.Context, env, key string, st State) error {
 		return err
 	}
 	s.state[env][key] = st
+	s.broker.Publish(env)
 	return nil
 }
