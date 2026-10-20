@@ -104,6 +104,8 @@ Unleash OSS has no streaming; it needs Enterprise Edge. Bullship streams from th
 - No auth until M2. M2 puts the API-key check on this route like every other evaluate route.
 
 ### B2: Projects and migration runner
+> **Status: IMPLEMENTED.**
+
 Unleash OSS allows 1 project.
 - Migration runner `migrate.go`: an ordered list of `func(*sql.Tx) error`. `PRAGMA user_version` records the applied count. All pending steps run in one transaction at startup. Step 0 is the existing M1 schema plus seed, so old databases upgrade cleanly.
 - `projects(key PK, name, description)`. Project `default` is seeded and cannot be deleted. Deleting a project that still has flags gives 409.

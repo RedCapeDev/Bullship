@@ -107,13 +107,15 @@ Convention: simplifications with a known ceiling are marked in code with a `pony
 | Entry point | `main.go` | `main()`: read config, build the `App`, listen |
 | Config | `config.go` | `Config`, `configFromEnv` (`BULLSHIP_DB`, `BULLSHIP_ADDR`) |
 | App | `app.go` | `App` wires DB and Store; `Handler()` registers routes and serves the embedded UI; `Close()` |
-| Database | `db.go` | `openDB`: pragmas, single connection, schema, one-shot `production` seed |
+| Database | `db.go` | `openDB`: pragmas, single connection, then `migrate` |
+| Migrations | `migrate.go` | `migrations` (ordered steps; step 0 = M1 schema + `production` seed), `runMigrations` (`PRAGMA user_version`, one transaction, rollback on failure, stamps M1 databases) |
+| Projects | `projects.go` | `Project`, `migration1`, Store methods (`Projects`, `PutProject`, `DeleteProject`) and `/api/projects` routes |
 | Errors and JSON helpers | `errors.go` | Sentinel errors, `reply` (status mapping), `decode` (1 MiB cap, empty body allowed), `validKey` |
 | Store | `store.go` | In-memory definitions, environments and per-environment state under `sync.RWMutex`; write-through to SQLite (SQLite first); loads everything at start |
 | Flag and state routes | `api_flags.go`, `api_envs.go` | Flag definition, environment, per-environment state and evaluate routes |
 | Live stream | `stream.go` | `Broker` (per-environment coalescing wake-up channels; `Publish` never blocks) and `streamHandler` (SSE endpoint); `Store` publishes after each successful write |
 | Evaluation engine | `eval.go` | `Flag`, `Rule`, `Condition` types and `Flag.Evaluate(ctx)`; returns value and reason |
-| Web UI | `web/src/` | Svelte 5 app: Flags and Environments pages are live (`api.ts`, `pages/`); the other pages still use mock data (`mock.ts`) |
+| Web UI | `web/src/` | Svelte 5 app: Flags, Projects and Environments pages are live (`api.ts`, `pages/`); the other pages still use mock data (`mock.ts`) |
 
 ### 5.3 Evaluation model
 - A flag has `enabled`, a `default` (any JSON value) and an ordered list of `rules`; these live in the flag's state for one environment.
@@ -123,7 +125,7 @@ Convention: simplifications with a known ceiling are marked in code with a `pony
 - Not yet supported: percentage rollouts, regex, semver, segments *(planned)*.
 
 ### 5.4 Data model
-A flag is a global **definition** (`key`, `description`) plus one **state** per environment (`enabled`, `default`, `rules`). `Store` keeps `defs`, `envs` and `state` maps under one `RWMutex`; `Store.Get(env, key)` merges definition and state into a `Flag`, so the evaluation engine is unaware of environments. Design spec: [milestone-1-flags-environments.md](milestone-1-flags-environments.md). Further blocks to add: audit log, segments, API keys/auth, SDKs.
+A flag is a global **definition** (`key`, `description`, `project`) plus one **state** per environment (`enabled`, `default`, `rules`). `Store` keeps `defs`, `projects`, `envs` and `state` maps under one `RWMutex`; `Store.Get(env, key)` merges definition and state into a `Flag`, so the evaluation engine is unaware of environments. Design spec: [milestone-1-flags-environments.md](milestone-1-flags-environments.md). Further blocks to add: audit log, segments, API keys/auth, SDKs.
 
 Roadmap beyond Unleash OSS (features Unleash reserves for Enterprise: streaming, projects, dependencies, SSO, RBAC, change requests, analytics, signals, release templates): [superpowers/specs/2026-10-20-beyond-unleash-oss-design.md](superpowers/specs/2026-10-20-beyond-unleash-oss-design.md) *(proposed)*.
 
@@ -147,7 +149,7 @@ Roadmap beyond Unleash OSS (features Unleash reserves for Enterprise: streaming,
 Definitions (`PUT /api/flags/{key}`) and environments (`PUT /api/environments/{env}`) follow the same write order; redefining a flag or renaming an environment never touches state.
 
 ### 6.3 Startup
-`openDB`: open SQLite (WAL, `busy_timeout`, single connection), create tables if missing, seed `production` if `environments` is empty (one transaction). `newStore` loads definitions, environments and state into memory, then the server starts listening.
+`openDB`: open SQLite (WAL, `busy_timeout`, single connection), run pending migrations in one transaction (a database written by a newer binary is refused; an M1 database at `user_version` 0 is stamped as step 0 without re-running it). `newStore` loads flag definitions, projects, environments and state into memory, then the server starts listening.
 
 ### 6.4 Live flag stream
 1. Client connects to `GET /api/environments/{env}/stream?context=<JSON object>`. A malformed or non-object context gives 400.
@@ -177,7 +179,7 @@ TBD: container image, release pipeline, TLS termination guidance, high availabil
 
 | Concept | Current approach |
 |---|---|
-| Persistence | SQLite; tables `flags` (definition), `environments`, `flag_env` (per-environment state); rules stored as JSON text. `openDB` creates tables with `CREATE TABLE IF NOT EXISTS` and seeds `production` once (while `environments` is empty), copying pre-environment flag state into it. Legacy `flags.enabled/def/rules` columns stay but are never read after the seed. Still no migration framework: **add one before the next schema change** |
+| Persistence | SQLite; tables `flags` (definition), `projects`, `environments`, `flag_env` (per-environment state); rules stored as JSON text. `projects(key, name, description)` and `flags.project` (`NOT NULL DEFAULT 'default'`). Schema changes are appended steps of `migrations` (`migrate.go`); `PRAGMA user_version` records how many ran. Step 0 creates the M1 tables and seeds `production` once (while `environments` is empty), copying pre-environment flag state into it; step 1 adds projects. Legacy `flags.enabled/def/rules` columns stay but are never read after the seed |
 | Concurrency | Many readers, writes serialised: `RWMutex` plus a single DB connection |
 | Error handling | Sentinel errors (`ErrInvalid`, `ErrNotFound`, `ErrConflict`) wrapped with detail; `reply` maps them to 400/404/409, everything else to 500, as plain text |
 | Security | None yet: no authentication, writes are open. Request bodies capped at 1 MiB. *(planned: API keys, auth)* |
@@ -205,6 +207,8 @@ Lightweight ADR log. Add a row (or split into `docs/adr/`) when a decision is ma
 | 7 | Licence | Open | Permissive vs copyleft TBD |
 | 8 | OpenFeature compatibility for SDKs | Open | TBD |
 | 9 | Sentinel errors map to HTTP status in one place (`reply`) | Accepted | `ErrInvalid`/`ErrNotFound`/`ErrConflict` give 400/404/409, anything else 500; handlers stay thin |
+| 10 | Schema changes via ordered migrations + `PRAGMA user_version` | Accepted | All pending steps run in one transaction at startup; a database newer than the binary is refused; existing steps are never edited |
+| 11 | Flag keys stay globally unique; project is a column on the definition (evaluate routes are project-free) | Accepted | Evaluation and SDK routes keep their shape; moving a flag is a `PUT` with another `project` |
 
 ---
 
@@ -236,7 +240,6 @@ Targets marked TBD need load testing once SDKs exist.
 | Open write API | Risk (high) | No auth yet; run only on trusted networks until API keys land |
 | Dataset must fit in RAM | Debt | Fine for thousands of flags; add paging/LRU if needed |
 | Single instance, single writer | Risk | No HA; revisit if demanded (e.g. replication, litestream) |
-| No migration mechanism | Debt | Add before the next schema change (B2 adds the migration runner) |
 | UI on mock data | Debt | Replaced page by page as milestones land |
 | MVP scope very broad | Risk | Order milestones, define out-of-scope list (see PRD open questions) |
 | Problem validation | Risk | PRD evidence is an assumption so far |
@@ -249,7 +252,9 @@ Targets marked TBD need load testing once SDKs exist.
 |---|---|
 | Flag | Named, remotely controlled value (boolean, string, number or JSON object) |
 | Environment | Isolated set of flag state, e.g. production, staging; created and deleted through the API, at least one always exists |
-| Flag definition | Global part of a flag: key and description; one per flag |
+| Flag definition | Global part of a flag: key, description and project; one per flag |
+| Project | Named group of flags (`key`, `name`, `description`); `default` always exists and cannot be deleted; a project with flags cannot be deleted |
+| Migration step | One element of the ordered `migrations` list in `migrate.go`; `PRAGMA user_version` counts the applied steps |
 | Flag state | Per-environment part of a flag: `enabled`, `default`, `rules`; a flag without stored state in an environment is disabled with default `false` |
 | Rule | Ordered list of conditions (AND) plus the value returned when all match |
 | Condition | Test on a context attribute using an operator (`eq`, `in`, ...) |
