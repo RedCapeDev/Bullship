@@ -2,11 +2,12 @@
   import { playground, tables } from './mock'
   import Flags from './pages/Flags.svelte'
   import Environments from './pages/Environments.svelte'
+  import Projects from './pages/Projects.svelte'
 
   const menu = [
     {
       title: 'Feature flags',
-      items: ['Flags', 'Segments', 'Environments', 'Playground'],
+      items: ['Flags', 'Projects', 'Segments', 'Environments', 'Playground'],
     },
     {
       title: 'Admin',
@@ -38,6 +39,8 @@
     <main>
       {#if active === 'Flags'}
         <Flags />
+      {:else if active === 'Projects'}
+        <Projects />
       {:else if active === 'Environments'}
         <Environments />
       {:else if table}

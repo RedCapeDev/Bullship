@@ -1,9 +1,12 @@
 <script lang="ts">
   import { onMount } from 'svelte'
-  import { deleteFlag, listEnvs, listFlags, putFlag, putState, type Env, type FlagView } from '../api'
+  import { deleteFlag, listEnvs, listFlags, listProjects, putFlag, putState, type Env, type FlagView, type Project } from '../api'
 
   let flags: FlagView[] = $state([])
   let envs: Env[] = $state([])
+  let projects: Project[] = $state([])
+  let filter = $state('')
+  let project = $state('default')
   let error = $state('')
   let key = $state('')
   let description = $state('')
@@ -12,18 +15,24 @@
 
   async function load() {
     try {
-      ;[flags, envs] = await Promise.all([listFlags(), listEnvs()])
+      ;[flags, envs, projects] = await Promise.all([listFlags(filter || undefined), listEnvs(), listProjects()])
     } catch (e) {
       error = msg(e)
     }
   }
   onMount(load)
 
+  function changeFilter() {
+    error = ''
+    project = filter || 'default'
+    load()
+  }
+
   async function create(ev: SubmitEvent) {
     ev.preventDefault()
     error = ''
     try {
-      await putFlag(key, description)
+      await putFlag(key, description, project)
       key = ''
       description = ''
     } catch (e) {
@@ -48,7 +57,7 @@
   async function setEnabled(flag: FlagView, env: string, enabled: boolean) {
     error = ''
     try {
-      const current = (await listFlags()).find((f) => f.key === flag.key)?.environments[env]
+      const current = (await listFlags(filter || undefined)).find((f) => f.key === flag.key)?.environments[env]
       if (!current) {
         await load()
         return
@@ -64,8 +73,19 @@
 <form class="inline" onsubmit={create}>
   <input placeholder="key" aria-label="Flag key" bind:value={key} required pattern="[a-z0-9._\-]{'{1,64}'}" />
   <input placeholder="description" aria-label="Flag description" bind:value={description} />
+  <select aria-label="Flag project" bind:value={project}>
+    {#each projects as p (p.key)}<option value={p.key}>{p.key}</option>{/each}
+  </select>
   <button type="submit">Create</button>
 </form>
+
+<label class="inline">
+  Project
+  <select aria-label="Project filter" bind:value={filter} onchange={changeFilter}>
+    <option value="">All projects</option>
+    {#each projects as p (p.key)}<option value={p.key}>{p.key}</option>{/each}
+  </select>
+</label>
 
 {#if error}<p role="alert">{error}</p>{/if}
 
@@ -74,6 +94,7 @@
     <thead>
       <tr>
         <th>Name</th>
+        <th>Project</th>
         {#each envs as e (e.key)}<th>{e.name}</th>{/each}
         <th></th>
       </tr>
@@ -82,6 +103,7 @@
       {#each flags as f (f.key)}
         <tr>
           <td title={f.description}>{f.key}</td>
+          <td>{f.project}</td>
           {#each envs as e (e.key)}
             {@const st = f.environments[e.key]}
             <td>
@@ -97,7 +119,7 @@
           <td><button onclick={() => remove(f.key)}>Delete</button></td>
         </tr>
       {:else}
-        <tr><td colspan={envs.length + 2}>No flags yet</td></tr>
+        <tr><td colspan={envs.length + 3}>No flags yet</td></tr>
       {/each}
     </tbody>
   </table>
