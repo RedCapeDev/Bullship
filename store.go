@@ -1,0 +1,338 @@
+package main
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"sort"
+	"sync"
+)
+
+type FlagDef struct {
+	Key         string `json:"key"`
+	Description string `json:"description"`
+}
+
+type Env struct {
+	Key  string `json:"key"`
+	Name string `json:"name"`
+}
+
+// State is a flag's configuration in one environment.
+type State struct {
+	Enabled bool            `json:"enabled"`
+	Default json.RawMessage `json:"default"`
+	Rules   []Rule          `json:"rules"`
+}
+
+type FlagView struct {
+	Key          string           `json:"key"`
+	Description  string           `json:"description"`
+	Environments map[string]State `json:"environments"`
+}
+
+// zeroState is what a flag has in an environment without stored state.
+func zeroState() State {
+	return State{Default: json.RawMessage(`false`), Rules: []Rule{}}
+}
+
+// Store keeps flag definitions, environments and per-environment state in memory
+// (read path never touches SQLite); SQLite is the durable copy, written first.
+// ponytail: whole dataset in RAM; fine for thousands of flags, add LRU/paging beyond that.
+type Store struct {
+	db    *sql.DB
+	mu    sync.RWMutex
+	defs  map[string]FlagDef
+	envs  map[string]Env
+	state map[string]map[string]State // env key -> flag key -> state
+}
+
+func newStore(db *sql.DB) (*Store, error) {
+	s := &Store{db: db, defs: map[string]FlagDef{}, envs: map[string]Env{}, state: map[string]map[string]State{}}
+	rows, err := db.Query(`SELECT key, description FROM flags`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var d FlagDef
+		if err := rows.Scan(&d.Key, &d.Description); err != nil {
+			return nil, err
+		}
+		s.defs[d.Key] = d
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	erows, err := db.Query(`SELECT key, name FROM environments`)
+	if err != nil {
+		return nil, err
+	}
+	defer erows.Close()
+	for erows.Next() {
+		var e Env
+		if err := erows.Scan(&e.Key, &e.Name); err != nil {
+			return nil, err
+		}
+		s.envs[e.Key] = e
+		s.state[e.Key] = map[string]State{}
+	}
+	if err := erows.Err(); err != nil {
+		return nil, err
+	}
+
+	srows, err := db.Query(`SELECT flag_key, env_key, enabled, def, rules FROM flag_env`)
+	if err != nil {
+		return nil, err
+	}
+	defer srows.Close()
+	for srows.Next() {
+		var fk, ek, def, rules string
+		var st State
+		if err := srows.Scan(&fk, &ek, &st.Enabled, &def, &rules); err != nil {
+			return nil, err
+		}
+		st.Default = json.RawMessage(def)
+		if err := json.Unmarshal([]byte(rules), &st.Rules); err != nil {
+			return nil, fmt.Errorf("flag %s env %s rules: %w", fk, ek, err)
+		}
+		if st.Rules == nil {
+			st.Rules = []Rule{}
+		}
+		// rows of deleted flags/envs are never written (deletes cascade), but skip orphans defensively
+		if _, ok := s.defs[fk]; !ok {
+			continue
+		}
+		if m, ok := s.state[ek]; ok {
+			m[fk] = st
+		}
+	}
+	return s, srows.Err()
+}
+
+// merged builds the evaluable Flag; caller holds s.mu.
+func (s *Store) merged(env, key string) (Flag, bool) {
+	if _, ok := s.envs[env]; !ok {
+		return Flag{}, false
+	}
+	d, ok := s.defs[key]
+	if !ok {
+		return Flag{}, false
+	}
+	st, ok := s.state[env][key]
+	if !ok {
+		st = zeroState()
+	}
+	return Flag{Key: key, Description: d.Description, Enabled: st.Enabled, Default: st.Default, Rules: st.Rules}, true
+}
+
+// Get returns the flag as configured in env; false when env or flag is unknown.
+func (s *Store) Get(env, key string) (Flag, bool) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.merged(env, key)
+}
+
+// stateOf returns the effective state of key in env; false when env or flag is unknown.
+func (s *Store) stateOf(env, key string) (State, bool) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	f, ok := s.merged(env, key)
+	if !ok {
+		return State{}, false
+	}
+	return State{Enabled: f.Enabled, Default: f.Default, Rules: f.Rules}, true
+}
+
+func (s *Store) List() []FlagView {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	out := make([]FlagView, 0, len(s.defs))
+	for k, d := range s.defs {
+		v := FlagView{Key: k, Description: d.Description, Environments: make(map[string]State, len(s.envs))}
+		for e := range s.envs {
+			st, ok := s.state[e][k]
+			if !ok {
+				st = zeroState()
+			}
+			v.Environments[e] = st
+		}
+		out = append(out, v)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Key < out[j].Key })
+	return out
+}
+
+func (s *Store) EvaluateAll(env string, ctx map[string]any) (map[string]json.RawMessage, bool) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if _, ok := s.envs[env]; !ok {
+		return nil, false
+	}
+	out := make(map[string]json.RawMessage, len(s.defs))
+	for k := range s.defs {
+		f, _ := s.merged(env, k)
+		out[k], _ = f.Evaluate(ctx)
+	}
+	return out, true
+}
+
+func (s *Store) Envs() []Env {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	out := make([]Env, 0, len(s.envs))
+	for _, e := range s.envs {
+		out = append(out, e)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Key < out[j].Key })
+	return out
+}
+
+// tx runs fn in a transaction; the caller updates memory only if it returns nil.
+func (s *Store) tx(ctx context.Context, fn func(*sql.Tx) error) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err := fn(tx); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// PutFlag creates a flag or updates its description; per-environment state is untouched.
+func (s *Store) PutFlag(ctx context.Context, d FlagDef) error {
+	if !validKey(d.Key) {
+		return fmt.Errorf("%w: flag key %q", ErrInvalid, d.Key)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	err := s.tx(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `INSERT INTO flags(key,description) VALUES(?,?)
+			ON CONFLICT(key) DO UPDATE SET description=excluded.description`, d.Key, d.Description)
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	s.defs[d.Key] = d
+	return nil
+}
+
+func (s *Store) DeleteFlag(ctx context.Context, key string) error {
+	if !validKey(key) {
+		return fmt.Errorf("%w: flag key %q", ErrInvalid, key)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ok := s.defs[key]; !ok {
+		return fmt.Errorf("%w: flag %s", ErrNotFound, key)
+	}
+	err := s.tx(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM flag_env WHERE flag_key=?`, key); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, `DELETE FROM flags WHERE key=?`, key)
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	delete(s.defs, key)
+	for _, m := range s.state {
+		delete(m, key)
+	}
+	return nil
+}
+
+// PutEnv creates an environment or renames it; its state is untouched. Empty Name means the key.
+func (s *Store) PutEnv(ctx context.Context, e Env) error {
+	if !validKey(e.Key) {
+		return fmt.Errorf("%w: environment key %q", ErrInvalid, e.Key)
+	}
+	if e.Name == "" {
+		e.Name = e.Key
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	err := s.tx(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `INSERT INTO environments(key,name) VALUES(?,?)
+			ON CONFLICT(key) DO UPDATE SET name=excluded.name`, e.Key, e.Name)
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	s.envs[e.Key] = e
+	if s.state[e.Key] == nil {
+		s.state[e.Key] = map[string]State{}
+	}
+	return nil
+}
+
+// DeleteEnv removes an environment and its state; the last environment cannot be deleted.
+func (s *Store) DeleteEnv(ctx context.Context, key string) error {
+	if !validKey(key) {
+		return fmt.Errorf("%w: environment key %q", ErrInvalid, key)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ok := s.envs[key]; !ok {
+		return fmt.Errorf("%w: environment %s", ErrNotFound, key)
+	}
+	if len(s.envs) == 1 {
+		return fmt.Errorf("%w: cannot delete the last environment", ErrConflict)
+	}
+	err := s.tx(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM flag_env WHERE env_key=?`, key); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, `DELETE FROM environments WHERE key=?`, key)
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	delete(s.envs, key)
+	delete(s.state, key)
+	return nil
+}
+
+// PutState sets a flag's state in one environment; both must exist.
+func (s *Store) PutState(ctx context.Context, env, key string, st State) error {
+	if !validKey(env) || !validKey(key) {
+		return fmt.Errorf("%w: key", ErrInvalid)
+	}
+	if len(st.Default) == 0 {
+		st.Default = json.RawMessage(`false`)
+	}
+	if st.Rules == nil {
+		st.Rules = []Rule{}
+	}
+	rules, err := json.Marshal(st.Rules)
+	if err != nil {
+		return fmt.Errorf("%w: rules: %v", ErrInvalid, err)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ok := s.envs[env]; !ok {
+		return fmt.Errorf("%w: environment %s", ErrNotFound, env)
+	}
+	if _, ok := s.defs[key]; !ok {
+		return fmt.Errorf("%w: flag %s", ErrNotFound, key)
+	}
+	err = s.tx(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `INSERT INTO flag_env(flag_key,env_key,enabled,def,rules) VALUES(?,?,?,?,?)
+			ON CONFLICT(flag_key,env_key) DO UPDATE SET enabled=excluded.enabled, def=excluded.def, rules=excluded.rules`,
+			key, env, st.Enabled, string(st.Default), string(rules))
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	s.state[env][key] = st
+	return nil
+}
