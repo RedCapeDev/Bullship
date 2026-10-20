@@ -303,8 +303,10 @@ func (s *Store) DeleteEnv(ctx context.Context, key string) error {
 
 // PutState sets a flag's state in one environment; both must exist.
 func (s *Store) PutState(ctx context.Context, env, key string, st State) error {
-	if !validKey(env) || !validKey(key) {
-		return fmt.Errorf("%w: key", ErrInvalid)
+	for _, k := range []string{env, key} {
+		if !validKey(k) {
+			return fmt.Errorf("%w: key %q", ErrInvalid, k)
+		}
 	}
 	if len(st.Default) == 0 {
 		st.Default = json.RawMessage(`false`)

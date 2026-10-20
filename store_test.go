@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -181,5 +182,13 @@ func TestEvaluateAllAndGetUnknown(t *testing.T) {
 	}
 	if _, ok := st.Get("production", "nope"); ok {
 		t.Fatal("unknown flag found")
+	}
+}
+
+func TestPutStateInvalidKeyNamesOffender(t *testing.T) {
+	st, _ := testStore(t)
+	err := st.PutState(bg, "production", "Bad Flag", State{})
+	if !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "Bad Flag") {
+		t.Fatalf("err = %v", err)
 	}
 }

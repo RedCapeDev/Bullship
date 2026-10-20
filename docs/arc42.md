@@ -226,7 +226,7 @@ Targets marked TBD need load testing once SDKs exist.
 | Open write API | Risk (high) | No auth yet; run only on trusted networks until API keys land |
 | Dataset must fit in RAM | Debt | Fine for thousands of flags; add paging/LRU if needed |
 | Single instance, single writer | Risk | No HA; revisit if demanded (e.g. replication, litestream) |
-| No migration mechanism | Debt | Add before the second schema change ships to users |
+| No migration mechanism | Debt | Add before the next schema change (B2 adds the migration runner) |
 | UI on mock data | Debt | Replaced page by page as milestones land |
 | MVP scope very broad | Risk | Order milestones, define out-of-scope list (see PRD open questions) |
 | Problem validation | Risk | PRD evidence is an assumption so far |

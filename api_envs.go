@@ -42,7 +42,11 @@ func (a *App) envRoutes(mux *http.ServeMux) {
 			reply(w, nil, err)
 			return
 		}
-		stored, _ := a.store.stateOf(env, key)
+		stored, ok := a.store.stateOf(env, key)
+		if !ok {
+			reply(w, nil, fmt.Errorf("%w: flag %s in environment %s", ErrNotFound, key, env))
+			return
+		}
 		reply(w, stored, nil)
 	})
 	mux.HandleFunc("POST /api/environments/{env}/evaluate/{key}", func(w http.ResponseWriter, r *http.Request) {

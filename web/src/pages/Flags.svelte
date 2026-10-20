@@ -43,10 +43,17 @@
   }
 
   // Only place that builds a state body: spread keeps default and rules set through the API.
+  // The spread uses state fetched right before the PUT, not the page snapshot, which may be stale.
+  // ponytail: still a read-modify-write window between the fetch and the PUT; closing it needs a server-side partial update.
   async function setEnabled(flag: FlagView, env: string, enabled: boolean) {
     error = ''
     try {
-      const st = await putState(env, flag.key, { ...flag.environments[env], enabled })
+      const current = (await listFlags()).find((f) => f.key === flag.key)?.environments[env]
+      if (!current) {
+        await load()
+        return
+      }
+      const st = await putState(env, flag.key, { ...current, enabled })
       flag.environments[env] = st
     } catch (e) {
       error = msg(e)
