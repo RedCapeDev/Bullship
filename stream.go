@@ -90,8 +90,8 @@ func streamHandler(st *Store, heartbeat time.Duration) http.HandlerFunc {
 		env := r.PathValue("env")
 		ctx := map[string]any{}
 		if raw := r.URL.Query().Get("context"); raw != "" {
-			if err := json.Unmarshal([]byte(raw), &ctx); err != nil {
-				http.Error(w, "invalid context: "+err.Error(), http.StatusBadRequest)
+			if err := json.Unmarshal([]byte(raw), &ctx); err != nil || ctx == nil {
+				reply(w, nil, fmt.Errorf("%w: context must be a JSON object", ErrInvalid))
 				return
 			}
 		}

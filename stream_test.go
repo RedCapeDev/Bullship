@@ -271,6 +271,7 @@ func TestStreamErrors(t *testing.T) {
 		{"nope", "", 404},
 		{"production", `[1]`, 400},
 		{"production", `nope`, 400},
+		{"production", `null`, 400},
 		{"production", "", 200},
 	} {
 		res, _, cancel := openStream(t, srv, c.env, c.ctx)
