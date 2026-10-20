@@ -41,11 +41,11 @@ func zeroState() State {
 // (read path never touches SQLite); SQLite is the durable copy, written first.
 // ponytail: whole dataset in RAM; fine for thousands of flags, add LRU/paging beyond that.
 type Store struct {
-	db    *sql.DB
-	mu    sync.RWMutex
-	defs  map[string]FlagDef
-	envs  map[string]Env
-	state map[string]map[string]State // env key -> flag key -> state
+	db     *sql.DB
+	mu     sync.RWMutex
+	defs   map[string]FlagDef
+	envs   map[string]Env
+	state  map[string]map[string]State // env key -> flag key -> state
 	broker *Broker
 }
 

@@ -1,6 +1,14 @@
 package main
 
-import "sync"
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"sync"
+	"time"
+)
+
+const streamHeartbeat = 25 * time.Second
 
 // Broker fans out coalescing wake-up signals per environment. Publish never blocks,
 // so flag writers are independent of slow stream clients.
@@ -73,4 +81,69 @@ func (b *Broker) Len(env string) int {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return len(b.subs[env])
+}
+
+// streamHandler serves GET /api/environments/{env}/stream: the evaluated flag map for the
+// request context, sent once on connect and again after every change to the environment.
+func streamHandler(st *Store, heartbeat time.Duration) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		env := r.PathValue("env")
+		ctx := map[string]any{}
+		if raw := r.URL.Query().Get("context"); raw != "" {
+			if err := json.Unmarshal([]byte(raw), &ctx); err != nil {
+				http.Error(w, "invalid context: "+err.Error(), http.StatusBadRequest)
+				return
+			}
+		}
+		// Subscribe before the first snapshot so a change landing in between is not lost.
+		signals, cancel := st.broker.Subscribe(env)
+		defer cancel()
+
+		snapshot := func() ([]byte, bool) {
+			flags, ok := st.EvaluateAll(env, ctx)
+			if !ok {
+				return nil, false
+			}
+			data, err := json.Marshal(flags)
+			return data, err == nil
+		}
+		write := func(data []byte) bool {
+			_, err := fmt.Fprintf(w, "event: flags\ndata: %s\n\n", data)
+			return err == nil && http.NewResponseController(w).Flush() == nil
+		}
+
+		data, ok := snapshot()
+		if !ok {
+			http.Error(w, "environment not found: "+env, http.StatusNotFound)
+			return
+		}
+		h := w.Header()
+		h.Set("Content-Type", "text/event-stream")
+		h.Set("Cache-Control", "no-cache")
+		h.Set("X-Accel-Buffering", "no")
+		if !write(data) {
+			return
+		}
+
+		tick := time.NewTicker(heartbeat)
+		defer tick.Stop()
+		for {
+			select {
+			case <-r.Context().Done():
+				return
+			case _, ok := <-signals:
+				if !ok {
+					return
+				}
+				data, ok := snapshot()
+				if !ok || !write(data) {
+					return
+				}
+			case <-tick.C:
+				if _, err := fmt.Fprint(w, ": ping\n\n"); err != nil || http.NewResponseController(w).Flush() != nil {
+					return
+				}
+			}
+		}
+	}
 }

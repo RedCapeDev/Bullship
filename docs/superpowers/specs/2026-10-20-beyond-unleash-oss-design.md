@@ -93,6 +93,8 @@ Step-level plans for every milestone, together with the cross-milestone interfac
 ## 6. Milestones
 
 ### B1: Live flag stream (SSE)
+**Status: IMPLEMENTED** (`stream.go`).
+
 Unleash OSS has no streaming; it needs Enterprise Edge. Bullship streams from the binary itself.
 - `GET /api/environments/{env}/stream?context=<url-encoded JSON object>` responds with `text/event-stream`.
 - Right after connecting, the server sends `event: flags` whose `data` is the evaluate-all map `{key: value}` for that context. It sends another `flags` event after every change that affects the environment.

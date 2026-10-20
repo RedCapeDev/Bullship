@@ -69,6 +69,7 @@ Convention: simplifications with a known ceiling are marked in code with a `pony
 | Interface | Protocol | Notes |
 |---|---|---|
 | Management + evaluation API | HTTP/JSON under `/api/`; evaluation is environment-scoped (`/api/environments/{env}/evaluate`) | No authentication yet *(planned: API keys)* |
+| Live flag stream | SSE: `GET /api/environments/{env}/stream?context=<JSON>` | `event: flags` with the evaluated map on connect and after each change; `: ping` every 25 s; no authentication yet |
 | Web UI | Static files served from `/` | Embedded in the binary (`go:embed web/dist`) |
 | Storage | Local SQLite file | Path from `BULLSHIP_DB` (default `bullship.db`) |
 | Listen address | TCP | From `BULLSHIP_ADDR` (default `:8080`) |
@@ -110,6 +111,7 @@ Convention: simplifications with a known ceiling are marked in code with a `pony
 | Errors and JSON helpers | `errors.go` | Sentinel errors, `reply` (status mapping), `decode` (1 MiB cap, empty body allowed), `validKey` |
 | Store | `store.go` | In-memory definitions, environments and per-environment state under `sync.RWMutex`; write-through to SQLite (SQLite first); loads everything at start |
 | Flag and state routes | `api_flags.go`, `api_envs.go` | Flag definition, environment, per-environment state and evaluate routes |
+| Live stream | `stream.go` | `Broker` (per-environment coalescing wake-up channels; `Publish` never blocks) and `streamHandler` (SSE endpoint); `Store` publishes after each successful write |
 | Evaluation engine | `eval.go` | `Flag`, `Rule`, `Condition` types and `Flag.Evaluate(ctx)`; returns value and reason |
 | Web UI | `web/src/` | Svelte 5 app: Flags and Environments pages are live (`api.ts`, `pages/`); the other pages still use mock data (`mock.ts`) |
 
@@ -146,6 +148,14 @@ Definitions (`PUT /api/flags/{key}`) and environments (`PUT /api/environments/{e
 
 ### 6.3 Startup
 `openDB`: open SQLite (WAL, `busy_timeout`, single connection), create tables if missing, seed `production` if `environments` is empty (one transaction). `newStore` loads definitions, environments and state into memory, then the server starts listening.
+
+### 6.4 Live flag stream
+1. Client connects to `GET /api/environments/{env}/stream?context=<JSON object>`. A malformed or non-object context gives 400.
+2. The handler subscribes to the environment on the `Broker` **before** taking the first snapshot, so a change landing in between is not lost; an unknown environment gives 404.
+3. It evaluates all flags from memory (read lock only, no SQLite) and sends `event: flags` / `data: {key: value, ...}`.
+4. Every successful Store write publishes after the in-memory update: state writes signal their environment; flag definition writes and deletes signal all environments; deleting an environment closes its subscriptions, which ends those streams.
+5. Signals are coalesced (channel buffer of 1, non-blocking send), so writers never wait on clients and a slow client gets the latest state rather than every intermediate one. On each signal the handler re-evaluates and sends one new `flags` event.
+6. A `: ping` comment is sent every 25 s to keep proxies from closing idle connections; `X-Accel-Buffering: no` disables nginx buffering. Disconnecting cancels the subscription.
 
 ---
 
@@ -211,7 +221,7 @@ Lightweight ADR log. Add a row (or split into `docs/adr/`) when a decision is ma
 |---|---|---|
 | Q1 | Operator installs and runs a new instance | One binary, no dependencies, running in minutes |
 | Q2 | App evaluates a flag | No disk access on the read path; latency target TBD |
-| Q3 | Kill switch flipped | New value served on the next evaluation request; propagation to SDK caches TBD |
+| Q3 | Kill switch flipped | New value served on the next evaluation request; connected stream clients receive the new value in the next event; no polling |
 | Q4 | Concurrent reads during a write | Reads never see a partially written flag |
 | Q5 | Instance restarts | All flag state restored from SQLite |
 
