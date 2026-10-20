@@ -68,12 +68,13 @@ Convention: simplifications with a known ceiling are marked in code with a `pony
 ### 3.2 Technical context
 | Interface | Protocol | Notes |
 |---|---|---|
-| Management + evaluation API | HTTP/JSON under `/api/`; evaluation is environment-scoped (`/api/environments/{env}/evaluate`) | No authentication yet *(planned: API keys)* |
-| Live flag stream | SSE: `GET /api/environments/{env}/stream?context=<JSON>` | `event: flags` with the evaluated map on connect and after each change; `: ping` every 25 s; no authentication yet |
-| Web UI | Static files served from `/` | Embedded in the binary (`go:embed web/dist`) |
+| Management + evaluation API | HTTP/JSON under `/api/`; bearer-key authentication (`Authorization: Bearer <token>`); admin keys manage, server/client evaluate | Server and client keys are environment- and project-scoped |
+| Config and config stream | HTTP/JSON (`GET /api/environments/{env}/config`) & SSE (`.../config/stream`) | Server keys only; pushes `eval.Config` snapshot once on connect and after every change |
+| Live flag stream | SSE: `GET /api/environments/{env}/stream?context=<JSON>` (also accepts `?key=<token>`) | `event: flags` with the evaluated map on connect and after each change; `: ping` every 25 s; server/client keys |
+| Web UI | Static files served from `/` | Embedded in the binary (`go:embed web/dist`); login with admin token |
+| CORS | HTTP preflight (`OPTIONS`) & headers | Configured via `BULLSHIP_CORS_ORIGINS`; evaluate and stream routes only |
 | Storage | Local SQLite file | Path from `BULLSHIP_DB` (default `bullship.db`) |
-| Listen address | TCP | From `BULLSHIP_ADDR` (default `:8080`) |
-
+| Bootstrap / listen | TCP | `BULLSHIP_ADDR` (default `:8080`); bootstrap admin token from `BULLSHIP_ADMIN_TOKEN` or generated at startup |
 ---
 
 ## 4. Solution Strategy
@@ -105,17 +106,20 @@ Convention: simplifications with a known ceiling are marked in code with a `pony
 | Block | Location | Responsibility |
 |---|---|---|
 | Entry point | `main.go` | `main()`: read config, build the `App`, listen |
-| Config | `config.go` | `Config`, `configFromEnv` (`BULLSHIP_DB`, `BULLSHIP_ADDR`) |
-| App | `app.go` | `App` wires DB and Store; `Handler()` registers routes and serves the embedded UI; `Close()` |
+| Config | `config.go` | `Config`, `configFromEnv` (`BULLSHIP_DB`, `BULLSHIP_ADDR`, `BULLSHIP_ADMIN_TOKEN`, `BULLSHIP_CORS_ORIGINS`) |
+| App | `app.go` | `App` wires DB, Store and Auth; `Handler()` registers routes and serves the embedded UI; `Close()` |
 | Database | `db.go` | `openDB`: pragmas, single connection, then `migrate` |
-| Migrations | `migrate.go` | `migrations` (ordered steps; step 0 = M1 schema + `production` seed), `runMigrations` (`PRAGMA user_version`, one transaction, rollback on failure, stamps M1 databases) |
-| Projects | `projects.go` | `Project`, `migration1`, Store methods (`Projects`, `PutProject`, `DeleteProject`) and `/api/projects` routes |
-| Errors and JSON helpers | `errors.go` | Sentinel errors, `reply` (status mapping), `decode` (1 MiB cap, empty body allowed), `validKey` |
-| Store | `store.go` | In-memory definitions, environments and per-environment state under `sync.RWMutex`; write-through to SQLite (SQLite first); loads everything at start |
-| Flag and state routes | `api_flags.go`, `api_envs.go` | Flag definition, environment, per-environment state and evaluate routes |
-| Live stream | `stream.go` | `Broker` (per-environment coalescing wake-up channels; `Publish` never blocks) and `streamHandler` (SSE endpoint); `Store` publishes after each successful write |
-| Evaluation engine | `eval.go` | `Flag`, `Rule`, `Condition` types and `Flag.Evaluate(ctx)`; returns value and reason |
-| Web UI | `web/src/` | Svelte 5 app: Flags, Projects and Environments pages are live (`api.ts`, `pages/`); the other pages still use mock data (`mock.ts`) |
+| Migrations | `migrate.go` | `migrations` (step 0 = M1 schema + seed, step 1 = projects, step 2 = api_keys), `runMigrations` (`PRAGMA user_version`) |
+| Projects | `projects.go` | `Project`, Store methods (`Projects`, `PutProject`, `DeleteProject`) and `/api/projects` routes |
+| Errors and JSON helpers | `errors.go` | Sentinel errors (`ErrInvalid`, `ErrNotFound`, `ErrConflict`, `ErrUnauthorized`, `ErrForbidden`), `reply`, `decode`, `validKey` |
+| Store | `store.go` | In-memory definitions, environments, per-environment state and immutable `eval.Config` snapshots under `sync.RWMutex`; write-through to SQLite |
+| Flag and state routes | `api_flags.go`, `api_envs.go` | Flag definition, environment, per-environment state, evaluate and config routes |
+| Auth & API keys | `auth.go`, `apikeys.go` | `Auth`, in-memory hash lookup, `Require` middleware, bootstrap admin key, CORS middleware |
+| Live streams | `stream.go` | `Broker` (wake-up channels), `serveSSE`, `streamHandler` (flags stream) and `configStreamHandler` (config stream) |
+| Evaluation engine | `eval/` | `eval.Config`, `Flag`, `Rule`, `Condition` types and evaluation logic shared between server and SDKs |
+| Go SDK | `sdk/go/` | Package `bullship`: local evaluation via config stream and polling fallback |
+| TypeScript SDK | `sdk/js/` | Package `@bullship/sdk`: remote evaluation over the flags stream |
+| Web UI | `web/src/` | Svelte 5 app: Flags, Projects, Environments and API keys pages are live; Login with admin token; Settings and Segments on mock data |
 
 ### 5.3 Evaluation model
 - A flag has `enabled`, a `default` (any JSON value) and an ordered list of `rules`; these live in the flag's state for one environment.
@@ -159,6 +163,19 @@ Definitions (`PUT /api/flags/{key}`) and environments (`PUT /api/environments/{e
 5. Signals are coalesced (channel buffer of 1, non-blocking send), so writers never wait on clients and a slow client gets the latest state rather than every intermediate one. On each signal the handler re-evaluates and sends one new `flags` event.
 6. A `: ping` comment is sent every 25 s to keep proxies from closing idle connections; `X-Accel-Buffering: no` disables nginx buffering. Disconnecting cancels the subscription.
 
+### 6.5 Authenticating a request
+1. Token is extracted from `Authorization: Bearer <token>`, or `?key=<token>` for stream routes only. Missing token gives 401 (`ErrUnauthorized`).
+2. Hash token with SHA-256. If `BULLSHIP_ADMIN_TOKEN` is set, compare against its hash in constant time; on match, produce an admin principal.
+3. Otherwise look up the hash in the in-memory active key map. Missing or revoked key gives 401. Active key updates `last_used_at` in memory.
+4. Route middleware `Require(types...)`: admin keys pass everything; server/client keys must match allowed types and their bound environment (otherwise 403 `ErrForbidden`).
+5. Principal is stored in the request context (`principalFrom`).
+
+### 6.6 SDK config sync
+1. Backend Go SDK connects to `GET /api/environments/{env}/config/stream` with a server key.
+2. First snapshot arrives immediately as `event: config` with the full `eval.Config`, closing `Ready()`.
+3. Subsequent changes to flags in the environment push a new `config` event, evaluated locally without network latency.
+4. If the stream disconnects, the SDK falls back to polling `GET .../config` every 30 s while attempting to re-establish the stream.
+
 ---
 
 ## 7. Deployment View
@@ -182,7 +199,7 @@ TBD: container image, release pipeline, TLS termination guidance, high availabil
 | Persistence | SQLite; tables `flags` (definition), `projects`, `environments`, `flag_env` (per-environment state); rules stored as JSON text. `projects(key, name, description)` and `flags.project` (`NOT NULL DEFAULT 'default'`). Schema changes are appended steps of `migrations` (`migrate.go`); `PRAGMA user_version` records how many ran. Step 0 creates the M1 tables and seeds `production` once (while `environments` is empty), copying pre-environment flag state into it; step 1 adds projects. Legacy `flags.enabled/def/rules` columns stay but are never read after the seed |
 | Concurrency | Many readers, writes serialised: `RWMutex` plus a single DB connection |
 | Error handling | Sentinel errors (`ErrInvalid`, `ErrNotFound`, `ErrConflict`) wrapped with detail; `reply` maps them to 400/404/409, everything else to 500, as plain text |
-| Security | None yet: no authentication, writes are open. Request bodies capped at 1 MiB. *(planned: API keys, auth)* |
+| Security | Bearer tokens for API keys (`bs_<type>_<26 base32>`); only SHA-256 hash is stored. Management routes require admin key; server/client keys are environment- and project-scoped. `?key=` only on stream routes. CORS allow-list via `BULLSHIP_CORS_ORIGINS`. Request bodies capped at 1 MiB. |
 | Logging | Standard `log` package; startup message only |
 | Testing | Plain `testing`; table-driven tests for evaluation (`eval_test.go`); store and API tests use `helpers_test.go` (`newTestApp`, `do`, `put`) against a temp-dir SQLite and `httptest` |
 | Simplifications | Marked in code with `ponytail:` comments (ceiling plus upgrade path) |
@@ -209,6 +226,10 @@ Lightweight ADR log. Add a row (or split into `docs/adr/`) when a decision is ma
 | 9 | Sentinel errors map to HTTP status in one place (`reply`) | Accepted | `ErrInvalid`/`ErrNotFound`/`ErrConflict` give 400/404/409, anything else 500; handlers stay thin |
 | 10 | Schema changes via ordered migrations + `PRAGMA user_version` | Accepted | All pending steps run in one transaction at startup; a database newer than the binary is refused; existing steps are never edited |
 | 11 | Flag keys stay globally unique; project is a column on the definition (evaluate routes are project-free) | Accepted | Evaluation and SDK routes keep their shape; moving a flag is a `PUT` with another `project` |
+| 12 | Shared `eval` package with immutable `eval.Config` snapshots | Accepted | Server evaluation, config distribution and Go SDK evaluate through identical code and produce identical results |
+| 13 | In-memory SHA-256 hash lookup for active API keys | Accepted | Evaluate and stream paths never touch disk for authentication |
+| 14 | TypeScript SDK uses standard `fetch` with ReadableStream rather than `EventSource` | Accepted | Runs uniformly in browser and Node 20+ environments without third-party EventSource polyfills |
+| 15 | Go SDK lives in same Go module (`sdk/go`) initially | Accepted | Simplifies mono-repo development during early milestones; ADR 8 (OpenFeature) remains open |
 
 ---
 
@@ -218,7 +239,7 @@ Lightweight ADR log. Add a row (or split into `docs/adr/`) when a decision is ma
 - **Operability**: single binary, single file, minimal config
 - **Performance**: evaluation from memory
 - **Correctness**: deterministic evaluation, tested
-- **Security** *(planned)*: authenticated writes, scoped API keys
+- **Security**: authenticated writes, scoped API keys
 
 ### 10.2 Quality scenarios
 | ID | Scenario | Target |
@@ -237,7 +258,7 @@ Targets marked TBD need load testing once SDKs exist.
 
 | Item | Type | Detail / mitigation |
 |---|---|---|
-| Open write API | Risk (high) | No auth yet; run only on trusted networks until API keys land |
+| Open write API | Resolved (M2) | All `/api/` endpoints require API keys; server/client keys scoped to environments/projects |
 | Dataset must fit in RAM | Debt | Fine for thousands of flags; add paging/LRU if needed |
 | Single instance, single writer | Risk | No HA; revisit if demanded (e.g. replication, litestream) |
 | UI on mock data | Debt | Replaced page by page as milestones land |
