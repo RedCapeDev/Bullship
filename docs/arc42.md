@@ -118,6 +118,8 @@ Convention: simplifications with a known ceiling are marked in code with a `pony
 ### 5.4 Planned structure *(milestone 1)*
 Flag definitions become global; flag state (enabled, default, rules) becomes per environment. Design spec: [milestone-1-flags-environments.md](milestone-1-flags-environments.md); plan: `.claude/plans/bullship.plan.md`. Further blocks to add: audit log, segments, API keys/auth, SDKs.
 
+Roadmap beyond Unleash OSS (features Unleash reserves for Enterprise: streaming, projects, dependencies, SSO, RBAC, change requests, analytics, signals, release templates): [superpowers/specs/2026-10-20-beyond-unleash-oss-design.md](superpowers/specs/2026-10-20-beyond-unleash-oss-design.md) *(proposed)*.
+
 ---
 
 ## 6. Runtime View
