@@ -6,30 +6,12 @@ const off = (t = 'OFF') => ({ badge: t, tone: 'off' as const })
 const warn = (t: string) => ({ badge: t, tone: 'warn' as const })
 
 export const tables: Record<string, Table> = {
-  Flags: {
-    columns: ['Name', 'Type', 'Production', 'Staging', 'Strategies', 'Updated'],
-    rows: [
-      ['new-checkout', 'release', on(), on(), 'gradual rollout 25%', '2 hours ago'],
-      ['dark-mode', 'release', on(), off(), 'default', 'yesterday'],
-      ['max-upload-mb', 'config', on('50'), on('10'), 'country in [PL, DE]', '3 days ago'],
-      ['beta-dashboard', 'experiment', off(), on(), 'segment: beta-testers', '1 week ago'],
-      ['legacy-export', 'kill switch', on(), on(), 'default', '2 weeks ago'],
-    ],
-  },
   Segments: {
     columns: ['Name', 'Constraints', 'Used by', 'Created'],
     rows: [
       ['beta-testers', 'userId in [u1, u2, u3]', '2 flags', '2026-09-02'],
       ['eu-customers', 'country in [PL, DE, FR]', '4 flags', '2026-08-14'],
       ['internal', 'email contains @bullship.dev', '1 flag', '2026-07-30'],
-    ],
-  },
-  Environments: {
-    columns: ['Name', 'Type', 'Flags enabled', 'API keys', 'Status'],
-    rows: [
-      ['production', 'production', '3 / 5', '2', on('active')],
-      ['staging', 'development', '3 / 5', '1', on('active')],
-      ['sandbox', 'development', '0 / 5', '0', off('disabled')],
     ],
   },
   'API keys': {

@@ -1,5 +1,7 @@
 <script lang="ts">
   import { playground, tables } from './mock'
+  import Flags from './pages/Flags.svelte'
+  import Environments from './pages/Environments.svelte'
 
   const menu = [
     {
@@ -34,7 +36,11 @@
       <h1>{active}</h1>
     </header>
     <main>
-      {#if table}
+      {#if active === 'Flags'}
+        <Flags />
+      {:else if active === 'Environments'}
+        <Environments />
+      {:else if table}
         <div class="scroll">
           <table>
             <thead>

@@ -98,3 +98,14 @@ tbody td:first-child { font-weight: 600; }
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; }
 }
+
+form.inline { display: flex; gap: .6rem; flex-wrap: wrap; margin-bottom: 1.25rem; }
+form.inline input { font: inherit; padding: .5rem .7rem; color: var(--text); background: var(--surface); border: 1px solid var(--border); border-radius: 6px; }
+main button:not(.badge) {
+  font: inherit; font-size: .85rem; padding: .4rem .9rem; color: var(--text); background: var(--surface);
+  border: 1px solid var(--border); border-radius: 6px; cursor: pointer;
+}
+main button:not(.badge):hover:not(:disabled) { background: var(--hover); }
+main button:disabled { opacity: .5; cursor: not-allowed; }
+button.badge { border: 0; cursor: pointer; font-family: inherit; }
+[role='alert'] { margin: 0 0 1rem; padding: .6rem .9rem; color: var(--warn-fg); background: var(--warn-bg); border-radius: 6px; }
