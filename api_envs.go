@@ -1,6 +1,10 @@
 package main
 
-import "net/http"
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+)
 
 func (a *App) envRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/environments", func(w http.ResponseWriter, r *http.Request) {
@@ -27,4 +31,68 @@ func (a *App) envRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("DELETE /api/environments/{env}", func(w http.ResponseWriter, r *http.Request) {
 		reply(w, map[string]bool{"ok": true}, a.store.DeleteEnv(r.Context(), r.PathValue("env")))
 	})
+	mux.HandleFunc("PUT /api/environments/{env}/flags/{key}", func(w http.ResponseWriter, r *http.Request) {
+		env, key := r.PathValue("env"), r.PathValue("key")
+		var st State
+		if err := decode(w, r, &st); err != nil {
+			reply(w, nil, err)
+			return
+		}
+		if err := a.store.PutState(r.Context(), env, key, st); err != nil {
+			reply(w, nil, err)
+			return
+		}
+		stored, _ := a.store.stateOf(env, key)
+		reply(w, stored, nil)
+	})
+	mux.HandleFunc("POST /api/environments/{env}/evaluate/{key}", func(w http.ResponseWriter, r *http.Request) {
+		env, key := r.PathValue("env"), r.PathValue("key")
+		if err := checkKeys(env, key); err != nil {
+			reply(w, nil, err)
+			return
+		}
+		var ctx map[string]any
+		if err := decode(w, r, &ctx); err != nil {
+			reply(w, nil, err)
+			return
+		}
+		f, ok := a.store.Get(env, key)
+		if !ok {
+			reply(w, nil, fmt.Errorf("%w: flag %s in environment %s", ErrNotFound, key, env))
+			return
+		}
+		v, why := f.Evaluate(ctx)
+		reply(w, struct {
+			Key    string          `json:"key"`
+			Value  json.RawMessage `json:"value"`
+			Reason string          `json:"reason"`
+		}{key, v, why}, nil)
+	})
+	mux.HandleFunc("POST /api/environments/{env}/evaluate", func(w http.ResponseWriter, r *http.Request) {
+		env := r.PathValue("env")
+		if err := checkKeys(env); err != nil {
+			reply(w, nil, err)
+			return
+		}
+		var ctx map[string]any
+		if err := decode(w, r, &ctx); err != nil {
+			reply(w, nil, err)
+			return
+		}
+		out, ok := a.store.EvaluateAll(env, ctx)
+		if !ok {
+			reply(w, nil, fmt.Errorf("%w: environment %s", ErrNotFound, env))
+			return
+		}
+		reply(w, out, nil)
+	})
+}
+
+func checkKeys(keys ...string) error {
+	for _, k := range keys {
+		if !validKey(k) {
+			return fmt.Errorf("%w: key %q", ErrInvalid, k)
+		}
+	}
+	return nil
 }
