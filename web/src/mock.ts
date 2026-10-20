@@ -1,9 +1,7 @@
 // Mock data for the menu pages; replaced by real API calls later.
 export type Table = { columns: string[]; rows: (string | { badge: string; tone: 'on' | 'off' | 'warn' })[][] }
 
-const on = (t = 'ON') => ({ badge: t, tone: 'on' as const })
 const off = (t = 'OFF') => ({ badge: t, tone: 'off' as const })
-const warn = (t: string) => ({ badge: t, tone: 'warn' as const })
 
 export const tables: Record<string, Table> = {
   Segments: {
@@ -12,15 +10,6 @@ export const tables: Record<string, Table> = {
       ['beta-testers', 'userId in [u1, u2, u3]', '2 flags', '2026-09-02'],
       ['eu-customers', 'country in [PL, DE, FR]', '4 flags', '2026-08-14'],
       ['internal', 'email contains @bullship.dev', '1 flag', '2026-07-30'],
-    ],
-  },
-  'API keys': {
-    columns: ['Name', 'Type', 'Environment', 'Last used', 'Status'],
-    rows: [
-      ['backend-prod', 'server', 'production', '1 minute ago', on('active')],
-      ['frontend-prod', 'client', 'production', '5 minutes ago', on('active')],
-      ['ci-staging', 'server', 'staging', '2 days ago', warn('stale')],
-      ['old-integration', 'server', 'staging', '3 months ago', off('revoked')],
     ],
   },
   Settings: {
