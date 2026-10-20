@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -10,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/bullship/bullship/eval"
 )
 
 func TestBrokerCoalesces(t *testing.T) {
@@ -335,5 +338,71 @@ func TestStreamHeadersAndHeartbeat(t *testing.T) {
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("no heartbeat")
+	}
+}
+
+func TestConfigRoute(t *testing.T) {
+	_, srv := newTestApp(t)
+	put(t, srv, "/api/flags/f", `{"description":"x"}`)
+	put(t, srv, "/api/environments/production/flags/f", `{"enabled":true,"default":true}`)
+	server := mkKey(t, srv, `{"name":"s","type":"server","env":"production"}`)
+	client := mkKey(t, srv, `{"name":"c","type":"client","env":"production"}`)
+	code, body := doAs(t, srv, server, "GET", "/api/environments/production/config", "")
+	var c eval.Config
+	json.Unmarshal([]byte(body), &c)
+	if code != 200 || c.Version < 1 || !c.Flags["f"].Enabled {
+		t.Fatalf("%d %s", code, body)
+	}
+	if code, _ := doAs(t, srv, client, "GET", "/api/environments/production/config", ""); code != 403 {
+		t.Fatal(code)
+	}
+	if code, _ := do(t, srv, "GET", "/api/environments/nope/config", ""); code != 404 {
+		t.Fatal(code)
+	}
+}
+
+func TestConfigScopedToKeyProjects(t *testing.T) {
+	_, srv := newTestApp(t)
+	put(t, srv, "/api/projects/a", `{"name":"A"}`)
+	put(t, srv, "/api/projects/b", `{"name":"B"}`)
+	put(t, srv, "/api/flags/fa", `{"project":"a"}`)
+	put(t, srv, "/api/flags/fb", `{"project":"b"}`)
+	server := mkKey(t, srv, `{"name":"s","type":"server","env":"production","projects":["a"]}`)
+	code, body := doAs(t, srv, server, "GET", "/api/environments/production/config", "")
+	var c eval.Config
+	json.Unmarshal([]byte(body), &c)
+	if code != 200 || len(c.Flags) != 1 {
+		t.Fatalf("%d %s", code, body)
+	}
+	if _, ok := c.Flags["fa"]; !ok {
+		t.Fatalf("%d %s", code, body)
+	}
+}
+
+func TestConfigStreamSnapshotThenUpdate(t *testing.T) {
+	_, srv := newTestApp(t)
+	put(t, srv, "/api/flags/f", `{"description":"x"}`)
+	server := mkKey(t, srv, `{"name":"s","type":"server","env":"production"}`)
+	r, cancel := openSSE(t, srv, "/api/environments/production/config/stream?key="+server)
+	defer cancel()
+	ev, data, err := readEvent(t, r)
+	if err != nil || ev != "config" {
+		t.Fatalf("%q %q %v", ev, data, err)
+	}
+	var c1 eval.Config
+	json.Unmarshal([]byte(data), &c1)
+	put(t, srv, "/api/environments/production/flags/f", `{"enabled":true,"default":true}`)
+	ev, data, err = readEvent(t, r)
+	if err != nil || ev != "config" {
+		t.Fatalf("%q %q %v", ev, data, err)
+	}
+	var c2 eval.Config
+	json.Unmarshal([]byte(data), &c2)
+	if c2.Version <= c1.Version || !c2.Flags["f"].Enabled {
+		t.Fatalf("version %d -> %d, enabled %v", c1.Version, c2.Version, c2.Flags["f"].Enabled)
+	}
+	client := mkKey(t, srv, `{"name":"c","type":"client","env":"production"}`)
+	if code, _ := doAs(t, srv, client, "GET", "/api/environments/production/config/stream", ""); code != 403 {
+		t.Fatal(code)
 	}
 }

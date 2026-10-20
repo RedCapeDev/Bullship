@@ -96,6 +96,16 @@ func (a *App) envRoutes(mux *http.ServeMux) {
 		}
 		reply(w, cfg.EvaluateAll(ctx), nil)
 	})))
+	server := a.auth.Require(KeyServer)
+	mux.Handle("GET /api/environments/{env}/config", server(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		env := r.PathValue("env")
+		cfg, ok := a.store.Config(env, projectsFrom(r))
+		if !ok {
+			reply(w, nil, fmt.Errorf("%w: environment %s", ErrNotFound, env))
+			return
+		}
+		reply(w, cfg, nil)
+	})))
 }
 
 func projectsFrom(r *http.Request) []string {
