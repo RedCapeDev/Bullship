@@ -1,6 +1,9 @@
 package main
 
 import (
+	"bufio"
+	"context"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -10,6 +13,54 @@ import (
 )
 
 const testAdminToken = "bs_admin_testtoken0000000000000000"
+
+func mkKey(t *testing.T, srv *httptest.Server, body string) string {
+	t.Helper()
+	code, resp := do(t, srv, "POST", "/api/api-keys", body)
+	if code != 200 {
+		t.Fatalf("mkKey %s: %d %s", body, code, resp)
+	}
+	var out struct{ Token string }
+	if err := json.Unmarshal([]byte(resp), &out); err != nil {
+		t.Fatal(err)
+	}
+	return out.Token
+}
+
+func rawReq(t *testing.T, srv *httptest.Server, method, path, token string, hdr map[string]string) *http.Response {
+	t.Helper()
+	req, err := http.NewRequest(method, srv.URL+path, strings.NewReader(""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	for k, v := range hdr {
+		req.Header.Set(k, v)
+	}
+	res, err := srv.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return res
+}
+
+func openSSE(t *testing.T, srv *httptest.Server, path string) (*bufio.Reader, context.CancelFunc) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	req, err := http.NewRequestWithContext(ctx, "GET", srv.URL+path, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := srv.Client().Do(req)
+	if err != nil {
+		cancel()
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { cancel(); res.Body.Close() })
+	return bufio.NewReader(res.Body), cancel
+}
 
 func newTestApp(t *testing.T, opts ...func(*Config)) (*App, *httptest.Server) {
 	t.Helper()

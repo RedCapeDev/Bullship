@@ -8,6 +8,7 @@ import (
 
 func (a *App) envRoutes(mux *http.ServeMux) {
 	admin := a.auth.Require()
+	sdk := a.auth.Require(KeyServer, KeyClient)
 	mux.Handle("GET /api/environments", admin(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		reply(w, a.store.Envs(), nil)
 	})))
@@ -50,7 +51,7 @@ func (a *App) envRoutes(mux *http.ServeMux) {
 		}
 		reply(w, stored, nil)
 	})))
-	mux.Handle("POST /api/environments/{env}/evaluate/{key}", admin(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	mux.Handle("POST /api/environments/{env}/evaluate/{key}", sdk(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		env, key := r.PathValue("env"), r.PathValue("key")
 		if err := checkKeys(env, key); err != nil {
 			reply(w, nil, err)
@@ -61,19 +62,23 @@ func (a *App) envRoutes(mux *http.ServeMux) {
 			reply(w, nil, err)
 			return
 		}
-		f, ok := a.store.Get(env, key)
+		cfg, ok := a.store.Config(env, projectsFrom(r))
 		if !ok {
+			reply(w, nil, fmt.Errorf("%w: environment %s", ErrNotFound, env))
+			return
+		}
+		if _, ok := cfg.Flags[key]; !ok {
 			reply(w, nil, fmt.Errorf("%w: flag %s in environment %s", ErrNotFound, key, env))
 			return
 		}
-		v, why := f.Evaluate(ctx)
+		v, why, _ := cfg.Evaluate(key, ctx)
 		reply(w, struct {
 			Key    string          `json:"key"`
 			Value  json.RawMessage `json:"value"`
 			Reason string          `json:"reason"`
 		}{key, v, why}, nil)
 	})))
-	mux.Handle("POST /api/environments/{env}/evaluate", admin(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	mux.Handle("POST /api/environments/{env}/evaluate", sdk(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		env := r.PathValue("env")
 		if err := checkKeys(env); err != nil {
 			reply(w, nil, err)
@@ -84,13 +89,21 @@ func (a *App) envRoutes(mux *http.ServeMux) {
 			reply(w, nil, err)
 			return
 		}
-		out, ok := a.store.EvaluateAll(env, ctx)
+		cfg, ok := a.store.Config(env, projectsFrom(r))
 		if !ok {
 			reply(w, nil, fmt.Errorf("%w: environment %s", ErrNotFound, env))
 			return
 		}
-		reply(w, out, nil)
+		reply(w, cfg.EvaluateAll(ctx), nil)
 	})))
+}
+
+func projectsFrom(r *http.Request) []string {
+	p, ok := principalFrom(r.Context())
+	if !ok {
+		return nil
+	}
+	return p.Projects
 }
 
 func checkKeys(keys ...string) error {

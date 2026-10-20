@@ -9,12 +9,14 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 )
 
 func createKey(t *testing.T, srv *httptest.Server, body string) string {
@@ -268,6 +270,123 @@ func TestLastUsedFlushed(t *testing.T) {
 	if len(keys2) != 1 || keys2[0].LastUsedAt == nil {
 		t.Fatalf("%+v", keys2)
 	}
+}
+
+func TestEnvBoundKeys(t *testing.T) {
+	_, srv := newTestApp(t)
+	put(t, srv, "/api/environments/staging", `{"name":"Staging"}`)
+	put(t, srv, "/api/flags/f", `{"description":"x"}`)
+	for _, typ := range []string{"server", "client"} {
+		tk := mkKey(t, srv, `{"name":"k","type":"`+typ+`","env":"production"}`)
+		for path, want := range map[string]int{
+			"/api/environments/production/evaluate":   200,
+			"/api/environments/production/evaluate/f": 200,
+			"/api/environments/staging/evaluate":      403,
+			"/api/environments/staging/evaluate/f":    403,
+		} {
+			if code, _ := doAs(t, srv, tk, "POST", path, `{}`); code != want {
+				t.Fatalf("%s %s: %d", typ, path, code)
+			}
+		}
+	}
+}
+
+func TestProjectScopedKeys(t *testing.T) {
+	_, srv := newTestApp(t)
+	put(t, srv, "/api/projects/a", `{"name":"A"}`)
+	put(t, srv, "/api/projects/b", `{"name":"B"}`)
+	put(t, srv, "/api/flags/fa", `{"project":"a"}`)
+	put(t, srv, "/api/flags/fb", `{"project":"b"}`)
+	put(t, srv, "/api/environments/production/flags/fa", `{"enabled":true,"default":true}`)
+	put(t, srv, "/api/environments/production/flags/fb", `{"enabled":true,"default":true}`)
+	tk := mkKey(t, srv, `{"name":"k","type":"client","env":"production","projects":["a"]}`)
+	code, body := doAs(t, srv, tk, "POST", "/api/environments/production/evaluate", `{}`)
+	if code != 200 || strings.TrimSpace(body) != `{"fa":true}` {
+		t.Fatalf("%d %s", code, body)
+	}
+	code, _ = doAs(t, srv, tk, "POST", "/api/environments/production/evaluate/fa", `{}`)
+	if code != 200 {
+		t.Fatalf("evaluate fa: %d", code)
+	}
+	code, _ = doAs(t, srv, tk, "POST", "/api/environments/production/evaluate/fb", `{}`)
+	if code != 404 {
+		t.Fatalf("evaluate fb: %d", code)
+	}
+
+	r, cancel := openSSE(t, srv, "/api/environments/production/stream?key="+tk+"&context=%7B%7D")
+	defer cancel()
+	if ev, data, _ := readEvent(t, r); ev != "flags" || data != `{"fa":true}` {
+		t.Fatalf("%q %q", ev, data)
+	}
+	put(t, srv, "/api/environments/production/flags/fb", `{"enabled":false,"default":false}`)
+	noEvent(t, r, 200*time.Millisecond)
+}
+
+func TestClientKeyStreamsViaQueryKey(t *testing.T) {
+	_, srv := newTestApp(t)
+	put(t, srv, "/api/environments/staging", `{"name":"Staging"}`)
+	put(t, srv, "/api/flags/f", `{"description":"x"}`)
+	tk := mkKey(t, srv, `{"name":"k","type":"client","env":"production"}`)
+	r, cancel := openSSE(t, srv, "/api/environments/production/stream?key="+tk+"&context=%7B%7D")
+	defer cancel()
+	if ev, data, _ := readEvent(t, r); ev != "flags" || data != `{"f":false}` {
+		t.Fatalf("%q %q", ev, data)
+	}
+	if code, _ := doAs(t, srv, "", "GET", "/api/environments/production/stream?context=%7B%7D", ""); code != 401 {
+		t.Fatalf("no key: %d", code)
+	}
+	if code, _ := doAs(t, srv, mkKey(t, srv, `{"name":"s","type":"client","env":"staging"}`), "GET", "/api/environments/production/stream?context=%7B%7D", ""); code != 403 {
+		t.Fatalf("wrong env: %d", code)
+	}
+}
+
+func TestCORS(t *testing.T) {
+	_, srv := newTestApp(t, func(c *Config) { c.CORSOrigins = []string{"https://app.example"} })
+	tk := mkKey(t, srv, `{"name":"k","type":"client","env":"production"}`)
+	o := map[string]string{"Origin": "https://app.example"}
+
+	checkHeaders := func(res *http.Response, allowed bool) {
+		_, has := res.Header["Access-Control-Allow-Origin"]
+		if allowed && !has {
+			t.Fatal("missing ACAO")
+		}
+		if !allowed && has {
+			t.Fatal("unexpected ACAO")
+		}
+	}
+
+	res := rawReq(t, srv, "OPTIONS", "/api/environments/production/evaluate", "", o)
+	if res.StatusCode != 204 {
+		t.Fatalf("options status %d", res.StatusCode)
+	}
+	checkHeaders(res, true)
+	if h := res.Header.Get("Access-Control-Allow-Headers"); !strings.Contains(h, "Authorization") {
+		t.Fatalf("allow-headers %q", h)
+	}
+	if h := res.Header.Get("Access-Control-Allow-Methods"); !strings.Contains(h, "POST") {
+		t.Fatalf("allow-methods %q", h)
+	}
+	res.Body.Close()
+
+	res = rawReq(t, srv, "OPTIONS", "/api/environments/production/evaluate", "", map[string]string{"Origin": "https://evil.example"})
+	checkHeaders(res, false)
+	res.Body.Close()
+
+	res = rawReq(t, srv, "POST", "/api/environments/production/evaluate", tk, o)
+	checkHeaders(res, true)
+	res.Body.Close()
+
+	res = rawReq(t, srv, "GET", "/api/environments/production/stream?key="+tk+"&context=%7B%7D", "", o)
+	checkHeaders(res, true)
+	res.Body.Close()
+
+	res = rawReq(t, srv, "GET", "/api/flags", testAdminToken, o)
+	checkHeaders(res, false)
+	res.Body.Close()
+
+	res = rawReq(t, srv, "OPTIONS", "/api/flags", testAdminToken, o)
+	checkHeaders(res, false)
+	res.Body.Close()
 }
 
 func TestReplyMapsAuthErrors(t *testing.T) {

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -34,28 +35,28 @@ func (b *Broker) Subscribe(env string) (<-chan struct{}, func()) {
 	b.mu.Unlock()
 	return ch, func() {
 		b.mu.Lock()
-		defer b.mu.Unlock()
-		if m := b.subs[env]; m != nil {
+		if m, ok := b.subs[env]; ok {
 			delete(m, ch)
 			if len(m) == 0 {
 				delete(b.subs, env)
 			}
 		}
+		b.mu.Unlock()
 	}
 }
 
 func (b *Broker) Publish(env string) {
 	b.mu.Lock()
-	defer b.mu.Unlock()
 	signal(b.subs[env])
+	b.mu.Unlock()
 }
 
 func (b *Broker) PublishAll() {
 	b.mu.Lock()
-	defer b.mu.Unlock()
 	for _, m := range b.subs {
 		signal(m)
 	}
+	b.mu.Unlock()
 }
 
 func signal(m map[chan struct{}]struct{}) {
@@ -70,11 +71,11 @@ func signal(m map[chan struct{}]struct{}) {
 // CloseEnv closes and forgets every subscriber channel of env.
 func (b *Broker) CloseEnv(env string) {
 	b.mu.Lock()
-	defer b.mu.Unlock()
 	for ch := range b.subs[env] {
 		close(ch)
 	}
 	delete(b.subs, env)
+	b.mu.Unlock()
 }
 
 func (b *Broker) Len(env string) int {
@@ -95,16 +96,20 @@ func streamHandler(st *Store, heartbeat time.Duration) http.HandlerFunc {
 				return
 			}
 		}
+		if _, ok := st.Config(env, projectsFrom(r)); !ok {
+			http.Error(w, "environment not found: "+env, http.StatusNotFound)
+			return
+		}
 		// Subscribe before the first snapshot so a change landing in between is not lost.
 		signals, cancel := st.broker.Subscribe(env)
 		defer cancel()
 
 		snapshot := func() ([]byte, bool) {
-			flags, ok := st.EvaluateAll(env, ctx)
+			cfg, ok := st.Config(env, projectsFrom(r))
 			if !ok {
 				return nil, false
 			}
-			data, err := json.Marshal(flags)
+			data, err := json.Marshal(cfg.EvaluateAll(ctx))
 			return data, err == nil
 		}
 		write := func(data []byte) bool {
@@ -124,6 +129,7 @@ func streamHandler(st *Store, heartbeat time.Duration) http.HandlerFunc {
 		if !write(data) {
 			return
 		}
+		lastSent := data
 
 		tick := time.NewTicker(heartbeat)
 		defer tick.Stop()
@@ -136,9 +142,13 @@ func streamHandler(st *Store, heartbeat time.Duration) http.HandlerFunc {
 					return
 				}
 				data, ok := snapshot()
-				if !ok || !write(data) {
+				if !ok || bytes.Equal(data, lastSent) {
+					continue
+				}
+				if !write(data) {
 					return
 				}
+				lastSent = data
 			case <-tick.C:
 				if _, err := fmt.Fprint(w, ": ping\n\n"); err != nil || http.NewResponseController(w).Flush() != nil {
 					return
