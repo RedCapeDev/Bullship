@@ -4,7 +4,7 @@ import "net/http"
 
 func (a *App) flagRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/flags", func(w http.ResponseWriter, r *http.Request) {
-		reply(w, a.store.List(), nil)
+		reply(w, a.store.List(r.URL.Query().Get("project")), nil)
 	})
 	mux.HandleFunc("PUT /api/flags/{key}", func(w http.ResponseWriter, r *http.Request) {
 		var body struct {

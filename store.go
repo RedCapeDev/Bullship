@@ -12,6 +12,7 @@ import (
 type FlagDef struct {
 	Key         string `json:"key"`
 	Description string `json:"description"`
+	Project     string `json:"project"`
 }
 
 type Env struct {
@@ -29,6 +30,7 @@ type State struct {
 type FlagView struct {
 	Key          string           `json:"key"`
 	Description  string           `json:"description"`
+	Project      string           `json:"project"`
 	Environments map[string]State `json:"environments"`
 }
 
@@ -41,29 +43,46 @@ func zeroState() State {
 // (read path never touches SQLite); SQLite is the durable copy, written first.
 // ponytail: whole dataset in RAM; fine for thousands of flags, add LRU/paging beyond that.
 type Store struct {
-	db     *sql.DB
-	mu     sync.RWMutex
-	defs   map[string]FlagDef
-	envs   map[string]Env
-	state  map[string]map[string]State // env key -> flag key -> state
-	broker *Broker
+	db       *sql.DB
+	mu       sync.RWMutex
+	defs     map[string]FlagDef
+	envs     map[string]Env
+	projects map[string]Project
+	state    map[string]map[string]State // env key -> flag key -> state
+	broker   *Broker
 }
 
 func newStore(db *sql.DB) (*Store, error) {
-	s := &Store{db: db, defs: map[string]FlagDef{}, envs: map[string]Env{}, state: map[string]map[string]State{}, broker: newBroker()}
-	rows, err := db.Query(`SELECT key, description FROM flags`)
+	s := &Store{db: db, defs: map[string]FlagDef{}, projects: map[string]Project{}, envs: map[string]Env{}, state: map[string]map[string]State{}, broker: newBroker()}
+	rows, err := db.Query(`SELECT key, description, project FROM flags`)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var d FlagDef
-		if err := rows.Scan(&d.Key, &d.Description); err != nil {
+		if err := rows.Scan(&d.Key, &d.Description, &d.Project); err != nil {
 			return nil, err
 		}
 		s.defs[d.Key] = d
 	}
 	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	prows, err := db.Query(`SELECT key, name, description FROM projects`)
+	if err != nil {
+		return nil, err
+	}
+	defer prows.Close()
+	for prows.Next() {
+		var p Project
+		if err := prows.Scan(&p.Key, &p.Name, &p.Description); err != nil {
+			return nil, err
+		}
+		s.projects[p.Key] = p
+	}
+	if err := prows.Err(); err != nil {
 		return nil, err
 	}
 
@@ -147,12 +166,16 @@ func (s *Store) stateOf(env, key string) (State, bool) {
 	return State{Enabled: f.Enabled, Default: f.Default, Rules: f.Rules}, true
 }
 
-func (s *Store) List() []FlagView {
+// List returns flag views sorted by key; project "" means all projects.
+func (s *Store) List(project string) []FlagView {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	out := make([]FlagView, 0, len(s.defs))
 	for k, d := range s.defs {
-		v := FlagView{Key: k, Description: d.Description, Environments: make(map[string]State, len(s.envs))}
+		if project != "" && d.Project != project {
+			continue
+		}
+		v := FlagView{Key: k, Description: d.Description, Project: d.Project, Environments: make(map[string]State, len(s.envs))}
 		for e := range s.envs {
 			st, ok := s.state[e][k]
 			if !ok {
@@ -204,16 +227,23 @@ func (s *Store) tx(ctx context.Context, fn func(*sql.Tx) error) error {
 	return tx.Commit()
 }
 
-// PutFlag creates a flag or updates its description; per-environment state is untouched.
+// PutFlag creates a flag or updates its description and project (empty means
+// "default"; unknown project is ErrNotFound); per-environment state is untouched.
 func (s *Store) PutFlag(ctx context.Context, d FlagDef) error {
 	if !validKey(d.Key) {
 		return fmt.Errorf("%w: flag key %q", ErrInvalid, d.Key)
 	}
+	if d.Project == "" {
+		d.Project = "default"
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if _, ok := s.projects[d.Project]; !ok {
+		return fmt.Errorf("%w: project %s", ErrNotFound, d.Project)
+	}
 	err := s.tx(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, `INSERT INTO flags(key,description) VALUES(?,?)
-			ON CONFLICT(key) DO UPDATE SET description=excluded.description`, d.Key, d.Description)
+		_, err := tx.ExecContext(ctx, `INSERT INTO flags(key,description,project) VALUES(?,?,?)
+			ON CONFLICT(key) DO UPDATE SET description=excluded.description, project=excluded.project`, d.Key, d.Description, d.Project)
 		return err
 	})
 	if err != nil {

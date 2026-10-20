@@ -133,3 +133,37 @@ func TestOpenDBUpgradesPreM1Database(t *testing.T) {
 		t.Fatalf("seed copy: enabled=%d err=%v", enabled, err)
 	}
 }
+
+func TestMigration1UpgradesM1Database(t *testing.T) {
+	db := rawDB(t)
+	if err := runMigrations(db, migrations[:1]); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO flags(key, description) VALUES('old','')`); err != nil {
+		t.Fatal(err)
+	}
+	if err := runMigrations(db, migrations); err != nil {
+		t.Fatal(err)
+	}
+	if v := version(t, db); v != 2 {
+		t.Fatalf("version = %d, want 2", v)
+	}
+	var p string
+	if err := db.QueryRow(`SELECT project FROM flags WHERE key='old'`).Scan(&p); err != nil || p != "default" {
+		t.Fatalf("project = %q err %v", p, err)
+	}
+	var keys []string
+	rows, err := db.Query(`SELECT key FROM projects`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var k string
+		rows.Scan(&k)
+		keys = append(keys, k)
+	}
+	if !reflect.DeepEqual(keys, []string{"default"}) {
+		t.Fatalf("projects = %v", keys)
+	}
+}

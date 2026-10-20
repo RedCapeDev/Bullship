@@ -81,7 +81,7 @@ func TestPutStateDefaults(t *testing.T) {
 	st, _ := testStore(t)
 	mustNil(t, st.PutFlag(bg, FlagDef{Key: "f"}))
 	mustNil(t, st.PutState(bg, "production", "f", State{Enabled: true}))
-	v := st.List()[0].Environments["production"]
+	v := st.List("")[0].Environments["production"]
 	if string(v.Default) != "false" || v.Rules == nil || len(v.Rules) != 0 {
 		t.Fatalf("%+v", v)
 	}

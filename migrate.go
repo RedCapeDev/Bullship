@@ -10,7 +10,7 @@ import (
 // once released; PRAGMA user_version records how many have run.
 type migration func(tx *sql.Tx) error
 
-var migrations = []migration{migration0}
+var migrations = []migration{migration0, migration1}
 
 func migrate(db *sql.DB) error { return runMigrations(db, migrations) }
 
