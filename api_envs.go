@@ -7,10 +7,11 @@ import (
 )
 
 func (a *App) envRoutes(mux *http.ServeMux) {
-	mux.HandleFunc("GET /api/environments", func(w http.ResponseWriter, r *http.Request) {
+	admin := a.auth.Require()
+	mux.Handle("GET /api/environments", admin(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		reply(w, a.store.Envs(), nil)
-	})
-	mux.HandleFunc("PUT /api/environments/{env}", func(w http.ResponseWriter, r *http.Request) {
+	})))
+	mux.Handle("PUT /api/environments/{env}", admin(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var body struct {
 			Name string `json:"name"`
 		}
@@ -27,11 +28,11 @@ func (a *App) envRoutes(mux *http.ServeMux) {
 			return
 		}
 		reply(w, e, nil)
-	})
-	mux.HandleFunc("DELETE /api/environments/{env}", func(w http.ResponseWriter, r *http.Request) {
+	})))
+	mux.Handle("DELETE /api/environments/{env}", admin(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		reply(w, map[string]bool{"ok": true}, a.store.DeleteEnv(r.Context(), r.PathValue("env")))
-	})
-	mux.HandleFunc("PUT /api/environments/{env}/flags/{key}", func(w http.ResponseWriter, r *http.Request) {
+	})))
+	mux.Handle("PUT /api/environments/{env}/flags/{key}", admin(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		env, key := r.PathValue("env"), r.PathValue("key")
 		var st State
 		if err := decode(w, r, &st); err != nil {
@@ -48,8 +49,8 @@ func (a *App) envRoutes(mux *http.ServeMux) {
 			return
 		}
 		reply(w, stored, nil)
-	})
-	mux.HandleFunc("POST /api/environments/{env}/evaluate/{key}", func(w http.ResponseWriter, r *http.Request) {
+	})))
+	mux.Handle("POST /api/environments/{env}/evaluate/{key}", admin(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		env, key := r.PathValue("env"), r.PathValue("key")
 		if err := checkKeys(env, key); err != nil {
 			reply(w, nil, err)
@@ -71,8 +72,8 @@ func (a *App) envRoutes(mux *http.ServeMux) {
 			Value  json.RawMessage `json:"value"`
 			Reason string          `json:"reason"`
 		}{key, v, why}, nil)
-	})
-	mux.HandleFunc("POST /api/environments/{env}/evaluate", func(w http.ResponseWriter, r *http.Request) {
+	})))
+	mux.Handle("POST /api/environments/{env}/evaluate", admin(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		env := r.PathValue("env")
 		if err := checkKeys(env); err != nil {
 			reply(w, nil, err)
@@ -89,7 +90,7 @@ func (a *App) envRoutes(mux *http.ServeMux) {
 			return
 		}
 		reply(w, out, nil)
-	})
+	})))
 }
 
 func checkKeys(keys ...string) error {

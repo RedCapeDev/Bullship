@@ -31,6 +31,10 @@ func reply(w http.ResponseWriter, v any, err error) {
 			code = http.StatusNotFound
 		case errors.Is(err, ErrConflict):
 			code = http.StatusConflict
+		case errors.Is(err, ErrUnauthorized):
+			code = http.StatusUnauthorized
+		case errors.Is(err, ErrForbidden):
+			code = http.StatusForbidden
 		}
 		http.Error(w, err.Error(), code)
 		return

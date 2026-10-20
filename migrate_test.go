@@ -145,8 +145,8 @@ func TestMigration1UpgradesM1Database(t *testing.T) {
 	if err := runMigrations(db, migrations); err != nil {
 		t.Fatal(err)
 	}
-	if v := version(t, db); v != 2 {
-		t.Fatalf("version = %d, want 2", v)
+	if v := version(t, db); v != 3 {
+		t.Fatalf("version = %d, want 3", v)
 	}
 	var p string
 	if err := db.QueryRow(`SELECT project FROM flags WHERE key='old'`).Scan(&p); err != nil || p != "default" {

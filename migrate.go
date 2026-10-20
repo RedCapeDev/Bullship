@@ -10,7 +10,7 @@ import (
 // once released; PRAGMA user_version records how many have run.
 type migration func(tx *sql.Tx) error
 
-var migrations = []migration{migration0, migration1}
+var migrations = []migration{migration0, migration1, migration2}
 
 func migrate(db *sql.DB) error { return runMigrations(db, migrations) }
 
@@ -76,6 +76,23 @@ CREATE TABLE IF NOT EXISTS flag_env (
 	rules    TEXT NOT NULL DEFAULT '[]',
 	PRIMARY KEY (flag_key, env_key)
 ) WITHOUT ROWID;`
+
+// migration2 adds API keys.
+func migration2(tx *sql.Tx) error {
+	_, err := tx.Exec(`CREATE TABLE IF NOT EXISTS api_keys (
+		id          TEXT PRIMARY KEY,
+		name        TEXT NOT NULL,
+		type        TEXT NOT NULL,
+		env         TEXT NOT NULL DEFAULT '',
+		projects    TEXT NOT NULL,
+		prefix      TEXT NOT NULL,
+		hash        TEXT NOT NULL UNIQUE,
+		created_at  INTEGER NOT NULL,
+		last_used_at INTEGER,
+		revoked_at  INTEGER
+	) WITHOUT ROWID`)
+	return err
+}
 
 // migration0 is the M1 schema plus its one-shot seed: creates `production` and
 // copies every pre-environment flag state into it (only while environments is empty).

@@ -9,9 +9,11 @@ import (
 	"testing"
 )
 
+const testAdminToken = "bs_admin_testtoken0000000000000000"
+
 func newTestApp(t *testing.T, opts ...func(*Config)) (*App, *httptest.Server) {
 	t.Helper()
-	cfg := Config{DBPath: filepath.Join(t.TempDir(), "t.db")}
+	cfg := Config{DBPath: filepath.Join(t.TempDir(), "t.db"), AdminToken: testAdminToken}
 	for _, o := range opts {
 		o(&cfg)
 	}
@@ -27,11 +29,14 @@ func newTestApp(t *testing.T, opts ...func(*Config)) (*App, *httptest.Server) {
 	return app, srv
 }
 
-func do(t *testing.T, srv *httptest.Server, method, path, body string) (int, string) {
+func doAs(t *testing.T, srv *httptest.Server, token, method, path, body string) (int, string) {
 	t.Helper()
 	req, err := http.NewRequest(method, srv.URL+path, strings.NewReader(body))
 	if err != nil {
 		t.Fatal(err)
+	}
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
 	}
 	res, err := srv.Client().Do(req)
 	if err != nil {
@@ -43,6 +48,10 @@ func do(t *testing.T, srv *httptest.Server, method, path, body string) (int, str
 		t.Fatal(err)
 	}
 	return res.StatusCode, string(b)
+}
+
+func do(t *testing.T, srv *httptest.Server, method, path, body string) (int, string) {
+	return doAs(t, srv, testAdminToken, method, path, body)
 }
 
 func put(t *testing.T, srv *httptest.Server, path, body string) {

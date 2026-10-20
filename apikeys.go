@@ -1,0 +1,314 @@
+package main
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/base32"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"log"
+	"sort"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+)
+
+// KeyType is the kind of API key.
+type KeyType string
+
+const (
+	KeyAdmin  KeyType = "admin"
+	KeyServer KeyType = "server"
+	KeyClient KeyType = "client"
+)
+
+// APIKey is the durable record of an API key. The full token is shown once at creation.
+type APIKey struct {
+	ID         string     `json:"id"`
+	Name       string     `json:"name"`
+	Type       KeyType    `json:"type"`
+	Env        string     `json:"env"`
+	Projects   []string   `json:"projects"`
+	Prefix     string     `json:"prefix"`
+	CreatedAt  time.Time  `json:"created_at"`
+	LastUsedAt *time.Time `json:"last_used_at"`
+	RevokedAt  *time.Time `json:"revoked_at"`
+}
+
+type keyEntry struct {
+	APIKey
+	hash     string
+	lastUsed atomic.Int64
+	dirty    atomic.Bool
+}
+
+// Auth holds the in-memory API-key map and the optional BULLSHIP_ADMIN_TOKEN hash.
+type Auth struct {
+	db        *sql.DB
+	mu        sync.RWMutex
+	byID      map[string]*keyEntry
+	byHash    map[string]*keyEntry
+	adminHash [32]byte
+	adminToken string
+	ticker    *time.Ticker
+	stop      chan struct{}
+	done      chan struct{}
+}
+
+func newAuth(db *sql.DB, adminToken string) (*Auth, error) {
+	a := &Auth{
+		db:         db,
+		byID:       map[string]*keyEntry{},
+		byHash:     map[string]*keyEntry{},
+		adminToken: adminToken,
+		stop:       make(chan struct{}),
+		done:       make(chan struct{}),
+	}
+	if adminToken != "" {
+		a.adminHash = sha256.Sum256([]byte(adminToken))
+	}
+	rows, err := db.Query(`SELECT id, name, type, env, projects, prefix, hash, created_at, last_used_at, revoked_at FROM api_keys`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var k APIKey
+		var projects, hash string
+		var created int64
+		var lastUsed, revoked sql.NullInt64
+		if err := rows.Scan(&k.ID, &k.Name, &k.Type, &k.Env, &projects, &k.Prefix, &hash, &created, &lastUsed, &revoked); err != nil {
+			return nil, err
+		}
+		if err := json.Unmarshal([]byte(projects), &k.Projects); err != nil {
+			return nil, err
+		}
+		k.CreatedAt = time.Unix(created, 0)
+		if lastUsed.Valid {
+			t := time.Unix(lastUsed.Int64, 0)
+			k.LastUsedAt = &t
+		}
+		if revoked.Valid {
+			t := time.Unix(revoked.Int64, 0)
+			k.RevokedAt = &t
+		}
+		e := &keyEntry{APIKey: k, hash: hash}
+		if lastUsed.Valid {
+			e.lastUsed.Store(lastUsed.Int64)
+		}
+		a.byID[k.ID] = e
+		if k.RevokedAt == nil {
+			a.byHash[hash] = e
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	if adminToken == "" && !a.hasActiveAdmin() {
+		_, token, err := a.CreateKey(context.Background(), "bootstrap admin", KeyAdmin, "", nil)
+		if err != nil {
+			return nil, err
+		}
+		log.Printf("bootstrap admin token created: %s", token)
+	}
+
+	a.ticker = time.NewTicker(60 * time.Second)
+	go a.flushLoop()
+	return a, nil
+}
+
+func (a *Auth) hasActiveAdmin() bool {
+	for _, e := range a.byHash {
+		if e.Type == KeyAdmin {
+			return true
+		}
+	}
+	return false
+}
+
+func (a *Auth) flushLoop() {
+	defer close(a.done)
+	for {
+		select {
+		case <-a.ticker.C:
+			_ = a.flushUsed(context.Background())
+		case <-a.stop:
+			_ = a.flushUsed(context.Background())
+			return
+		}
+	}
+}
+
+// flushUsed writes dirty last_used_at values to SQLite.
+func (a *Auth) flushUsed(ctx context.Context) error {
+	a.mu.RLock()
+	pending := make([]*keyEntry, 0, len(a.byID))
+	for _, e := range a.byID {
+		if e.dirty.Load() {
+			pending = append(pending, e)
+		}
+	}
+	a.mu.RUnlock()
+	if len(pending) == 0 {
+		return nil
+	}
+	tx, err := a.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	stmt, err := tx.PrepareContext(ctx, `UPDATE api_keys SET last_used_at=? WHERE id=?`)
+	if err != nil {
+		return err
+	}
+	defer stmt.Close()
+	for _, e := range pending {
+		if _, err := stmt.ExecContext(ctx, e.lastUsed.Load(), e.ID); err != nil {
+			return err
+		}
+		t := time.Unix(e.lastUsed.Load(), 0)
+		e.LastUsedAt = &t
+		e.dirty.Store(false)
+	}
+	return tx.Commit()
+}
+
+// Close stops the flush loop and flushes pending usage times.
+func (a *Auth) Close() error {
+	if a.ticker != nil {
+		a.ticker.Stop()
+		close(a.stop)
+		<-a.done
+	}
+	return nil
+}
+
+// CreateKey creates a new API key and returns its record plus the full token.
+func (a *Auth) CreateKey(ctx context.Context, name string, t KeyType, env string, projects []string) (APIKey, string, error) {
+	var zero APIKey
+	if len(name) == 0 || len(name) > 100 {
+		return zero, "", fmt.Errorf("%w: name must be 1-100 characters", ErrInvalid)
+	}
+	switch t {
+	case KeyAdmin, KeyServer, KeyClient:
+	default:
+		return zero, "", fmt.Errorf("%w: type must be admin, server or client", ErrInvalid)
+	}
+	if t == KeyAdmin {
+		if env != "" {
+			return zero, "", fmt.Errorf("%w: admin key cannot be environment-bound", ErrInvalid)
+		}
+		projects = []string{"*"}
+	} else {
+		if env == "" {
+			return zero, "", fmt.Errorf("%w: server/client key requires env", ErrInvalid)
+		}
+		if !validKey(env) {
+			return zero, "", fmt.Errorf("%w: env key %q", ErrInvalid, env)
+		}
+		var n int
+		if err := a.db.QueryRowContext(ctx, `SELECT count(*) FROM environments WHERE key=?`, env).Scan(&n); err != nil {
+			return zero, "", err
+		}
+		if n == 0 {
+			return zero, "", fmt.Errorf("%w: environment %s", ErrInvalid, env)
+		}
+	}
+	if len(projects) == 0 {
+		projects = []string{"*"}
+	}
+	for _, p := range projects {
+		if p == "*" {
+			continue
+		}
+		if !validKey(p) {
+			return zero, "", fmt.Errorf("%w: project key %q", ErrInvalid, p)
+		}
+	}
+
+	idBytes := make([]byte, 8)
+	if _, err := rand.Read(idBytes); err != nil {
+		return zero, "", err
+	}
+	id := hex.EncodeToString(idBytes)
+
+	random := make([]byte, 16)
+	if _, err := rand.Read(random); err != nil {
+		return zero, "", err
+	}
+	token := "bs_" + string(t) + "_" + strings.ToLower(base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(random))
+	prefix := token[:len("bs_")+len(string(t))+1+4]
+
+	hash := sha256.Sum256([]byte(token))
+	hashStr := hex.EncodeToString(hash[:])
+	now := time.Now()
+	k := APIKey{
+		ID:        id,
+		Name:      name,
+		Type:      t,
+		Env:       env,
+		Projects:  projects,
+		Prefix:    prefix,
+		CreatedAt: now,
+	}
+	projectsJSON, err := json.Marshal(projects)
+	if err != nil {
+		return zero, "", err
+	}
+
+	_, err = a.db.ExecContext(ctx, `INSERT INTO api_keys(id,name,type,env,projects,prefix,hash,created_at) VALUES(?,?,?,?,?,?,?,?)`,
+		id, name, string(t), env, string(projectsJSON), prefix, hashStr, now.Unix())
+	if err != nil {
+		return zero, "", err
+	}
+
+	e := &keyEntry{APIKey: k, hash: hashStr}
+	a.mu.Lock()
+	a.byID[id] = e
+	a.byHash[hashStr] = e
+	a.mu.Unlock()
+	return k, token, nil
+}
+
+// RevokeKey marks a key as revoked. Idempotent when already revoked; ErrNotFound for unknown id.
+func (a *Auth) RevokeKey(ctx context.Context, id string) error {
+	now := time.Now().Unix()
+	res, err := a.db.ExecContext(ctx, `UPDATE api_keys SET revoked_at=? WHERE id=? AND revoked_at IS NULL`, now, id)
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	a.mu.Lock()
+	if e, ok := a.byID[id]; ok {
+		t := time.Unix(now, 0)
+		e.RevokedAt = &t
+		delete(a.byHash, e.hash)
+	}
+	a.mu.Unlock()
+	if n == 0 {
+		if _, ok := a.byID[id]; !ok {
+			return fmt.Errorf("%w: key %s", ErrNotFound, id)
+		}
+	}
+	return nil
+}
+
+// Keys returns every API key, revoked included, newest first.
+func (a *Auth) Keys() []APIKey {
+	a.mu.RLock()
+	out := make([]APIKey, 0, len(a.byID))
+	for _, e := range a.byID {
+		out = append(out, e.APIKey)
+	}
+	a.mu.RUnlock()
+	sort.Slice(out, func(i, j int) bool { return out[i].CreatedAt.After(out[j].CreatedAt) })
+	return out
+}

@@ -6,7 +6,8 @@ import (
 )
 
 func (a *App) flagRoutes(mux *http.ServeMux) {
-	mux.HandleFunc("GET /api/flags", func(w http.ResponseWriter, r *http.Request) {
+	admin := a.auth.Require()
+	mux.Handle("GET /api/flags", admin(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		project := r.URL.Query().Get("project")
 		if project != "" {
 			if !validKey(project) {
@@ -19,8 +20,8 @@ func (a *App) flagRoutes(mux *http.ServeMux) {
 			}
 		}
 		reply(w, a.store.List(project), nil)
-	})
-	mux.HandleFunc("PUT /api/flags/{key}", func(w http.ResponseWriter, r *http.Request) {
+	})))
+	mux.Handle("PUT /api/flags/{key}", admin(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var body struct {
 			Description string `json:"description"`
 			Project     string `json:"project"`
@@ -38,8 +39,8 @@ func (a *App) flagRoutes(mux *http.ServeMux) {
 			return
 		}
 		reply(w, d, nil)
-	})
-	mux.HandleFunc("DELETE /api/flags/{key}", func(w http.ResponseWriter, r *http.Request) {
+	})))
+	mux.Handle("DELETE /api/flags/{key}", admin(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		reply(w, map[string]bool{"ok": true}, a.store.DeleteFlag(r.Context(), r.PathValue("key")))
-	})
+	})))
 }

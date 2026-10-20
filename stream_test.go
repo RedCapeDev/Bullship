@@ -169,6 +169,7 @@ func openStream(t *testing.T, srv *httptest.Server, env, ctxJSON string) (*http.
 	if err != nil {
 		t.Fatal(err)
 	}
+	req.Header.Set("Authorization", "Bearer "+testAdminToken)
 	res, err := srv.Client().Do(req)
 	if err != nil {
 		cancel()

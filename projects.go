@@ -100,11 +100,12 @@ func (s *Store) DeleteProject(ctx context.Context, key string) error {
 	return nil
 }
 
-func registerProjectRoutes(mux *http.ServeMux, st *Store) {
-	mux.HandleFunc("GET /api/projects", func(w http.ResponseWriter, r *http.Request) {
+func registerProjectRoutes(mux *http.ServeMux, st *Store, auth *Auth) {
+	admin := auth.Require()
+	mux.Handle("GET /api/projects", admin(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		reply(w, st.Projects(), nil)
-	})
-	mux.HandleFunc("PUT /api/projects/{project}", func(w http.ResponseWriter, r *http.Request) {
+	})))
+	mux.Handle("PUT /api/projects/{project}", admin(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var body struct {
 			Name        string `json:"name"`
 			Description string `json:"description"`
@@ -122,8 +123,8 @@ func registerProjectRoutes(mux *http.ServeMux, st *Store) {
 			return
 		}
 		reply(w, p, nil)
-	})
-	mux.HandleFunc("DELETE /api/projects/{project}", func(w http.ResponseWriter, r *http.Request) {
+	})))
+	mux.Handle("DELETE /api/projects/{project}", admin(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		reply(w, map[string]bool{"ok": true}, st.DeleteProject(r.Context(), r.PathValue("project")))
-	})
+	})))
 }
