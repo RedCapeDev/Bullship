@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/bullship/bullship/eval"
 )
 
 func testStore(t *testing.T) (*Store, string) {
@@ -60,7 +62,7 @@ func TestSameFlagDiffersByEnv(t *testing.T) {
 func TestStateSurvivesReopen(t *testing.T) {
 	st, path := testStore(t)
 	mustNil(t, st.PutFlag(bg, FlagDef{Key: "f", Description: "d"}))
-	rules := []Rule{{Conditions: []Condition{{Attr: "country", Op: "in", Value: []any{"PL"}}}, Value: json.RawMessage(`"x"`)}}
+	rules := []eval.Rule{{Conditions: []eval.Condition{{Attr: "country", Op: "in", Value: []any{"PL"}}}, Value: json.RawMessage(`"x"`)}}
 	mustNil(t, st.PutState(bg, "production", "f", State{Enabled: true, Default: json.RawMessage(`"d"`), Rules: rules}))
 	st.db.Close()
 	db, err := openDB(path)
@@ -190,5 +192,46 @@ func TestPutStateInvalidKeyNamesOffender(t *testing.T) {
 	err := st.PutState(bg, "production", "Bad Flag", State{})
 	if !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "Bad Flag") {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestStoreConfigSnapshotImmutable(t *testing.T) {
+	a, srv := newTestApp(t)
+	put(t, srv, "/api/flags/f", `{"description":"x"}`)
+	c1, ok := a.store.Config("production", nil)
+	if !ok {
+		t.Fatal("production missing")
+	}
+	put(t, srv, "/api/environments/production/flags/f", `{"enabled":true,"default":true}`)
+	c2, _ := a.store.Config("production", nil)
+	if c1 == c2 || c2.Version <= c1.Version {
+		t.Fatalf("versions %d -> %d", c1.Version, c2.Version)
+	}
+	if c1.Flags["f"].Enabled {
+		t.Fatal("old snapshot mutated")
+	}
+	if _, ok := a.store.Config("nope", nil); ok {
+		t.Fatal("unknown env ok")
+	}
+}
+
+func TestStoreConfigProjectFilter(t *testing.T) {
+	a, srv := newTestApp(t)
+	put(t, srv, "/api/projects/a", `{"name":"A"}`)
+	put(t, srv, "/api/projects/b", `{"name":"B"}`)
+	put(t, srv, "/api/flags/fa", `{"project":"a"}`)
+	put(t, srv, "/api/flags/fb", `{"project":"b"}`)
+	for _, tc := range []struct{ projects []string; want int }{
+		{nil, 2}, {[]string{"*"}, 2}, {[]string{"a"}, 1}, {[]string{"a", "b"}, 2}, {[]string{"zzz"}, 0},
+	} {
+		c, _ := a.store.Config("production", tc.projects)
+		if len(c.Flags) != tc.want {
+			t.Fatalf("%v: %d flags, want %d", tc.projects, len(c.Flags), tc.want)
+		}
+	}
+	c1, _ := a.store.Config("production", []string{"a"})
+	c2, _ := a.store.Config("production", []string{"a"})
+	if c1 != c2 {
+		t.Fatal("scoped view not memoised")
 	}
 }

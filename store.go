@@ -6,7 +6,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"sort"
+	"strings"
 	"sync"
+
+	"github.com/bullship/bullship/eval"
 )
 
 type FlagDef struct {
@@ -24,7 +27,7 @@ type Env struct {
 type State struct {
 	Enabled bool            `json:"enabled"`
 	Default json.RawMessage `json:"default"`
-	Rules   []Rule          `json:"rules"`
+	Rules   []eval.Rule     `json:"rules"`
 }
 
 type FlagView struct {
@@ -36,7 +39,14 @@ type FlagView struct {
 
 // zeroState is what a flag has in an environment without stored state.
 func zeroState() State {
-	return State{Default: json.RawMessage(`false`), Rules: []Rule{}}
+	return State{Default: json.RawMessage(`false`), Rules: []eval.Rule{}}
+}
+
+// envSnap is an immutable snapshot of one environment plus memoised project-scoped views.
+type envSnap struct {
+	cfg     *eval.Config
+	project map[string]string // flag key -> project
+	views   sync.Map          // key "a,b" -> *eval.Config
 }
 
 // Store keeps flag definitions, environments and per-environment state in memory
@@ -50,10 +60,15 @@ type Store struct {
 	projects map[string]Project
 	state    map[string]map[string]State // env key -> flag key -> state
 	broker   *Broker
+	snaps    map[string]*envSnap
+	versions map[string]int64
 }
 
 func newStore(db *sql.DB) (*Store, error) {
-	s := &Store{db: db, defs: map[string]FlagDef{}, projects: map[string]Project{}, envs: map[string]Env{}, state: map[string]map[string]State{}, broker: newBroker()}
+	s := &Store{
+		db: db, defs: map[string]FlagDef{}, projects: map[string]Project{}, envs: map[string]Env{},
+		state: map[string]map[string]State{}, broker: newBroker(), snaps: map[string]*envSnap{}, versions: map[string]int64{},
+	}
 	rows, err := db.Query(`SELECT key, description, project FROM flags`)
 	if err != nil {
 		return nil, err
@@ -119,7 +134,7 @@ func newStore(db *sql.DB) (*Store, error) {
 			return nil, fmt.Errorf("flag %s env %s rules: %w", fk, ek, err)
 		}
 		if st.Rules == nil {
-			st.Rules = []Rule{}
+			st.Rules = []eval.Rule{}
 		}
 		// rows of deleted flags/envs are never written (deletes cascade), but skip orphans defensively
 		if _, ok := s.defs[fk]; !ok {
@@ -129,27 +144,104 @@ func newStore(db *sql.DB) (*Store, error) {
 			m[fk] = st
 		}
 	}
-	return s, srows.Err()
+	if err := srows.Err(); err != nil {
+		return nil, err
+	}
+	s.rebuildAll()
+	return s, nil
+}
+
+// rebuild creates an immutable eval.Config for env. Caller must hold s.mu.
+func (s *Store) rebuild(env string) {
+	if _, ok := s.envs[env]; !ok {
+		delete(s.snaps, env)
+		return
+	}
+	flags := make(map[string]eval.Flag, len(s.defs))
+	projects := make(map[string]string, len(s.defs))
+	for key, d := range s.defs {
+		f, _ := s.merged(env, key)
+		flags[key] = f
+		projects[key] = d.Project
+	}
+	s.versions[env]++
+	s.snaps[env] = &envSnap{
+		cfg: &eval.Config{Version: s.versions[env], Flags: flags},
+		project: projects,
+	}
+}
+
+// rebuildAll rebuilds every environment's snapshot. Caller must hold s.mu.
+func (s *Store) rebuildAll() {
+	for env := range s.envs {
+		s.rebuild(env)
+	}
+}
+
+// Config returns an immutable snapshot for env, optionally filtered to projects.
+// nil projects or any element "*" means all projects. The second result is false
+// for an unknown environment.
+func (s *Store) Config(env string, projects []string) (*eval.Config, bool) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	snap, ok := s.snaps[env]
+	if !ok {
+		return nil, false
+	}
+	all := false
+	if len(projects) == 0 {
+		all = true
+	} else {
+		for _, p := range projects {
+			if p == "*" {
+				all = true
+				break
+			}
+		}
+	}
+	if all {
+		return snap.cfg, true
+	}
+	sorted := make([]string, len(projects))
+	copy(sorted, projects)
+	sort.Strings(sorted)
+	key := strings.Join(sorted, ",")
+	if v, ok := snap.views.Load(key); ok {
+		return v.(*eval.Config), true
+	}
+	allowed := make(map[string]struct{}, len(sorted))
+	for _, p := range sorted {
+		allowed[p] = struct{}{}
+	}
+	filtered := make(map[string]eval.Flag, len(sorted))
+	for k, f := range snap.cfg.Flags {
+		if _, ok := allowed[snap.project[k]]; ok {
+			filtered[k] = f
+		}
+	}
+	cfg := &eval.Config{Version: snap.cfg.Version, Flags: filtered}
+	snap.views.Store(key, cfg)
+	return cfg, true
 }
 
 // merged builds the evaluable Flag; caller holds s.mu.
-func (s *Store) merged(env, key string) (Flag, bool) {
+func (s *Store) merged(env, key string) (eval.Flag, bool) {
 	if _, ok := s.envs[env]; !ok {
-		return Flag{}, false
+		return eval.Flag{}, false
 	}
 	d, ok := s.defs[key]
 	if !ok {
-		return Flag{}, false
+		return eval.Flag{}, false
 	}
 	st, ok := s.state[env][key]
 	if !ok {
 		st = zeroState()
 	}
-	return Flag{Key: key, Description: d.Description, Enabled: st.Enabled, Default: st.Default, Rules: st.Rules}, true
+	return eval.Flag{Key: key, Description: d.Description, Enabled: st.Enabled, Default: st.Default, Rules: st.Rules}, true
 }
 
 // Get returns the flag as configured in env; false when env or flag is unknown.
-func (s *Store) Get(env, key string) (Flag, bool) {
+func (s *Store) Get(env, key string) (eval.Flag, bool) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	return s.merged(env, key)
@@ -190,17 +282,11 @@ func (s *Store) List(project string) []FlagView {
 }
 
 func (s *Store) EvaluateAll(env string, ctx map[string]any) (map[string]json.RawMessage, bool) {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	if _, ok := s.envs[env]; !ok {
+	cfg, ok := s.Config(env, nil)
+	if !ok {
 		return nil, false
 	}
-	out := make(map[string]json.RawMessage, len(s.defs))
-	for k := range s.defs {
-		f, _ := s.merged(env, k)
-		out[k], _ = f.Evaluate(ctx)
-	}
-	return out, true
+	return cfg.EvaluateAll(ctx), true
 }
 
 func (s *Store) Envs() []Env {
@@ -250,6 +336,7 @@ func (s *Store) PutFlag(ctx context.Context, d FlagDef) error {
 		return err
 	}
 	s.defs[d.Key] = d
+	s.rebuildAll()
 	s.broker.PublishAll()
 	return nil
 }
@@ -277,6 +364,7 @@ func (s *Store) DeleteFlag(ctx context.Context, key string) error {
 	for _, m := range s.state {
 		delete(m, key)
 	}
+	s.rebuildAll()
 	s.broker.PublishAll()
 	return nil
 }
@@ -303,6 +391,7 @@ func (s *Store) PutEnv(ctx context.Context, e Env) error {
 	if s.state[e.Key] == nil {
 		s.state[e.Key] = map[string]State{}
 	}
+	s.rebuild(e.Key)
 	return nil
 }
 
@@ -331,6 +420,8 @@ func (s *Store) DeleteEnv(ctx context.Context, key string) error {
 	}
 	delete(s.envs, key)
 	delete(s.state, key)
+	delete(s.snaps, key)
+	delete(s.versions, key)
 	s.broker.CloseEnv(key)
 	return nil
 }
@@ -346,7 +437,7 @@ func (s *Store) PutState(ctx context.Context, env, key string, st State) error {
 		st.Default = json.RawMessage(`false`)
 	}
 	if st.Rules == nil {
-		st.Rules = []Rule{}
+		st.Rules = []eval.Rule{}
 	}
 	rules, err := json.Marshal(st.Rules)
 	if err != nil {
@@ -370,6 +461,7 @@ func (s *Store) PutState(ctx context.Context, env, key string, st State) error {
 		return err
 	}
 	s.state[env][key] = st
+	s.rebuild(env)
 	s.broker.Publish(env)
 	return nil
 }
