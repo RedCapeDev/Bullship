@@ -1,11 +1,11 @@
 # Milestone 1 — Flags & Environments (design spec)
 
-> **Status: PLANNED — not implemented.** This document describes the target design from `.claude/plans/bullship.plan.md` (approved). Update it to "implemented" facts as the code lands. Architecture overview: [arc42.md](arc42.md).
+> **Status: IMPLEMENTED.** Flags and environments are live in the API and the Flags/Environments UI pages; the text below describes what the code does. Architecture overview: [arc42.md](arc42.md).
 
 ## 1. Goal
 A team can create a flag once and toggle it independently per environment (e.g. `production`, `staging`).
 
-## 2. Current state (baseline)
+## 2. Baseline (before M1)
 - One flat `flags` table: `key`, `description`, `enabled`, `def`, `rules` (`main.go`).
 - A flag carries a single `enabled`, default and rule list, shared by everyone.
 - Routes: `GET/PUT/DELETE /api/flags[/{key}]`, `POST /api/evaluate[/{key}]`.
@@ -49,7 +49,7 @@ A fresh database therefore starts with one `production` environment and no flags
 - State can only be written for an existing flag **and** existing environment.
 - Write order: SQLite first, in-memory map only after success (as today).
 
-## 5. API (planned)
+## 5. API
 
 Keys (`flag`, `env`) must match `^[a-z0-9._-]{1,64}$` (400 otherwise). Unknown env or flag gives 404. Bodies are capped at 1 MiB. No authentication in this milestone.
 
@@ -93,7 +93,7 @@ state map[envKey]map[flagKey]State
 ```
 One `sync.RWMutex` guards all three; reads (evaluate) never touch SQLite. Same `ponytail:` ceiling as today: whole dataset in RAM, fine for thousands of flags × a handful of environments.
 
-## 7. UI (planned)
+## 7. UI
 - New `web/src/api.ts`: thin `fetch` wrappers.
 - **Flags page**: one column per environment with an on/off toggle; create-flag form (key, description).
 - **Environments page**: list, create, delete (last one blocked).

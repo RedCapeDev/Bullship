@@ -5,6 +5,8 @@
 > Code-level names for every milestone: [milestones index](../plans/2026-10-20-milestones-index.md).
 
 ## M2: Authentication, API keys, SDKs
+> **M2 status: IMPLEMENTED**
+
 
 **Goal.** Writes stop being open, and applications get official SDKs.
 
