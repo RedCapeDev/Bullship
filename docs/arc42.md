@@ -119,7 +119,7 @@ Convention: simplifications with a known ceiling are marked in code with a `pony
 | Evaluation engine | `eval/` | `eval.Config`, `Flag`, `Rule`, `Condition` types and evaluation logic shared between server and SDKs |
 | Go SDK | `sdk/go/` | Package `bullship`: local evaluation via config stream and polling fallback |
 | TypeScript SDK | `sdk/js/` | Package `@bullship/sdk`: remote evaluation over the flags stream |
-| Web UI | `web/src/` | Svelte 5 app: Flags, Projects, Environments and API keys pages are live; Login with admin token; Settings and Segments on mock data |
+| Web UI | `web/src/` | Svelte 5 app: Flags, Projects, Environments and API keys pages are live; Login with admin token; Settings and Segments on mock data (`web/src/mock.ts`) |
 
 ### 5.3 Evaluation model
 - A flag has `enabled`, a `default` (any JSON value) and an ordered list of `rules`; these live in the flag's state for one environment.
@@ -129,7 +129,7 @@ Convention: simplifications with a known ceiling are marked in code with a `pony
 - Not yet supported: percentage rollouts, regex, semver, segments *(planned)*.
 
 ### 5.4 Data model
-A flag is a global **definition** (`key`, `description`, `project`) plus one **state** per environment (`enabled`, `default`, `rules`). `Store` keeps `defs`, `projects`, `envs` and `state` maps under one `RWMutex`; `Store.Get(env, key)` merges definition and state into a `Flag`, so the evaluation engine is unaware of environments. Design spec: [milestone-1-flags-environments.md](milestone-1-flags-environments.md). Further blocks to add: audit log, segments, API keys/auth, SDKs.
+A flag is a global **definition** (`key`, `description`, `project`) plus one **state** per environment (`enabled`, `default`, `rules`). `Store` keeps `defs`, `projects`, `envs` and `state` maps under one `RWMutex`; `Store.Get(env, key)` merges definition and state into a `Flag`, so the evaluation engine is unaware of environments. Design spec: [milestone-1-flags-environments.md](milestone-1-flags-environments.md). API keys are stored in `api_keys` and mirrored in `Auth` (see 5.2). Further blocks to add: audit log, segments.
 
 Roadmap beyond Unleash OSS (features Unleash reserves for Enterprise: streaming, projects, dependencies, SSO, RBAC, change requests, analytics, signals, release templates): [superpowers/specs/2026-10-20-beyond-unleash-oss-design.md](superpowers/specs/2026-10-20-beyond-unleash-oss-design.md) *(proposed)*.
 
@@ -184,7 +184,7 @@ Definitions (`PUT /api/flags/{key}`) and environments (`PUT /api/environments/{e
 |---|---|
 | Artifact | One executable with the UI embedded; the UI must be built first (`cd web && npm run build`) because `web/dist` is embedded |
 | Runtime | One process, one SQLite file (+ WAL files) |
-| Config | Environment variables `BULLSHIP_DB`, `BULLSHIP_ADDR` |
+| Config | Environment variables `BULLSHIP_DB`, `BULLSHIP_ADDR`, `BULLSHIP_ADMIN_TOKEN`, `BULLSHIP_CORS_ORIGINS` |
 | Scaling | Vertical only; a single instance owns the database |
 | Backup | Copy the SQLite file (use SQLite backup / checkpoint for consistency) |
 
@@ -196,7 +196,7 @@ TBD: container image, release pipeline, TLS termination guidance, high availabil
 
 | Concept | Current approach |
 |---|---|
-| Persistence | SQLite; tables `flags` (definition), `projects`, `environments`, `flag_env` (per-environment state); rules stored as JSON text. `projects(key, name, description)` and `flags.project` (`NOT NULL DEFAULT 'default'`). Schema changes are appended steps of `migrations` (`migrate.go`); `PRAGMA user_version` records how many ran. Step 0 creates the M1 tables and seeds `production` once (while `environments` is empty), copying pre-environment flag state into it; step 1 adds projects. Legacy `flags.enabled/def/rules` columns stay but are never read after the seed |
+| Persistence | SQLite; tables `flags` (definition), `projects`, `environments`, `flag_env` (per-environment state); rules stored as JSON text. `projects(key, name, description)` and `flags.project` (`NOT NULL DEFAULT 'default'`). Schema changes are appended steps of `migrations` (`migrate.go`); `PRAGMA user_version` records how many ran. Step 0 creates the M1 tables and seeds `production` once (while `environments` is empty), copying pre-environment flag state into it; step 1 adds projects; step 2 adds `api_keys` (`id`, `name`, `type`, `env`, `projects`, `prefix`, `hash` unique, `created_at`, `last_used_at`, `revoked_at`). Legacy `flags.enabled/def/rules` columns stay but are never read after the seed |
 | Concurrency | Many readers, writes serialised: `RWMutex` plus a single DB connection |
 | Error handling | Sentinel errors (`ErrInvalid`, `ErrNotFound`, `ErrConflict`) wrapped with detail; `reply` maps them to 400/404/409, everything else to 500, as plain text |
 | Security | Bearer tokens for API keys (`bs_<type>_<26 base32>`); only SHA-256 hash is stored. Management routes require admin key; server/client keys are environment- and project-scoped. `?key=` only on stream routes. CORS allow-list via `BULLSHIP_CORS_ORIGINS`. Request bodies capped at 1 MiB. |
@@ -284,4 +284,5 @@ Targets marked TBD need load testing once SDKs exist.
 | Kill switch | Flag used to disable a feature instantly |
 | Progressive rollout | Releasing a feature to a growing share of users *(planned)* |
 | Evaluation reason | Why a value was chosen: `disabled`, `default`, `rule:<n>` |
-| SDK | Client library that fetches and evaluates flags *(planned)* |
+| SDK | Client library that fetches and evaluates flags; Go (local evaluation) and TypeScript (remote evaluation) exist, others *(planned)* |
+| API key | Bearer token of type `admin`, `server` or `client`; `server`/`client` keys are bound to an environment and projects; only the SHA-256 hash is stored |

@@ -157,7 +157,7 @@ func TestBeforeReadyReturnsNotReady(t *testing.T) {
 	f := newFakeServer(t, cfgWith(1, true))
 	f.holdStream = make(chan struct{})
 	errs := make(chan error, 16)
-	c, err := New(context.Background(), Options{URL: f.srv.URL, Key: "k", Env: "production", PollInterval: 10 * time.Millisecond, OnError: func(e error) { errs <- e }})
+	c, err := New(context.Background(), Options{URL: f.srv.URL, Key: "k", Env: "production", PollInterval: 10 * time.Millisecond, OnError: func(e error) { select { case errs <- e: default: } }})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -252,7 +252,7 @@ func TestBoolNormalizesContext(t *testing.T) {
 func TestBadKeyReportsError(t *testing.T) {
 	f := newFakeServer(t, cfgWith(1, true))
 	errs := make(chan error, 16)
-	c, err := New(context.Background(), Options{URL: f.srv.URL, Key: "wrong", Env: "production", PollInterval: 10 * time.Millisecond, OnError: func(e error) { errs <- e }})
+	c, err := New(context.Background(), Options{URL: f.srv.URL, Key: "wrong", Env: "production", PollInterval: 10 * time.Millisecond, OnError: func(e error) { select { case errs <- e: default: } }})
 	if err != nil {
 		t.Fatal(err)
 	}
