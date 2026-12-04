@@ -1,4 +1,4 @@
-bullship
+/bullship
 *.db*
 web/node_modules
 web/dist/*

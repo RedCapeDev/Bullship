@@ -51,6 +51,8 @@ func (a *App) metricsHandler() http.Handler {
 		fmt.Fprintf(w, "# TYPE bullship_build_info gauge\nbullship_build_info{version=%q} 1\n", buildVersion())
 		fmt.Fprintf(w, "# TYPE process_start_time_seconds gauge\nprocess_start_time_seconds %d\n", a.ops.started.Unix())
 		fmt.Fprintf(w, "# TYPE bullship_stream_clients gauge\nbullship_stream_clients %d\n", a.store.broker.Total())
+		// 0 means no cap. Alert when bullship_stream_clients comes near this value.
+		fmt.Fprintf(w, "# TYPE bullship_stream_clients_max gauge\nbullship_stream_clients_max %d\n", a.cfg.MaxStreams)
 		fmt.Fprint(w, "# TYPE bullship_http_requests_total counter\n")
 		for code := range len(a.ops.requests) {
 			if n := a.ops.requests[code].Load(); n > 0 {
@@ -85,7 +87,8 @@ func (w *statusWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
 // observe counts and logs every finished request. The log line carries the route
 // pattern, never the URL: a stream URL can hold ?key=<token>. Successful requests
-// log at debug, so the default level shows only failures and refused credentials.
+// log at debug, so the default level shows only failures, refused credentials and
+// streams refused at the cap.
 func (a *App) observe(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
@@ -99,10 +102,11 @@ func (a *App) observe(next http.Handler) http.Handler {
 		}
 		level := slog.LevelDebug
 		switch {
+		// 503 is the stream cap: load, not a fault in the server.
+		case sw.code == http.StatusUnauthorized || sw.code == http.StatusForbidden || sw.code == http.StatusServiceUnavailable:
+			level = slog.LevelWarn
 		case sw.code >= 500:
 			level = slog.LevelError
-		case sw.code == http.StatusUnauthorized || sw.code == http.StatusForbidden:
-			level = slog.LevelWarn
 		}
 		slog.Log(r.Context(), level, "request", "method", r.Method, "route", r.Pattern,
 			"status", sw.code, "ms", time.Since(start).Milliseconds())

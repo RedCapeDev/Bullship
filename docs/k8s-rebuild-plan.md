@@ -101,8 +101,8 @@ Known gaps, with the phase that closes them:
 
 | Gap | Where |
 |---|---|
-| No cap on open streams per key or in total. A client key is public, so anyone can open many. The cap needs the memory cost of one stream. | Measure in phase 2, set the limit in phase 3 |
-| The metrics port has no authentication. | `NetworkPolicy` in phase 3 |
+| No cap on open streams per key or in total. A client key is public, so anyone can open many. The cap needs the memory cost of one stream. | Closed in phase 3: `BULLSHIP_MAX_STREAMS`, one cap in total |
+| The metrics port has no authentication. | Closed in phase 3: `ClusterIP` only, and the `NetworkPolicy` blocks it by default |
 | The TypeScript SDK reconnects every 1 s with no backoff. | Phase 5 |
 | Every route that reads a body calls `decode`, which sets a deadline. A route that reads no body (GET, DELETE) sets none, so a client can hold one connection with a slow body that nobody reads. | Accept; the cost is one connection per client. An ingress in front limits it. |
 | The admin token is checked for length only, and the value from the environment variable is not trimmed. | Accept; the chart generates the token |
@@ -161,6 +161,50 @@ Found on the way, not fixed: the API accepts a rule condition with an unknown fi
 - Subchart-safe: every name goes through the `fullname` helper; nothing is cluster-scoped.
 
 **Done when:** `helm lint --strict` and `kubeconform` pass; CI installs the chart with chart-testing on kind into a namespace that enforces `restricted`, runs `helm test`, deletes the pod with `--grace-period=0`, and reads back a flag written before the delete.
+
+**Status (2026-12-05): implemented.** `make chart` runs the lint and schema checks. `make chart-e2e` runs `hack/chart-e2e.sh` on a throwaway kind cluster with its own kubeconfig. Results on kind v0.33:
+
+| Check | Result |
+|---|---|
+| `helm lint --strict`, smallest and fullest values | pass |
+| `kubeconform -strict` | all core objects valid; `HTTPRoute` and `ServiceMonitor` skipped (no schema) |
+| Namespace that enforces `restricted` | the pod is admitted |
+| `helm test` | pass, also when the NetworkPolicy lets in one other namespace only |
+| SIGKILL of the server process on the node | the flag is still there |
+| Forced pod delete (`--grace-period=0 --force`) | the flag is still there |
+| `helm upgrade` to a higher chart version | pass |
+| `helm uninstall`, then install again | the PVC stays and the flag is back |
+| NetworkPolicy on kind | the API port answers; the metrics port is blocked |
+| `ReadWriteOncePod` on kind | works |
+| As a subchart, with `global` values and a dependency condition | renders; names are `<release>-bullship` |
+| Stream cap in the cluster (`streams.max=2`) | the third stream gets 503 and `Retry-After` |
+| Worst-case memory: 1000 streams, each with the largest request the server accepts, 256 MiB limit | 195 MiB; the container is not killed and the API still answers in 3 ms |
+
+Server changes that came with the chart:
+
+- `BULLSHIP_MAX_STREAMS` caps the open streams. Above it the server answers 503 with `Retry-After: 5` and logs at `warn`. The metric `bullship_stream_clients_max` reports the cap.
+- The Go runtime gets a soft memory limit of 80 % of the container limit. The binary reads the cgroup v2 file itself, so the chart needs no `GOMEMLIMIT` arithmetic. Set `GOMEMLIMIT` to override it.
+- `MaxHeaderBytes` is 32 KiB. A stream keeps its request line and headers in memory, and the default of 1 MiB let one stream hold that much.
+
+Differences from the list above:
+
+- `streams.max` defaults to 1000, not to a number from the typical cost. A stream costs about 40 KiB, but a client that sends the largest request makes it cost about 190 KiB, and a client key is public. 1000 worst-case streams fit in the 256 MiB limit.
+- `podManagementPolicy: Parallel`. With the default, a pod that never gets ready blocked every later `helm upgrade`; this was reproduced on kind with a wrong image tag. The field cannot change after the first install.
+- The Service is always `ClusterIP`, with no `service.type` value, so the metrics port cannot be published by accident.
+- `ingress.hosts` is a list of host names. The path is always `/`, because the UI loads its files from absolute paths.
+- The security contexts are values. OpenShift users must remove the fixed user and group IDs.
+- No chart-testing (`ct`). There is one chart and two values files; the script calls `helm` directly. The CI workflow is phase 6 and calls `make chart chart-e2e`.
+- `HTTPRoute` and `ServiceMonitor` are rendered and linted only. kind has neither resource, so they were not installed.
+
+Known gaps:
+
+| Gap | Where |
+|---|---|
+| The TypeScript SDK retries a 503 every second, does not read `Retry-After`, and `ready()` never settles above the cap. The server does not expose `Retry-After` to browsers through CORS. | Phase 5 |
+| The cap is one number for all keys, so one client key can use it all. | Cap per key, or rate-limit at the ingress, when tenants must be isolated |
+| Connections that are not streams are not capped. An idle keep-alive connection lives for 2 minutes and needs no key. | Limit connections at the ingress |
+| The `HTTPRoute` has no timeout settings. Whether a gateway cuts a long stream depends on the gateway. | Check with the first user of Gateway API |
+| No `persistence.existingClaim` and no `service.type`. | Add when someone asks |
 
 ### Phase 4 — Zero-touch install and data safety (M)
 

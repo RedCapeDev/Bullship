@@ -1,0 +1,3 @@
+# The smallest install: only the required value.
+auth:
+  existingSecret: bullship-admin

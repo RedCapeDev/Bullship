@@ -37,6 +37,7 @@ func newApp(cfg Config) (*App, error) {
 		lock.Close()
 		return nil, err
 	}
+	st.broker.max = cfg.MaxStreams
 	auth, err := newAuth(db, cfg.AdminToken)
 	if err != nil {
 		db.Close()

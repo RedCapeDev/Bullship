@@ -66,6 +66,50 @@ func TestStreamContextIsCapped(t *testing.T) {
 	}
 }
 
+// At the cap a new stream is refused with 503; a place opens when a stream ends.
+func TestStreamCap(t *testing.T) {
+	app, srv := newTestApp(t)
+	app.store.broker.max = 1
+	const path = "/api/environments/production/config/stream"
+	r, cancel := openSSE(t, srv, path, testAdminToken)
+	if ev, _, err := readEvent(t, r); err != nil || ev != "config" {
+		t.Fatalf("first stream: %q %v", ev, err)
+	}
+	req, _ := http.NewRequest("GET", srv.URL+path, nil)
+	req.Header.Set("Authorization", "Bearer "+testAdminToken)
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	if res.StatusCode != 503 || res.Header.Get("Retry-After") == "" {
+		t.Fatalf("second stream at the cap: %d, Retry-After %q", res.StatusCode, res.Header.Get("Retry-After"))
+	}
+	cancel()
+	for app.store.broker.Total() != 0 { // the handler returns a moment after the client leaves
+		time.Sleep(5 * time.Millisecond)
+	}
+	r2, cancel2 := openSSE(t, srv, path, testAdminToken)
+	defer cancel2()
+	if ev, _, err := readEvent(t, r2); err != nil || ev != "config" {
+		t.Fatalf("stream after a place opened: %q %v", ev, err)
+	}
+}
+
+func TestCgroupMemoryLimit(t *testing.T) {
+	dir := t.TempDir()
+	for content, want := range map[string]int64{"268435456\n": 268435456, "max\n": 0} {
+		p := filepath.Join(dir, "memory.max")
+		os.WriteFile(p, []byte(content), 0o600)
+		if n, ok := cgroupMemoryLimit(p); n != want || ok != (want > 0) {
+			t.Errorf("%q: %d %v", content, n, ok)
+		}
+	}
+	if _, ok := cgroupMemoryLimit(filepath.Join(dir, "missing")); ok {
+		t.Error("a missing file gave a limit")
+	}
+}
+
 // The SIGTERM path: cancelling the context must end open streams, return well
 // inside the shutdown timeout, and release the database for the next start.
 func TestServeShutsDownCleanly(t *testing.T) {
@@ -78,6 +122,13 @@ func TestServeShutsDownCleanly(t *testing.T) {
 	defer stop()
 	done := make(chan error, 1)
 	go func() { done <- serve(ctx, cfg, ln) }()
+
+	// A stream keeps its request headers in memory, so the server caps their size.
+	big, _ := http.NewRequest("GET", "http://"+ln.Addr().String()+"/api/flags", nil)
+	big.Header.Set("X-Junk", strings.Repeat("x", 2*maxHeaderBytes))
+	if res, err := http.DefaultClient.Do(big); err != nil || res.StatusCode != http.StatusRequestHeaderFieldsTooLarge {
+		t.Fatalf("oversized headers: %v %v", res, err)
+	}
 
 	req, _ := http.NewRequest("GET", "http://"+ln.Addr().String()+"/api/environments/production/config/stream", nil)
 	req.Header.Set("Authorization", "Bearer "+testAdminToken)

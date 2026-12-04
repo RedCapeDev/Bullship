@@ -50,6 +50,7 @@ func TestConfigRejectsBadValues(t *testing.T) {
 		"short admin token":    {"BULLSHIP_ADMIN_TOKEN", "tok"},
 		"missing token file":   {"BULLSHIP_ADMIN_TOKEN_FILE", "/nonexistent/token"},
 		"log level":            {"BULLSHIP_LOG_LEVEL", "loud"},
+		"stream cap":           {"BULLSHIP_MAX_STREAMS", "-1"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Setenv(env[0], env[1])

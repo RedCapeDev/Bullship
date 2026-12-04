@@ -21,6 +21,8 @@ const (
 type Broker struct {
 	mu     sync.Mutex
 	subs   map[string]map[chan struct{}]struct{}
+	n      int // subscribers across all environments
+	max    int // 0: no cap. Set once, before the first Subscribe.
 	closed bool
 }
 
@@ -29,15 +31,23 @@ func newBroker() *Broker {
 }
 
 // Subscribe returns a buffer-1 signal channel for env and an idempotent cancel.
-// The channel is closed only by CloseEnv, never by cancel.
-func (b *Broker) Subscribe(env string) (<-chan struct{}, func()) {
+// The channel is closed only by CloseEnv, Kick and Close, never by cancel.
+// ok is false when the broker already holds max subscribers.
+// ponytail: one cap for all keys, so one client key can use it all; cap per key
+// (or rate-limit at the ingress) when tenants must be isolated from each other.
+func (b *Broker) Subscribe(env string) (_ <-chan struct{}, cancel func(), ok bool) {
 	ch := make(chan struct{}, 1)
 	b.mu.Lock()
 	if b.closed {
 		b.mu.Unlock()
 		close(ch)
-		return ch, func() {}
+		return ch, func() {}, true
 	}
+	if b.max > 0 && b.n >= b.max {
+		b.mu.Unlock()
+		return nil, func() {}, false
+	}
+	b.n++
 	if b.subs[env] == nil {
 		b.subs[env] = map[chan struct{}]struct{}{}
 	}
@@ -45,14 +55,16 @@ func (b *Broker) Subscribe(env string) (<-chan struct{}, func()) {
 	b.mu.Unlock()
 	return ch, func() {
 		b.mu.Lock()
-		if m, ok := b.subs[env]; ok {
-			delete(m, ch)
-			if len(m) == 0 {
+		// The channel is gone already after CloseEnv or Kick, which also took it off the count.
+		if _, ok := b.subs[env][ch]; ok {
+			delete(b.subs[env], ch)
+			b.n--
+			if len(b.subs[env]) == 0 {
 				delete(b.subs, env)
 			}
 		}
 		b.mu.Unlock()
-	}
+	}, true
 }
 
 func (b *Broker) Publish(env string) {
@@ -86,6 +98,7 @@ func (b *Broker) CloseEnv(env string) {
 	for ch := range b.subs[env] {
 		close(ch)
 	}
+	b.n -= len(b.subs[env])
 	delete(b.subs, env)
 	b.mu.Unlock()
 }
@@ -100,6 +113,7 @@ func (b *Broker) Kick() {
 		}
 	}
 	b.subs = map[string]map[chan struct{}]struct{}{}
+	b.n = 0
 	b.mu.Unlock()
 }
 
@@ -123,11 +137,7 @@ func (b *Broker) Len(env string) int {
 func (b *Broker) Total() int {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	n := 0
-	for _, m := range b.subs {
-		n += len(m)
-	}
-	return n
+	return b.n
 }
 
 // serveSSE is the shared SSE loop: subscribe before the first snapshot, send the
@@ -137,7 +147,12 @@ func serveSSE(w http.ResponseWriter, r *http.Request, st *Store, heartbeat time.
 		http.Error(w, "environment not found: "+env, http.StatusNotFound)
 		return
 	}
-	signals, cancel := st.broker.Subscribe(env)
+	signals, cancel, ok := st.broker.Subscribe(env)
+	if !ok {
+		w.Header().Set("Retry-After", "5")
+		http.Error(w, "too many open streams", http.StatusServiceUnavailable)
+		return
+	}
 	defer cancel()
 
 	// Every write gets a deadline, so a client that stopped reading is dropped

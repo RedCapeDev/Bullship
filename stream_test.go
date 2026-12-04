@@ -17,7 +17,7 @@ import (
 
 func TestBrokerCoalesces(t *testing.T) {
 	b := newBroker()
-	ch, cancel := b.Subscribe("production")
+	ch, cancel, _ := b.Subscribe("production")
 	defer cancel()
 	b.Publish("production")
 	b.Publish("production")
@@ -29,9 +29,9 @@ func TestBrokerCoalesces(t *testing.T) {
 
 func TestBrokerIsolatesEnvs(t *testing.T) {
 	b := newBroker()
-	prod, c1 := b.Subscribe("production")
+	prod, c1, _ := b.Subscribe("production")
 	defer c1()
-	stg, c2 := b.Subscribe("staging")
+	stg, c2, _ := b.Subscribe("staging")
 	defer c2()
 	b.Publish("staging")
 	if len(prod) != 0 || len(stg) != 1 {
@@ -45,7 +45,7 @@ func TestBrokerIsolatesEnvs(t *testing.T) {
 
 func TestBrokerCancelAndClose(t *testing.T) {
 	b := newBroker()
-	ch, cancel := b.Subscribe("staging")
+	ch, cancel, _ := b.Subscribe("staging")
 	b.CloseEnv("staging")
 	if _, ok := <-ch; ok {
 		t.Fatal("channel not closed by CloseEnv")
@@ -55,7 +55,7 @@ func TestBrokerCancelAndClose(t *testing.T) {
 	if n := b.Len("staging"); n != 0 {
 		t.Fatalf("Len = %d, want 0", n)
 	}
-	_, cancel2 := b.Subscribe("staging")
+	_, cancel2, _ := b.Subscribe("staging")
 	cancel2()
 	b.Publish("staging") // no subscribers: must not panic
 	if n := b.Len("staging"); n != 0 {
@@ -66,10 +66,10 @@ func TestBrokerCancelAndClose(t *testing.T) {
 func TestStorePublishesOnWrites(t *testing.T) {
 	app, srv := newTestApp(t)
 	st := app.store
-	prod, c1 := st.broker.Subscribe("production")
+	prod, c1, _ := st.broker.Subscribe("production")
 	defer c1()
 	put(t, srv, "/api/environments/staging", `{"name":"Staging"}`)
-	stg, c2 := st.broker.Subscribe("staging")
+	stg, c2, _ := st.broker.Subscribe("staging")
 	defer c2()
 	if len(prod) != 0 || len(stg) != 0 {
 		t.Fatal("PutEnv must not publish")
@@ -110,7 +110,7 @@ func TestStorePublishesOnWrites(t *testing.T) {
 
 func TestStoreFailedWritePublishesNothing(t *testing.T) {
 	app, srv := newTestApp(t)
-	ch, cancel := app.store.broker.Subscribe("production")
+	ch, cancel, _ := app.store.broker.Subscribe("production")
 	defer cancel()
 	if code, _ := do(t, srv, "PUT", "/api/environments/production/flags/missing", `{"enabled":true,"default":true}`); code/100 == 2 {
 		t.Fatalf("state write for unknown flag succeeded: %d", code)

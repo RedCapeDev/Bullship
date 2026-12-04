@@ -1,0 +1,8 @@
+.DS_Store
+.git/
+*.swp
+*.bak
+*.tmp
+*.orig
+# Values for lint and test runs only.
+ci/

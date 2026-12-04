@@ -1,0 +1,153 @@
+{{- if not .Values.auth.existingSecret }}
+{{- fail "\n\nauth.existingSecret is required. Create a Secret with the admin token, then give its name:\n\n  kubectl create secret generic bullship-admin --from-literal=admin-token=$(openssl rand -hex 32)\n  helm install bullship <chart> --set auth.existingSecret=bullship-admin\n" }}
+{{- end }}
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ include "bullship.fullname" . }}
+  labels:
+    {{- include "bullship.labels" . | nindent 4 }}
+spec:
+  # One replica on purpose; see the top of values.yaml.
+  replicas: 1
+  # Parallel, not the default OrderedReady: with OrderedReady a pod that never
+  # gets ready (a wrong image tag, a wrong Secret key) blocks every later
+  # "helm upgrade" until someone deletes the pod by hand. This field cannot change
+  # after the first install.
+  podManagementPolicy: Parallel
+  serviceName: {{ include "bullship.fullname" . }}
+  selector:
+    matchLabels:
+      {{- include "bullship.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "bullship.labels" . | nindent 8 }}
+        {{- with .Values.podLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      {{- with .Values.podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+    spec:
+      serviceAccountName: {{ include "bullship.serviceAccountName" . }}
+      # The server never calls the Kubernetes API.
+      automountServiceAccountToken: false
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.priorityClassName }}
+      priorityClassName: {{ . | quote }}
+      {{- end }}
+      terminationGracePeriodSeconds: {{ .Values.terminationGracePeriodSeconds }}
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      containers:
+        - name: bullship
+          image: {{ include "bullship.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          securityContext:
+            {{- toYaml .Values.securityContext | nindent 12 }}
+          env:
+            - name: BULLSHIP_ADDR
+              value: ":8080"
+            - name: BULLSHIP_METRICS_ADDR
+              value: ":9090"
+            - name: BULLSHIP_DB
+              value: /data/bullship.db
+            - name: BULLSHIP_ADMIN_TOKEN_FILE
+              value: /etc/bullship/auth/admin-token
+            - name: BULLSHIP_LOG_LEVEL
+              value: {{ .Values.logLevel | quote }}
+            - name: BULLSHIP_MAX_STREAMS
+              value: {{ .Values.streams.max | int64 | quote }}
+            {{- with .Values.corsOrigins }}
+            - name: BULLSHIP_CORS_ORIGINS
+              value: {{ join "," . | quote }}
+            {{- end }}
+            {{- with .Values.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          ports:
+            - name: http
+              containerPort: 8080
+            - name: metrics
+              containerPort: 9090
+          # The probes read memory only, never the disk: a slow volume must not
+          # take the only pod out of the Service.
+          startupProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            periodSeconds: 2
+            failureThreshold: 30
+          livenessProbe:
+            httpGet:
+              path: /livez
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 2
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          volumeMounts:
+            - name: data
+              mountPath: /data
+            - name: auth
+              mountPath: /etc/bullship/auth
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+            {{- with .Values.extraVolumeMounts }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+        {{- with .Values.sidecars }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      volumes:
+        - name: auth
+          secret:
+            secretName: {{ .Values.auth.existingSecret | quote }}
+            items:
+              - key: {{ .Values.auth.secretKey | quote }}
+                path: admin-token
+        - name: tmp
+          emptyDir: {}
+        {{- with .Values.extraVolumes }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+  # Kubernetes does not let this block change after the first install. It has no
+  # chart labels for that reason: a label with the chart version would block every upgrade.
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes:
+          - {{ .Values.persistence.accessMode }}
+        {{- with .Values.persistence.storageClass }}
+        storageClassName: {{ . | quote }}
+        {{- end }}
+        resources:
+          requests:
+            storage: {{ .Values.persistence.size | quote }}

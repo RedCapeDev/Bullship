@@ -8,6 +8,9 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"runtime/debug"
+	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
@@ -17,6 +20,8 @@ import (
 // shutdownTimeout is how long in-flight requests get to finish. Keep it below the
 // pod's terminationGracePeriodSeconds (30 s by default).
 const shutdownTimeout = 10 * time.Second
+
+const maxHeaderBytes = 32 << 10
 
 func main() {
 	if len(os.Args) > 1 {
@@ -45,9 +50,30 @@ func run() error {
 		return err
 	}
 	level.Set(cfg.LogLevel)
+	if n, ok := cgroupMemoryLimit("/sys/fs/cgroup/memory.max"); ok && os.Getenv("GOMEMLIMIT") == "" {
+		debug.SetMemoryLimit(n / 10 * 8)
+		slog.Info("go memory limit set from the container limit", "container_bytes", n, "go_bytes", n/10*8)
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
 	defer stop()
 	return serve(ctx, cfg, nil)
+}
+
+// cgroupMemoryLimit reads the container's memory limit in bytes. ok is false when
+// there is no limit ("max") or no cgroup v2 file, as on a laptop.
+//
+// run gives 80 % of it to the Go runtime as its soft limit. Without that the
+// collector lets the heap grow to twice the live data, and the kernel can kill a
+// pod whose live data fits well inside the limit. The other 20 % is for memory
+// the runtime does not count, such as kernel socket buffers.
+// ponytail: cgroup v2 only; on a cgroup v1 node set GOMEMLIMIT by hand.
+func cgroupMemoryLimit(path string) (bytes int64, ok bool) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return 0, false
+	}
+	n, err := strconv.ParseInt(strings.TrimSpace(string(raw)), 10, 64)
+	return n, err == nil && n > 0
 }
 
 // serve runs until ctx is cancelled, then shuts down in order: end the streams,
@@ -70,11 +96,14 @@ func serve(ctx context.Context, cfg Config, ln net.Listener) error {
 	}
 	// No ReadTimeout or WriteTimeout: either one would cut a stream. Streams set a
 	// deadline per write, and decode sets one per request body.
-	srv := &http.Server{Handler: app.Handler(), ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 2 * time.Minute}
+	// MaxHeaderBytes: the request line and the headers stay in memory for the life
+	// of a stream, and the default of 1 MiB would let one stream hold that much.
+	// 32 KiB still fits the largest stream context after URL encoding.
+	srv := &http.Server{Handler: app.Handler(), ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 2 * time.Minute, MaxHeaderBytes: maxHeaderBytes}
 	errc := make(chan error, 2)
 	go func() { errc <- srv.Serve(ln) }()
 	if cfg.MetricsAddr != "" {
-		msrv := &http.Server{Addr: cfg.MetricsAddr, Handler: app.metricsHandler(), ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 2 * time.Minute}
+		msrv := &http.Server{Addr: cfg.MetricsAddr, Handler: app.metricsHandler(), ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 2 * time.Minute, MaxHeaderBytes: maxHeaderBytes}
 		go func() { errc <- msrv.ListenAndServe() }()
 		defer msrv.Close()
 	}

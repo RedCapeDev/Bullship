@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net"
 	"os"
+	"strconv"
 	"strings"
 )
 
@@ -18,6 +19,7 @@ type Config struct {
 	AdminToken  string
 	CORSOrigins []string
 	LogLevel    slog.Level // zero value is info
+	MaxStreams  int        // open streams allowed at one time; 0: no cap
 }
 
 // configFromEnv reads BULLSHIP_* and fails on any value the server cannot run with,
@@ -63,6 +65,15 @@ func configFromEnv() (Config, error) {
 		if err := c.LogLevel.UnmarshalText([]byte(v)); err != nil {
 			return c, fmt.Errorf("BULLSHIP_LOG_LEVEL: %w", err)
 		}
+	}
+	// A stream costs about 40 KiB, and a client key is public: without a cap, anyone
+	// who holds one can fill the memory limit and get the pod killed.
+	if v := os.Getenv("BULLSHIP_MAX_STREAMS"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 0 {
+			return c, fmt.Errorf("BULLSHIP_MAX_STREAMS %q is not a number of streams", v)
+		}
+		c.MaxStreams = n
 	}
 	for _, o := range strings.Split(os.Getenv("BULLSHIP_CORS_ORIGINS"), ",") {
 		o = strings.TrimSpace(o)
