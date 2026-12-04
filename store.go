@@ -52,8 +52,14 @@ type envSnap struct {
 // Store keeps flag definitions, environments and per-environment state in memory
 // (read path never touches SQLite); SQLite is the durable copy, written first.
 // ponytail: whole dataset in RAM; fine for thousands of flags, add LRU/paging beyond that.
+//
+// Two locks keep reads off the disk. wmu serialises writers and is held across the
+// SQLite write. mu guards the maps and is held only for the in-memory swap, so a slow
+// or stalled disk never blocks an evaluation. A writer holding wmu may read the maps
+// without mu, because nothing else mutates them.
 type Store struct {
 	db       *sql.DB
+	wmu      sync.Mutex
 	mu       sync.RWMutex
 	defs     map[string]FlagDef
 	envs     map[string]Env
@@ -322,8 +328,8 @@ func (s *Store) PutFlag(ctx context.Context, d FlagDef) error {
 	if d.Project == "" {
 		d.Project = "default"
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.wmu.Lock()
+	defer s.wmu.Unlock()
 	if _, ok := s.projects[d.Project]; !ok {
 		return fmt.Errorf("%w: project %s", ErrNotFound, d.Project)
 	}
@@ -335,8 +341,10 @@ func (s *Store) PutFlag(ctx context.Context, d FlagDef) error {
 	if err != nil {
 		return err
 	}
+	s.mu.Lock()
 	s.defs[d.Key] = d
 	s.rebuildAll()
+	s.mu.Unlock()
 	s.broker.PublishAll()
 	return nil
 }
@@ -345,8 +353,8 @@ func (s *Store) DeleteFlag(ctx context.Context, key string) error {
 	if !validKey(key) {
 		return fmt.Errorf("%w: flag key %q", ErrInvalid, key)
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.wmu.Lock()
+	defer s.wmu.Unlock()
 	if _, ok := s.defs[key]; !ok {
 		return fmt.Errorf("%w: flag %s", ErrNotFound, key)
 	}
@@ -360,11 +368,13 @@ func (s *Store) DeleteFlag(ctx context.Context, key string) error {
 	if err != nil {
 		return err
 	}
+	s.mu.Lock()
 	delete(s.defs, key)
 	for _, m := range s.state {
 		delete(m, key)
 	}
 	s.rebuildAll()
+	s.mu.Unlock()
 	s.broker.PublishAll()
 	return nil
 }
@@ -377,8 +387,8 @@ func (s *Store) PutEnv(ctx context.Context, e Env) error {
 	if e.Name == "" {
 		e.Name = e.Key
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.wmu.Lock()
+	defer s.wmu.Unlock()
 	err := s.tx(ctx, func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(ctx, `INSERT INTO environments(key,name) VALUES(?,?)
 			ON CONFLICT(key) DO UPDATE SET name=excluded.name`, e.Key, e.Name)
@@ -387,11 +397,13 @@ func (s *Store) PutEnv(ctx context.Context, e Env) error {
 	if err != nil {
 		return err
 	}
+	s.mu.Lock()
 	s.envs[e.Key] = e
 	if s.state[e.Key] == nil {
 		s.state[e.Key] = map[string]State{}
 	}
 	s.rebuild(e.Key)
+	s.mu.Unlock()
 	return nil
 }
 
@@ -400,8 +412,8 @@ func (s *Store) DeleteEnv(ctx context.Context, key string) error {
 	if !validKey(key) {
 		return fmt.Errorf("%w: environment key %q", ErrInvalid, key)
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.wmu.Lock()
+	defer s.wmu.Unlock()
 	if _, ok := s.envs[key]; !ok {
 		return fmt.Errorf("%w: environment %s", ErrNotFound, key)
 	}
@@ -418,10 +430,12 @@ func (s *Store) DeleteEnv(ctx context.Context, key string) error {
 	if err != nil {
 		return err
 	}
+	s.mu.Lock()
 	delete(s.envs, key)
 	delete(s.state, key)
 	delete(s.snaps, key)
 	delete(s.versions, key)
+	s.mu.Unlock()
 	s.broker.CloseEnv(key)
 	return nil
 }
@@ -443,8 +457,8 @@ func (s *Store) PutState(ctx context.Context, env, key string, st State) error {
 	if err != nil {
 		return fmt.Errorf("%w: rules: %v", ErrInvalid, err)
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.wmu.Lock()
+	defer s.wmu.Unlock()
 	if _, ok := s.envs[env]; !ok {
 		return fmt.Errorf("%w: environment %s", ErrNotFound, env)
 	}
@@ -460,8 +474,10 @@ func (s *Store) PutState(ctx context.Context, env, key string, st State) error {
 	if err != nil {
 		return err
 	}
+	s.mu.Lock()
 	s.state[env][key] = st
 	s.rebuild(env)
+	s.mu.Unlock()
 	s.broker.Publish(env)
 	return nil
 }

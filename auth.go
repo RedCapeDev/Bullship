@@ -41,21 +41,27 @@ func principalFrom(ctx context.Context) (Principal, bool) {
 }
 
 // Authenticate extracts and validates a token from the request.
-// Bearer header is tried first; ?key= is accepted only on routes ending in /stream.
+// Bearer header is tried first. ?key= is accepted only on routes ending in /stream
+// and only for client keys: a URL lands in proxy and ingress logs, and a client key
+// is the only kind that is public anyway.
 func (a *Auth) Authenticate(r *http.Request) (Principal, error) {
-	token := ""
+	token, fromQuery := "", false
 	auth := r.Header.Get("Authorization")
 	if strings.HasPrefix(auth, "Bearer ") {
 		token = strings.TrimPrefix(auth, "Bearer ")
 	} else if strings.HasSuffix(r.URL.Path, "/stream") {
-		token = r.URL.Query().Get("key")
+		token, fromQuery = r.URL.Query().Get("key"), true
 	}
 	if token == "" {
 		return Principal{}, fmt.Errorf("%w: missing token", ErrUnauthorized)
 	}
+	errQuery := fmt.Errorf("%w: ?key= takes client keys only; send other keys in the Authorization header", ErrUnauthorized)
 
 	sum := sha256.Sum256([]byte(token))
 	if a.adminToken != "" && subtle.ConstantTimeCompare(sum[:], a.adminHash[:]) == 1 {
+		if fromQuery {
+			return Principal{}, errQuery
+		}
 		return Principal{
 			Kind:     "apikey",
 			ID:       "env-token",
@@ -72,6 +78,9 @@ func (a *Auth) Authenticate(r *http.Request) (Principal, error) {
 	a.mu.RUnlock()
 	if !ok {
 		return Principal{}, fmt.Errorf("%w: unknown token", ErrUnauthorized)
+	}
+	if fromQuery && e.Type != KeyClient {
+		return Principal{}, errQuery
 	}
 
 	now := time.Now().Unix()

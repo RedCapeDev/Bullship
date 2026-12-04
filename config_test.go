@@ -1,6 +1,8 @@
 package main
 
 import (
+	"os"
+	"path/filepath"
 	"slices"
 	"testing"
 )
@@ -8,21 +10,57 @@ import (
 func TestConfigFromEnv(t *testing.T) {
 	t.Setenv("BULLSHIP_DB", "")
 	t.Setenv("BULLSHIP_ADDR", "")
-	if c := configFromEnv(); c.DBPath != "bullship.db" || c.Addr != ":8080" {
-		t.Fatalf("defaults: %+v", c)
+	if c, err := configFromEnv(); err != nil || c.DBPath != "bullship.db" || c.Addr != ":8080" {
+		t.Fatalf("defaults: %+v %v", c, err)
 	}
 	t.Setenv("BULLSHIP_DB", "/tmp/x.db")
 	t.Setenv("BULLSHIP_ADDR", ":9")
-	if c := configFromEnv(); c.DBPath != "/tmp/x.db" || c.Addr != ":9" {
-		t.Fatalf("env: %+v", c)
+	if c, err := configFromEnv(); err != nil || c.DBPath != "/tmp/x.db" || c.Addr != ":9" {
+		t.Fatalf("env: %+v %v", c, err)
 	}
 }
 
 func TestConfigFromEnvAuth(t *testing.T) {
-	t.Setenv("BULLSHIP_ADMIN_TOKEN", "tok")
+	t.Setenv("BULLSHIP_ADMIN_TOKEN", testAdminToken)
 	t.Setenv("BULLSHIP_CORS_ORIGINS", " https://a.example, ,https://b.example ")
-	c := configFromEnv()
-	if c.AdminToken != "tok" || !slices.Equal(c.CORSOrigins, []string{"https://a.example", "https://b.example"}) {
-		t.Fatalf("%+v", c)
+	c, err := configFromEnv()
+	if err != nil || c.AdminToken != testAdminToken || !slices.Equal(c.CORSOrigins, []string{"https://a.example", "https://b.example"}) {
+		t.Fatalf("%+v %v", c, err)
+	}
+}
+
+// The admin token can come from a mounted Secret file; a trailing newline is not part of it.
+func TestConfigAdminTokenFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "admin-token")
+	if err := os.WriteFile(path, []byte(testAdminToken+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("BULLSHIP_ADMIN_TOKEN", "")
+	t.Setenv("BULLSHIP_ADMIN_TOKEN_FILE", path)
+	if c, err := configFromEnv(); err != nil || c.AdminToken != testAdminToken {
+		t.Fatalf("%+v %v", c, err)
+	}
+}
+
+// A setting the server cannot run with must stop it at start.
+func TestConfigRejectsBadValues(t *testing.T) {
+	for name, env := range map[string][2]string{
+		"address without port": {"BULLSHIP_ADDR", "8080"},
+		"metrics address":      {"BULLSHIP_METRICS_ADDR", "nope"},
+		"short admin token":    {"BULLSHIP_ADMIN_TOKEN", "tok"},
+		"missing token file":   {"BULLSHIP_ADMIN_TOKEN_FILE", "/nonexistent/token"},
+		"log level":            {"BULLSHIP_LOG_LEVEL", "loud"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv(env[0], env[1])
+			if c, err := configFromEnv(); err == nil {
+				t.Fatalf("accepted %s=%s: %+v", env[0], env[1], c)
+			}
+		})
+	}
+	t.Setenv("BULLSHIP_ADMIN_TOKEN", testAdminToken)
+	t.Setenv("BULLSHIP_ADMIN_TOKEN_FILE", "/nonexistent/token")
+	if _, err := configFromEnv(); err == nil {
+		t.Fatal("accepted both BULLSHIP_ADMIN_TOKEN and BULLSHIP_ADMIN_TOKEN_FILE")
 	}
 }

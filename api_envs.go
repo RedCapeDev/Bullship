@@ -35,12 +35,16 @@ func (a *App) envRoutes(mux *http.ServeMux) {
 	})))
 	mux.Handle("PUT /api/environments/{env}/flags/{key}", admin(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		env, key := r.PathValue("env"), r.PathValue("key")
-		var st State
+		var st *State
 		if err := decode(w, r, &st); err != nil {
 			reply(w, nil, err)
 			return
 		}
-		if err := a.store.PutState(r.Context(), env, key, st); err != nil {
+		if st == nil {
+			reply(w, nil, fmt.Errorf("%w: a JSON body is required; an empty PUT would reset the flag", ErrInvalid))
+			return
+		}
+		if err := a.store.PutState(r.Context(), env, key, *st); err != nil {
 			reply(w, nil, err)
 			return
 		}

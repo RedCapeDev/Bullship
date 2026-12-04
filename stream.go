@@ -9,14 +9,19 @@ import (
 	"time"
 )
 
-const streamHeartbeat = 25 * time.Second
+const (
+	streamHeartbeat    = 25 * time.Second
+	streamWriteTimeout = 10 * time.Second
+	maxStreamContext   = 8 << 10
+)
 
 // Broker fans out coalescing wake-up signals per environment. Publish never blocks,
 // so flag writers are independent of slow stream clients.
 // ponytail: one goroutine + channel per connected client; fine for thousands, move to fan-out workers beyond that.
 type Broker struct {
-	mu   sync.Mutex
-	subs map[string]map[chan struct{}]struct{}
+	mu     sync.Mutex
+	subs   map[string]map[chan struct{}]struct{}
+	closed bool
 }
 
 func newBroker() *Broker {
@@ -28,6 +33,11 @@ func newBroker() *Broker {
 func (b *Broker) Subscribe(env string) (<-chan struct{}, func()) {
 	ch := make(chan struct{}, 1)
 	b.mu.Lock()
+	if b.closed {
+		b.mu.Unlock()
+		close(ch)
+		return ch, func() {}
+	}
 	if b.subs[env] == nil {
 		b.subs[env] = map[chan struct{}]struct{}{}
 	}
@@ -47,19 +57,21 @@ func (b *Broker) Subscribe(env string) (<-chan struct{}, func()) {
 
 func (b *Broker) Publish(env string) {
 	b.mu.Lock()
-	signal(b.subs[env])
+	wake(b.subs[env])
 	b.mu.Unlock()
 }
 
 func (b *Broker) PublishAll() {
 	b.mu.Lock()
 	for _, m := range b.subs {
-		signal(m)
+		wake(m)
 	}
 	b.mu.Unlock()
 }
 
-func signal(m map[chan struct{}]struct{}) {
+// wake sends a coalescing signal to every subscriber in m. (Named wake, not signal:
+// main.go imports os/signal.)
+func wake(m map[chan struct{}]struct{}) {
 	for ch := range m {
 		select {
 		case ch <- struct{}{}:
@@ -78,10 +90,44 @@ func (b *Broker) CloseEnv(env string) {
 	b.mu.Unlock()
 }
 
+// Kick ends every open stream; clients reconnect and authenticate again.
+// Revoking a key calls it, because a stream is authenticated only when it opens.
+func (b *Broker) Kick() {
+	b.mu.Lock()
+	for _, m := range b.subs {
+		for ch := range m {
+			close(ch)
+		}
+	}
+	b.subs = map[string]map[chan struct{}]struct{}{}
+	b.mu.Unlock()
+}
+
+// Close ends every stream for good: later Subscribe calls get a closed channel.
+// Shutdown needs it: http.Server.Shutdown waits for handlers to return, and a
+// stream handler never returns by itself.
+func (b *Broker) Close() {
+	b.mu.Lock()
+	b.closed = true
+	b.mu.Unlock()
+	b.Kick()
+}
+
 func (b *Broker) Len(env string) int {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return len(b.subs[env])
+}
+
+// Total is the number of open streams across all environments.
+func (b *Broker) Total() int {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	n := 0
+	for _, m := range b.subs {
+		n += len(m)
+	}
+	return n
 }
 
 // serveSSE is the shared SSE loop: subscribe before the first snapshot, send the
@@ -94,10 +140,17 @@ func serveSSE(w http.ResponseWriter, r *http.Request, st *Store, heartbeat time.
 	signals, cancel := st.broker.Subscribe(env)
 	defer cancel()
 
-	write := func(data []byte) bool {
-		_, err := fmt.Fprintf(w, "event: %s\ndata: %s\n\n", event, data)
-		return err == nil && http.NewResponseController(w).Flush() == nil
+	// Every write gets a deadline, so a client that stopped reading is dropped
+	// instead of pinning this goroutine. The deadline is cleared on return because
+	// the connection may be reused for another request.
+	rc := http.NewResponseController(w)
+	defer rc.SetWriteDeadline(time.Time{})
+	send := func(format string, a ...any) bool {
+		rc.SetWriteDeadline(time.Now().Add(streamWriteTimeout))
+		_, err := fmt.Fprintf(w, format, a...)
+		return err == nil && rc.Flush() == nil
 	}
+	write := func(data []byte) bool { return send("event: %s\ndata: %s\n\n", event, data) }
 
 	data, ok := snapshot()
 	if !ok {
@@ -132,7 +185,7 @@ func serveSSE(w http.ResponseWriter, r *http.Request, st *Store, heartbeat time.
 			}
 			lastSent = data
 		case <-tick.C:
-			if _, err := fmt.Fprint(w, ": ping\n\n"); err != nil || http.NewResponseController(w).Flush() != nil {
+			if !send(": ping\n\n") {
 				return
 			}
 		}
@@ -146,6 +199,12 @@ func streamHandler(st *Store, heartbeat time.Duration) http.HandlerFunc {
 		env := r.PathValue("env")
 		ctx := map[string]any{}
 		if raw := r.URL.Query().Get("context"); raw != "" {
+			// The context stays in memory and is evaluated again on every change for
+			// the life of the stream, and a client key is public: keep it small.
+			if len(raw) > maxStreamContext {
+				reply(w, nil, fmt.Errorf("%w: context is larger than %d bytes", ErrInvalid, maxStreamContext))
+				return
+			}
 			if err := json.Unmarshal([]byte(raw), &ctx); err != nil || ctx == nil {
 				reply(w, nil, fmt.Errorf("%w: context must be a JSON object", ErrInvalid))
 				return

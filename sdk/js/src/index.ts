@@ -126,9 +126,13 @@ export class BullshipClient {
   }
 
   async #consume(signal: AbortSignal): Promise<void> {
-    const q = new URLSearchParams({ key: this.#key, context: JSON.stringify(this.#context) })
+    // The key goes in the Authorization header, never in the URL: a URL ends up in proxy and ingress logs.
+    const q = new URLSearchParams({ context: JSON.stringify(this.#context) })
     const path = `/api/environments/${encodeURIComponent(this.#env)}/stream`
-    const res = await fetch(`${this.#url}${path}?${q}`, { signal, headers: { Accept: 'text/event-stream' } })
+    const res = await fetch(`${this.#url}${path}?${q}`, {
+      signal,
+      headers: { Accept: 'text/event-stream', Authorization: `Bearer ${this.#key}` },
+    })
     if (res.status === 401 || res.status === 403 || res.status === 404) {
       throw new PermanentError(`bullship: ${path} returned ${res.status}`)
     }

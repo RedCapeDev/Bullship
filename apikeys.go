@@ -8,8 +8,9 @@ import (
 	"encoding/base32"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
-	"log"
+	"log/slog"
 	"sort"
 	"strings"
 	"sync"
@@ -109,12 +110,9 @@ func newAuth(db *sql.DB, adminToken string) (*Auth, error) {
 		return nil, err
 	}
 
+	// No generated token: it would have to be printed, and pod logs are not a secret store.
 	if adminToken == "" && !a.hasActiveAdmin() {
-		_, token, err := a.CreateKey(context.Background(), "bootstrap admin", KeyAdmin, "", nil)
-		if err != nil {
-			return nil, err
-		}
-		log.Printf("bootstrap admin token created: %s", token)
+		return nil, errors.New("no admin credential: set BULLSHIP_ADMIN_TOKEN_FILE or BULLSHIP_ADMIN_TOKEN (generate one with: openssl rand -hex 32)")
 	}
 
 	a.ticker = time.NewTicker(60 * time.Second)
@@ -136,20 +134,26 @@ func (a *Auth) flushLoop() {
 	for {
 		select {
 		case <-a.ticker.C:
-			_ = a.flushUsed(context.Background())
+			a.flushLogged()
 		case <-a.stop:
-			_ = a.flushUsed(context.Background())
+			a.flushLogged()
 			return
 		}
 	}
 }
 
+func (a *Auth) flushLogged() {
+	if err := a.flushUsed(context.Background()); err != nil {
+		slog.Warn("last_used_at flush failed; it is retried on the next tick", "err", err)
+	}
+}
+
 // flushUsed writes dirty last_used_at values to SQLite.
-func (a *Auth) flushUsed(ctx context.Context) error {
+func (a *Auth) flushUsed(ctx context.Context) (err error) {
 	a.mu.RLock()
 	pending := make([]*keyEntry, 0, len(a.byID))
 	for _, e := range a.byID {
-		if e.dirty.Load() {
+		if e.dirty.Swap(false) {
 			pending = append(pending, e)
 		}
 	}
@@ -157,6 +161,13 @@ func (a *Auth) flushUsed(ctx context.Context) error {
 	if len(pending) == 0 {
 		return nil
 	}
+	defer func() {
+		if err != nil {
+			for _, e := range pending {
+				e.dirty.Store(true)
+			}
+		}
+	}()
 	tx, err := a.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -167,15 +178,23 @@ func (a *Auth) flushUsed(ctx context.Context) error {
 		return err
 	}
 	defer stmt.Close()
-	for _, e := range pending {
-		if _, err := stmt.ExecContext(ctx, e.lastUsed.Load(), e.ID); err != nil {
+	used := make([]int64, len(pending))
+	for i, e := range pending {
+		used[i] = e.lastUsed.Load()
+		if _, err := stmt.ExecContext(ctx, used[i], e.ID); err != nil {
 			return err
 		}
-		t := time.Unix(e.lastUsed.Load(), 0)
-		e.LastUsedAt = &t
-		e.dirty.Store(false)
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	a.mu.Lock() // Keys() copies LastUsedAt under this lock
+	for i, e := range pending {
+		t := time.Unix(used[i], 0)
+		e.LastUsedAt = &t
+	}
+	a.mu.Unlock()
+	return nil
 }
 
 // Close stops the flush loop and flushes pending usage times.
@@ -287,16 +306,15 @@ func (a *Auth) RevokeKey(ctx context.Context, id string) error {
 		return err
 	}
 	a.mu.Lock()
-	if e, ok := a.byID[id]; ok {
+	e, ok := a.byID[id]
+	if ok && e.RevokedAt == nil {
 		t := time.Unix(now, 0)
 		e.RevokedAt = &t
 		delete(a.byHash, e.hash)
 	}
 	a.mu.Unlock()
-	if n == 0 {
-		if _, ok := a.byID[id]; !ok {
-			return fmt.Errorf("%w: key %s", ErrNotFound, id)
-		}
+	if n == 0 && !ok {
+		return fmt.Errorf("%w: key %s", ErrNotFound, id)
 	}
 	return nil
 }

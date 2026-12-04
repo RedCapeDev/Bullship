@@ -5,6 +5,8 @@ import (
 	"embed"
 	"io/fs"
 	"net/http"
+	"os"
+	"time"
 )
 
 //go:embed all:web/dist
@@ -13,26 +15,37 @@ var webFS embed.FS
 type App struct {
 	cfg   Config
 	db    *sql.DB
+	lock  *os.File
 	store *Store
 	auth  *Auth
+	ops   ops
 }
 
 func newApp(cfg Config) (*App, error) {
+	lock, err := lockDB(cfg.DBPath)
+	if err != nil {
+		return nil, err
+	}
 	db, err := openDB(cfg.DBPath)
 	if err != nil {
+		lock.Close()
 		return nil, err
 	}
 	st, err := newStore(db)
 	if err != nil {
 		db.Close()
+		lock.Close()
 		return nil, err
 	}
 	auth, err := newAuth(db, cfg.AdminToken)
 	if err != nil {
 		db.Close()
+		lock.Close()
 		return nil, err
 	}
-	return &App{cfg: cfg, db: db, store: st, auth: auth}, nil
+	a := &App{cfg: cfg, db: db, lock: lock, store: st, auth: auth}
+	a.ops.started = time.Now()
+	return a, nil
 }
 
 func (a *App) Handler() http.Handler {
@@ -47,7 +60,11 @@ func (a *App) Handler() http.Handler {
 	mux.Handle("GET /api/environments/{env}/config/stream", server(configStreamHandler(a.store, streamHeartbeat)))
 	dist, _ := fs.Sub(webFS, "web/dist")
 	mux.Handle("/", http.FileServerFS(dist))
-	return corsMiddleware(a.cfg.CORSOrigins, mux)
+	// Probes sit outside observe: kubelet calls would drown the request counters and the log.
+	root := http.NewServeMux()
+	a.probeRoutes(root)
+	root.Handle("/", a.observe(corsMiddleware(a.cfg.CORSOrigins, mux)))
+	return root
 }
 
 func (a *App) apiKeyRoutes(mux *http.ServeMux) {
@@ -77,7 +94,13 @@ func (a *App) apiKeyRoutes(mux *http.ServeMux) {
 		}{k, token}, nil)
 	})))
 	mux.Handle("DELETE /api/api-keys/{id}", admin(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		reply(w, map[string]bool{"ok": true}, a.auth.RevokeKey(r.Context(), r.PathValue("id")))
+		err := a.auth.RevokeKey(r.Context(), r.PathValue("id"))
+		if err == nil {
+			// A stream is authenticated only when it opens. End them all, so the
+			// revoked key cannot keep one; the others reconnect.
+			a.store.broker.Kick()
+		}
+		reply(w, map[string]bool{"ok": true}, err)
 	})))
 }
 
@@ -85,5 +108,7 @@ func (a *App) Close() error {
 	if a.auth != nil {
 		a.auth.Close()
 	}
-	return a.db.Close()
+	err := a.db.Close() // the last connection closing checkpoints the WAL
+	a.lock.Close()
+	return err
 }

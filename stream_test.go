@@ -383,7 +383,7 @@ func TestConfigStreamSnapshotThenUpdate(t *testing.T) {
 	_, srv := newTestApp(t)
 	put(t, srv, "/api/flags/f", `{"description":"x"}`)
 	server := mkKey(t, srv, `{"name":"s","type":"server","env":"production"}`)
-	r, cancel := openSSE(t, srv, "/api/environments/production/config/stream?key="+server)
+	r, cancel := openSSE(t, srv, "/api/environments/production/config/stream", server)
 	defer cancel()
 	ev, data, err := readEvent(t, r)
 	if err != nil || ev != "config" {

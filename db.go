@@ -1,9 +1,31 @@
 package main
 
-import "database/sql"
+import (
+	"database/sql"
+	"fmt"
+	"os"
+	"syscall"
+)
+
+// lockDB takes an exclusive advisory lock on <path>.lock for the life of the process.
+// Every process keeps its own in-memory copy of the data, so a second server on the
+// same file would diverge silently; with the lock it fails at start instead.
+// ponytail: unix only (syscall.Flock); add a no-op variant if someone needs a Windows build.
+func lockDB(path string) (*os.File, error) {
+	f, err := os.OpenFile(path+".lock", os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		f.Close()
+		return nil, fmt.Errorf("database %s is in use by another bullship process: %w", path, err)
+	}
+	return f, nil
+}
 
 func openDB(path string) (*sql.DB, error) {
-	db, err := sql.Open("sqlite", path+"?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)")
+	// synchronous(FULL): a committed write survives power loss. Writes are human-paced, so the fsync cost does not matter.
+	db, err := sql.Open("sqlite", path+"?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=synchronous(FULL)")
 	if err != nil {
 		return nil, err
 	}
