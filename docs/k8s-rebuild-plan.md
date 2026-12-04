@@ -117,6 +117,34 @@ Known gaps, with the phase that closes them:
 
 **Done when:** `docker run` with a token file serves the UI and `/readyz`; the image runs as UID 65532 with a read-only root filesystem. Record image size and idle memory; targets are under 30 MB and under 50 MiB. Both targets are estimates until measured.
 
+**Status (2026-12-05): implemented.** Measured on `linux/arm64` with the container started as `--read-only --cap-drop ALL --security-opt no-new-privileges`:
+
+| What | Result |
+|---|---|
+| Image size | 23.8 MB (target: under 30 MB) |
+| Idle memory, empty database | 4.8 MiB (target: under 50 MiB) |
+| Idle memory, 51 flags | 6.2 MiB |
+| Memory per open flag stream | about 40 KiB (1000 streams: 46 MiB; 4000 streams: 165 MiB) |
+| One flag change with 4000 streams open | all 4000 got the event; memory rose by 12 MiB |
+| Process user | UID and GID 65532, no capabilities, `NoNewPrivs: 1` |
+| `docker stop` | exit code 0 in 0.16 s |
+| Restart | the flag and its state are still there |
+| Build for `linux/amd64` and `linux/arm64` together | works; Go cross-compiles, no emulated build step |
+
+Differences from the list above:
+
+- The `Makefile` has no `chart` target yet; phase 3 adds it with the chart. It has a `run` target, which starts the image on `http://localhost:8080` with a generated token in `.admin-token`.
+- The version comes from `-ldflags "-X main.stamped=…"`. The image build has no `.git` directory, so the Go toolchain cannot stamp it.
+- The image has a `HEALTHCHECK` that calls `bullship healthcheck`. Kubernetes ignores it; docker and compose use it.
+- The build stages use tags (`node:24-alpine`, `golang:1.27-alpine`). Only the final stage is pinned by digest, because only it ships.
+
+Inputs for phase 3:
+
+- A stream costs about 40 KiB, so the stream cap and the memory limit are one decision. For example, a 128 MiB limit holds about 2000 streams with headroom.
+- After the clients leave, the Go runtime gives memory back slowly: 237 MiB fell to 95 MiB in 3 minutes and to 33 MiB in 7. Set `GOMEMLIMIT` from the memory limit in the chart, so the runtime collects harder near the limit instead of the kernel killing the pod.
+
+Found on the way, not fixed: the API accepts a rule condition with an unknown field or an empty `attr` and stores it. Such a rule does not do what the user wanted, and the user gets no error. Fix with the validation work in the frozen feature milestones, or earlier if a user hits it.
+
 ### Phase 3 — Helm chart (M)
 
 `charts/bullship/`, version in lockstep with the app.

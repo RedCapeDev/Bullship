@@ -15,8 +15,16 @@ type ops struct {
 	requests [600]atomic.Int64 // finished requests by status code
 }
 
-// buildVersion is the module version stamped by the Go toolchain; "(devel)" for a local build.
+// stamped is set at build time: -ldflags "-X main.stamped=v1.2.3". The image build
+// has no .git directory, so the Go toolchain cannot find the version there.
+var stamped string
+
+// buildVersion is the stamped version, else the module version from the Go
+// toolchain; "(devel)" for a local build.
 func buildVersion() string {
+	if stamped != "" {
+		return stamped
+	}
 	if bi, ok := debug.ReadBuildInfo(); ok && bi.Main.Version != "" {
 		return bi.Main.Version
 	}

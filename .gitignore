@@ -6,3 +6,4 @@ web/dist/*
 .omc
 .claude
 
+.admin-token

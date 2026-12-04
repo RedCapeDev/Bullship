@@ -1,7 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte'
   import { clearToken, getToken, onUnauthorized } from './api'
-  import { playground, tables } from './mock'
   import Flags from './pages/Flags.svelte'
   import Environments from './pages/Environments.svelte'
   import Projects from './pages/Projects.svelte'
@@ -11,17 +10,16 @@
   const menu = [
     {
       title: 'Feature flags',
-      items: ['Flags', 'Projects', 'Segments', 'Environments', 'Playground'],
+      items: ['Flags', 'Projects', 'Environments'],
     },
     {
       title: 'Admin',
-      items: ['API keys', 'Settings'],
+      items: ['API keys'],
     },
   ]
 
   let authed = $state(false)
   let active = $state('Flags')
-  let table = $derived(tables[active])
 
   onMount(() => {
     authed = !!getToken()
@@ -66,34 +64,6 @@
           <Environments />
         {:else if active === 'API keys'}
           <ApiKeys />
-        {:else if table}
-          <div class="scroll">
-            <table>
-              <thead>
-                <tr>{#each table.columns as c}<th>{c}</th>{/each}</tr>
-              </thead>
-              <tbody>
-                {#each table.rows as row}
-                  <tr>
-                    {#each row as cell}
-                      <td>
-                        {#if typeof cell === 'string'}{cell}{:else}<span class="badge {cell.tone}">{cell.badge}</span>{/if}
-                      </td>
-                    {/each}
-                  </tr>
-                {/each}
-              </tbody>
-            </table>
-          </div>
-        {:else if active === 'Playground'}
-          <div class="play">
-            <label>Flag <input value={playground.flag} readonly /></label>
-            <label>Context (JSON) <textarea readonly>{playground.context}</textarea></label>
-            <div class="result">
-              Result: <span class="badge on">{String(playground.result.value)}</span>
-              <small>{playground.result.reason}</small>
-            </div>
-          </div>
         {/if}
       </main>
     </div>

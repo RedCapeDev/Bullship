@@ -1,0 +1,19 @@
+# Keep the build context small and the layer cache stable.
+.git
+.github
+.claude
+.omc
+docs
+sdk
+charts
+Makefile
+Dockerfile
+.dockerignore
+**/*_test.go
+*.db*
+bullship
+web/node_modules
+# The web stage builds dist; a stale local copy must not get into the image.
+web/dist/*
+!web/dist/.gitkeep
+.admin-token

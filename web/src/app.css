@@ -72,17 +72,6 @@ tbody td:first-child { font-weight: 600; }
 .badge.off { background: var(--off-bg); color: var(--off-fg); }
 .badge.warn { background: var(--warn-bg); color: var(--warn-fg); }
 
-.play { display: grid; gap: 1.1rem; max-width: 520px; padding: 1.5rem; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; }
-.play label { display: grid; gap: .35rem; font-size: .85rem; font-weight: 600; color: var(--muted); }
-.play input, .play textarea {
-  font: 13px/1.5 ui-monospace, 'JetBrains Mono', Menlo, Consolas, monospace;
-  padding: .6rem .75rem; color: var(--text); background: var(--bg);
-  border: 1px solid var(--border); border-radius: 6px;
-}
-.play textarea { min-height: 7.5rem; resize: vertical; }
-.result { padding-top: 1rem; border-top: 1px solid var(--border); font-weight: 600; }
-.result small { margin-left: .6rem; font-weight: 400; color: var(--muted); }
-
 @media (max-width: 720px) {
   .app { grid-template-columns: 1fr; grid-template-rows: auto 1fr; }
   aside { position: static; height: auto; padding: .75rem; }
