@@ -1,4 +1,6 @@
 <script lang="ts">
+  import Plus from '@lucide/svelte/icons/plus'
+  import X from '@lucide/svelte/icons/x'
   import { untrack } from 'svelte'
 
   let {
@@ -30,6 +32,7 @@
   <div class="pair">
     <input
       class="mono"
+      name="{label}-key-{i}"
       placeholder={kind === 'list' ? 'value' : 'name'}
       aria-label="{label} {kind === 'list' ? 'value' : 'name'} {i + 1}"
       aria-invalid={dup(i) || undefined}
@@ -41,7 +44,7 @@
       }}
     />
     {#if kind === 'map'}
-      <input placeholder="value" aria-label="{label} value {i + 1}" value={r[1]}
+      <input name="{label}-value-{i}" placeholder="value" aria-label="{label} value {i + 1}" value={r[1]}
         oninput={(e) => {
           r[1] = e.currentTarget.value
           write()
@@ -55,11 +58,11 @@
       onclick={() => {
         rows.splice(i, 1)
         write()
-      }}>×</button
+      }}><X size={14} /></button
     >
   </div>
 {/each}
-<button class="sm add" type="button" onclick={() => rows.push(kind === 'list' ? [''] : ['', ''])}>Add</button>
+<button class="sm add" type="button" onclick={() => rows.push(kind === 'list' ? [''] : ['', ''])}><Plus size={14} />Add</button>
 
 <style>
   .sub {
@@ -73,11 +76,11 @@
   .pair input {
     min-width: 0;
     flex: 1;
-    height: 32px;
-    padding: 0 8px;
-    border-radius: 8px;
+    height: 36px;
+    padding: 0 10px;
+    border-radius: 10px;
     border: 1px solid var(--input-line);
-    background: var(--bg);
+    background: var(--field);
     color: var(--strong);
     font: inherit;
     font-size: 12.5px;

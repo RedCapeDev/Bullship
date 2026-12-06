@@ -5,7 +5,9 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"net/url"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -31,6 +33,9 @@ type Config struct {
 	KubeTokenFile      string
 	StepServiceAccount string
 	StepNamespace      string
+
+	PrometheusURL     string
+	MonitorNamespaces []string
 }
 
 // DBPathFromEnv is BULLSHIP_DB, else bullship.db in the working directory. The
@@ -56,9 +61,21 @@ func FromEnv() (Config, error) {
 		KubeTokenFile:      os.Getenv("BULLSHIP_KUBE_TOKEN_FILE"),
 		StepServiceAccount: os.Getenv("BULLSHIP_STEP_SERVICE_ACCOUNT"),
 		StepNamespace:      os.Getenv("BULLSHIP_STEP_NAMESPACE"),
+
+		PrometheusURL: os.Getenv("BULLSHIP_PROMETHEUS_URL"),
 	}
 	if c.StepNamespace == "" {
 		c.StepNamespace = "default"
+	}
+	if c.PrometheusURL != "" {
+		u, err := url.Parse(c.PrometheusURL)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
+			return c, fmt.Errorf("BULLSHIP_PROMETHEUS_URL %q is not an http or https base URL without a query or fragment", c.PrometheusURL)
+		}
+	}
+	c.MonitorNamespaces = splitList(os.Getenv("BULLSHIP_MONITOR_NAMESPACES"))
+	if len(c.MonitorNamespaces) == 0 {
+		c.MonitorNamespaces = []string{c.StepNamespace}
 	}
 	if c.KubeAPI != "" && c.KubeTokenFile == "" {
 		return c, errors.New("BULLSHIP_KUBE_API needs BULLSHIP_KUBE_TOKEN_FILE")
@@ -106,11 +123,16 @@ func FromEnv() (Config, error) {
 		}
 		c.MaxStreams = n
 	}
-	for _, o := range strings.Split(os.Getenv("BULLSHIP_CORS_ORIGINS"), ",") {
-		o = strings.TrimSpace(o)
-		if o != "" {
-			c.CORSOrigins = append(c.CORSOrigins, o)
+	c.CORSOrigins = splitList(os.Getenv("BULLSHIP_CORS_ORIGINS"))
+	return c, nil
+}
+
+func splitList(v string) []string {
+	var out []string
+	for _, s := range strings.Split(v, ",") {
+		if s = strings.TrimSpace(s); s != "" && !slices.Contains(out, s) {
+			out = append(out, s)
 		}
 	}
-	return c, nil
+	return out
 }

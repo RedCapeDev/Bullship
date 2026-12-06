@@ -42,6 +42,13 @@ pipelines:
     enabled: true
     repo: https://git.example.com/platform/pipelines.git
     existingSecret: bullship-export
+monitoring:
+  prometheusURL: http://prometheus-server.monitoring.svc
+  prometheusPort: 9090
+  namespaces:
+    - ci
+    - shop
+    - shop
 serviceAccount:
   annotations:
     example.com/role: backup

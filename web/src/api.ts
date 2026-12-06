@@ -19,6 +19,7 @@ export type PlanNode = {
   reason: string
   error: string
   parent: string
+  job?: { image: string; command: string[] | null; args: string[] | null; env: Record<string, string> | null; namespace: string; service_account: string }
 }
 export type Pipeline = {
   id: string
@@ -60,6 +61,39 @@ export type Run = {
 export type Release = { pipeline_id: string; env: string; version: string; run_id: string; at: string }
 export type AuditEvent = { id: number; at: string; actor_id: string; actor_name: string; type: string; target: string; data: unknown }
 export type RunRequest = { version?: number; params: Record<string, string> }
+
+export type MonitorStatus = { prometheus: boolean; kube: boolean; namespaces: string[] }
+export type PodContainer = {
+  name: string
+  image: string
+  ready: boolean
+  restarts: number
+  cpu_request: number | null
+  cpu_limit: number | null
+  memory_request: number | null
+  memory_limit: number | null
+}
+export type MonitorPod = {
+  name: string
+  phase: string
+  ready: string
+  restarts: number
+  node: string
+  started_at: string | null
+  containers: PodContainer[]
+}
+export type Metric = 'cpu' | 'memory' | 'restarts' | 'network_rx' | 'network_tx'
+export type MetricRange = '1h' | '6h' | '24h' | '7d'
+export type MetricUnit = 'cores' | 'bytes' | 'count' | 'bytes/s'
+export type MetricSeries = { unit: MetricUnit; series: { pod: string; points: [number, number][] }[] }
+export type MonitorSummary = {
+  pods: number | null
+  running: number | null
+  not_ready: number | null
+  restarts_24h: number | null
+  cpu_cores: number | null
+  memory_bytes: number | null
+}
 
 export interface ApiKey {
   id: string
@@ -126,12 +160,42 @@ async function send(method: string, path: string, body?: unknown, signal?: Abort
     for (const fn of unauthListeners) fn()
     throw new Error(await res.text())
   }
-  if (!res.ok) throw new Error(await res.text())
+  if (!res.ok) throw Object.assign(new Error(await res.text()), { status: res.status })
   return res
 }
 
-async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
-  return (await (await send(method, path, body)).json()) as T
+let pending = 0
+let silent = false
+const pendingListeners = new Set<(n: number) => void>()
+
+export function onPending(fn: (n: number) => void): () => void {
+  pendingListeners.add(fn)
+  return () => pendingListeners.delete(fn)
+}
+
+const track = (d: number) => {
+  pending += d
+  for (const fn of pendingListeners) fn(pending)
+}
+
+// The flag is read synchronously when call() starts, so every request started inside fn stays out of the progress bar.
+export function quietly<T>(fn: () => T): T {
+  silent = true
+  try {
+    return fn()
+  } finally {
+    silent = false
+  }
+}
+
+async function call<T>(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
+  const counted = !silent
+  if (counted) track(1)
+  try {
+    return (await (await send(method, path, body, signal)).json()) as T
+  } finally {
+    if (counted) track(-1)
+  }
 }
 
 export const listFlags = (project?: string) =>
@@ -202,6 +266,14 @@ export const stepLog = async (run: string, node: string) =>
 export const listReleases = () => call<{ envs: Env[]; releases: Release[] }>('GET', '/api/releases')
 export const listEvents = (q: { type?: string; target?: string; limit?: number } = {}) =>
   call<AuditEvent[]>('GET', `/api/events${qs(q)}`)
+
+export const monitorStatus = (signal?: AbortSignal) => call<MonitorStatus>('GET', '/api/monitor/status', undefined, signal)
+export const monitorPods = (namespace: string, signal?: AbortSignal) =>
+  call<MonitorPod[]>('GET', `/api/monitor/pods${qs({ namespace })}`, undefined, signal)
+export const monitorSummary = (namespace: string, signal?: AbortSignal) =>
+  call<MonitorSummary>('GET', `/api/monitor/summary${qs({ namespace })}`, undefined, signal)
+export const monitorSeries = (q: { namespace: string; metric: Metric; range: MetricRange; pod?: string }, signal?: AbortSignal) =>
+  call<MetricSeries>('GET', `/api/monitor/series${qs(q)}`, undefined, signal)
 
 // EventSource cannot send the Authorization header, and the token must never go in a URL, so SSE is read from fetch.
 export function streamRun(id: string, onRun: (r: Run) => void, onerror?: (e: unknown) => void): () => void {

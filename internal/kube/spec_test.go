@@ -134,6 +134,7 @@ func TestSpecErrors(t *testing.T) {
 		{"helm", map[string]any{"release": "r", "chart": "-c"}},
 		{"rollout_status", map[string]any{"kind": "-x", "name": "a"}},
 		{"rollout_status", map[string]any{"kind": "deployment", "name": "--all"}},
+		{"build", map[string]any{"context": "c", "image": "r/i:1,registry.insecure=true"}},
 	}
 	for _, c := range cases {
 		if _, err := Spec(c.typ, c.p, "r", "n", defs); !errors.Is(err, store.ErrInvalid) {

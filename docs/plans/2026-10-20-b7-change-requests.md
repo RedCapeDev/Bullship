@@ -1,14 +1,12 @@
 # B7 Change Requests and Scheduled Changes Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
-
 **Goal:** A (project, env) can require review: direct state writes are refused with 409, and changes go through a change request (CR) that distinct approvers sign off, that applies atomically with version-conflict detection, and that can be scheduled. Unleash only offers this in Enterprise.
 
 **Architecture:** `changerequests.go` holds a pure state machine (`crNext`), CR persistence and the apply routine. Apply runs inside one SQLite transaction. It checks every `flag_env.version` first, writes inside a `SAVEPOINT` so a failure rolls back cleanly, and queues the in-memory Store update through `Scheduler.AfterCommit`, which runs only after COMMIT. The same apply routine serves the manual `apply` action and the B6 `Scheduler` job `cr.apply`. Protection lives in `Store.PutStateTx`/`ClearStateTx`/`DeleteFlag` and is skipped only when the ctx carries `withCRBypass`.
 
 **Tech Stack:** Go stdlib, `modernc.org/sqlite`, B6 `Scheduler`, B5 `Authz.Authorize`, B4 sessions, Svelte 5 UI, plain `testing`.
 
-**Spec:** [docs/superpowers/specs/2026-10-20-beyond-unleash-oss-design.md](../specs/2026-10-20-beyond-unleash-oss-design.md) §6 B7 and §7 call 10. Interface contract: [index](2026-10-20-milestones-index.md) "B7: produces".
+**Spec:** [docs/design/2026-10-20-beyond-unleash-oss-design.md](../design/2026-10-20-beyond-unleash-oss-design.md) §6 B7 and §7 call 10. Interface contract: [index](2026-10-20-milestones-index.md) "B7: produces".
 
 **Precondition:** every earlier milestone in the index has merged, in particular B4 (users, sessions, `Principal.UserID`), B5 (`Authorize`, root roles), M4/B6 (`recordEvent`, `Events`) and B6 (`Scheduler`).
 
@@ -655,7 +653,7 @@ git commit -m "feat(cr): change requests page and flag-toggle dialog"
 ### Task 5: Documentation
 
 **Files:**
-- Modify: `docs/arc42.md`, `docs/superpowers/specs/2026-10-20-beyond-unleash-oss-design.md`
+- Modify: `docs/arc42.md`, `docs/design/2026-10-20-beyond-unleash-oss-design.md`
 
 - [ ] **Step 1: `docs/arc42.md`**: add a `changerequests.go` building-block row; a runtime section "Change request: create → review → apply" (the transition table, the version check, savepoint rollback, `Scheduler.AfterCommit`, scheduled apply and overdue-at-startup); crosscutting note on the `change request required` 409 and `withCRBypass` (CR apply and B9 actions only); ADR rows "version column + all-or-nothing apply" and "after-commit funcs on the scheduler"; glossary entries Change request, Protected environment, Bypass; the `OnChangeRequest` extension point; known ceilings (`ponytail:` ABA when a flag's state is cleared and recreated to the same version; 100 changes per request; non-user author id 0).
 - [ ] **Step 2: Spec**: under `### B7` add the line `> **Status: IMPLEMENTED.**`.

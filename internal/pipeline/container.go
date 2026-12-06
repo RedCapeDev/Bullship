@@ -20,6 +20,8 @@ var nonEnv = regexp.MustCompile(`[^A-Z0-9_]`)
 
 func (e *Engine) SetJobDefaults(d kube.JobDefaults) { e.jobDefaults = d }
 
+func (e *Engine) JobDefaults() kube.JobDefaults { return e.jobDefaults }
+
 func expandNode(nd Node, v Vars) (map[string]any, error) {
 	if nd.Type != "script" {
 		return ExpandParams(nd.Params, v)

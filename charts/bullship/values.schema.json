@@ -84,6 +84,15 @@
         }
       }
     },
+    "monitoring": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "prometheusURL": { "type": "string", "pattern": "^$|^https?://[^/?#]+[^?#]*$" },
+        "prometheusPort": { "oneOf": [{ "const": "" }, { "type": "integer", "minimum": 1, "maximum": 65535 }] },
+        "namespaces": { "type": "array", "items": { "type": "string", "minLength": 1 } }
+      }
+    },
     "persistence": {
       "type": "object",
       "additionalProperties": false,

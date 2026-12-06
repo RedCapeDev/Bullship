@@ -1,8 +1,16 @@
 <script lang="ts">
   import { onMount } from 'svelte'
   import Canvas from '../pipelines/Canvas.svelte'
-  import { cancelRun, decideStep, getPipelineVersion, getRun, listPipelines, listRuns, stepLog, streamRun, type Graph, type Pipeline, type Run } from '../api'
+  import { flip } from 'svelte/animate'
+  import { cancelRun, decideStep, getPipelineVersion, getRun, listPipelines, listRuns, quietly, stepLog, streamRun, type Graph, type Pipeline, type Run } from '../api'
   import { errMsg, notify, ui } from '../store.svelte'
+  import Skeleton from '../Skeleton.svelte'
+  import Spinner from '../Spinner.svelte'
+  import { DUR, fadeIn, fadeOut, ms, pop, rise } from '../motion'
+  import ArrowLeft from '@lucide/svelte/icons/arrow-left'
+  import CircleStop from '@lucide/svelte/icons/circle-stop'
+  import ThumbsUp from '@lucide/svelte/icons/thumbs-up'
+  import ThumbsDown from '@lucide/svelte/icons/thumbs-down'
 
   let runs = $state<Run[]>([])
   let pipes = $state<Pipeline[]>([])
@@ -13,7 +21,8 @@
   let log = $state('')
   let comment = $state('')
   let logErr = $state('')
-  let busy = $state(false)
+  let busy = $state<'' | 'cancel' | 'approve' | 'reject'>('')
+  let loading = $state(true)
   let seq = 0
   let logKey = ''
 
@@ -38,16 +47,18 @@
     } catch (e) {
       notify(errMsg(e), 'err')
     }
+    if (my === loadSeq) loading = false
   }
 
   onMount(() => {
     listPipelines().then((p) => (pipes = p), (e) => notify(errMsg(e), 'err'))
-    const t = setInterval(() => !ui.run && load(), 5000)
+    const t = setInterval(() => !ui.run && quietly(load), 5000)
     return () => clearInterval(t)
   })
 
   $effect(() => {
     filter
+    loading = true
     load()
   })
 
@@ -63,7 +74,7 @@
     const poll = async () => {
       if (dead || ['succeeded', 'failed', 'cancelled'].includes(open?.status ?? '')) return
       try {
-        const r = await getRun(id)
+        const r = await quietly(() => getRun(id))
         if (!dead) open = r
       } catch (e) {
         notify(errMsg(e), 'err')
@@ -102,7 +113,7 @@
     }
     if (!id || !n) return
     const my = ++seq
-    stepLog(id, n).then(
+    quietly(() => stepLog(id, n)).then(
       (l) => {
         if (my !== seq) return
         log = l
@@ -112,8 +123,8 @@
     )
   })
 
-  async function act(fn: () => Promise<unknown>) {
-    busy = true
+  async function act(kind: typeof busy, fn: () => Promise<unknown>) {
+    busy = kind
     try {
       await fn()
       comment = ''
@@ -121,29 +132,32 @@
     } catch (e) {
       notify(errMsg(e), 'err')
     } finally {
-      busy = false
+      busy = ''
     }
   }
 </script>
 
 {#if !ui.run}
-  <div class="page">
+  <div class="page" in:rise>
     <header class="head">
       <div>
         <h1>Runs</h1>
         <p>{runs.length} runs</p>
       </div>
-      <select aria-label="Pipeline" bind:value={filter}>
+      <select name="pipeline" aria-label="Pipeline" bind:value={filter}>
         <option value="">All pipelines</option>
         {#each pipes as p (p.id)}<option value={p.id}>{p.name}</option>{/each}
       </select>
     </header>
 
-    <div class="table">
+    <div class="table" aria-busy={loading}>
       <div class="grid" style="--cols: minmax(0,1.6fr) 70px 110px minmax(0,1fr) 170px 90px">
         <div class="tr th"><span>Pipeline</span><span>Version</span><span>Status</span><span>Actor</span><span>Started</span><span>Duration</span></div>
+        {#if loading}
+          <Skeleton rows={6} cols={6} />
+        {:else}
         {#each runs as r (r.id)}
-          <div class="tr">
+          <div class="tr" in:fadeIn out:fadeOut animate:flip={{ duration: ms(DUR.base) }}>
             <div class="cell"><button class="link" type="button" onclick={() => (ui.run = r.id)}>{name(r.pipeline_id)}</button></div>
             <span class="mono dim">v{r.version}</span>
             <div><span class="pill st {r.status}">{r.status}</span></div>
@@ -154,21 +168,27 @@
         {:else}
           <div class="empty"><b>No runs yet</b>Start one from a pipeline.</div>
         {/each}
+        {/if}
       </div>
     </div>
   </div>
 {:else}
-  <div class="page run-page">
+  <div class="page run-page" in:rise aria-busy={!(open && graph)}>
     <header class="head">
       <div>
-        <button class="link" type="button" onclick={() => (ui.run = '')}>Runs</button>
-        <h1>{open ? name(open.pipeline_id) : 'Loading'}</h1>
-        <p>
-          {#if open}v{open.version} · {open.actor} · <span class="pill st {open.status}">{open.status}</span>{open.error ? ` · ${open.error}` : ''}{/if}
-        </p>
+        <button class="link" type="button" onclick={() => (ui.run = '')}><ArrowLeft size={14} />Runs</button>
+        {#if open}
+          <h1>{name(open.pipeline_id)}</h1>
+          <p>v{open.version}, {open.actor}, <span class="pill st {open.status}">{open.status}</span>{open.error ? `, ${open.error}` : ''}</p>
+        {:else}
+          <h1><Skeleton h="22px" w="200px" /></h1>
+          <p><Skeleton w="160px" label="" /></p>
+        {/if}
       </div>
       {#if open && live}
-        <button class="secondary" type="button" onclick={() => act(() => cancelRun(open!.id))}>Cancel run</button>
+        <button class="secondary" type="button" disabled={!!busy} aria-busy={busy === 'cancel'} onclick={() => act('cancel', () => cancelRun(open!.id))}
+          >{#if busy === 'cancel'}<Spinner />{/if}<CircleStop size={15} />Cancel run</button
+        >
       {/if}
     </header>
 
@@ -187,11 +207,27 @@
               </dl>
             {/if}
             {#if approvable}
-              <h3>Approval</h3>
-              <input placeholder="Comment" aria-label="Comment" bind:value={comment} />
-              <div class="row">
-                <button class="primary" type="button" disabled={busy} onclick={() => act(() => decideStep(open!.id, step.node_id, true, comment))}>Approve</button>
-                <button class="secondary" type="button" disabled={busy} onclick={() => act(() => decideStep(open!.id, step.node_id, false, comment))}>Reject</button>
+              <div class="approve" in:pop out:fadeOut>
+                <h3>Approval</h3>
+                <input name="comment" placeholder="Comment" aria-label="Comment" bind:value={comment} />
+                <div class="row">
+                  <button
+                    class="primary"
+                    type="button"
+                    disabled={!!busy}
+                    aria-busy={busy === 'approve'}
+                    onclick={() => act('approve', () => decideStep(open!.id, step.node_id, true, comment))}
+                    >{#if busy === 'approve'}<Spinner />{/if}<ThumbsUp size={15} />Approve</button
+                  >
+                  <button
+                    class="secondary"
+                    type="button"
+                    disabled={!!busy}
+                    aria-busy={busy === 'reject'}
+                    onclick={() => act('reject', () => decideStep(open!.id, step.node_id, false, comment))}
+                    >{#if busy === 'reject'}<Spinner />{/if}<ThumbsDown size={15} />Reject</button
+                  >
+                </div>
               </div>
             {/if}
             <h3>Log</h3>
@@ -202,16 +238,17 @@
           {/if}
         </div>
       </div>
+    {:else}
+      <div class="view-skel"><Skeleton h="100%" label="" /></div>
     {/if}
   </div>
 {/if}
 
 <style>
-  select,
   .side input {
-    height: 34px;
-    padding: 0 10px;
-    border-radius: 8px;
+    height: 40px;
+    padding: 0 14px;
+    border-radius: var(--r-field);
     border: 1px solid var(--input-line);
     background: var(--bg);
     color: var(--strong);
@@ -229,8 +266,8 @@
   }
   .st.running,
   .st.waiting {
-    background: color-mix(in srgb, var(--accent) 15%, transparent);
-    color: var(--accent-hover);
+    background: var(--accent-wash);
+    color: var(--accent-text);
   }
   .run-page {
     height: 100vh;
@@ -241,12 +278,12 @@
     display: grid;
     grid-template-columns: minmax(0, 1fr) 320px;
     border: 1px solid var(--line);
-    border-radius: 12px;
+    border-radius: var(--r-card);
     overflow: hidden;
     background: var(--surface);
   }
   .side {
-    padding: 14px;
+    padding: 18px;
     overflow-y: auto;
     background: var(--panel);
     border-left: 1px solid var(--line);
@@ -256,9 +293,11 @@
     align-items: flex-start;
   }
   .side h3 {
-    margin: 10px 0 0;
-    font-size: 11px;
-    font-weight: 500;
+    margin: 12px 0 0;
+    font-size: 10.5px;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
     color: var(--faint);
   }
   .side .err {
@@ -281,6 +320,10 @@
   }
   .side pre {
     margin: 0;
+    padding: 12px 14px;
+    border-radius: 14px;
+    background: var(--field);
+    box-sizing: border-box;
     width: 100%;
     max-height: 340px;
     overflow: auto;
@@ -294,5 +337,21 @@
   .row {
     display: flex;
     gap: 8px;
+  }
+  .approve {
+    width: 100%;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 8px;
+  }
+  .view-skel {
+    flex: 1;
+    min-height: 480px;
+    display: flex;
+    flex-direction: column;
+  }
+  .view-skel :global(.skel) {
+    flex: 1;
   }
 </style>

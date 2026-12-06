@@ -1,14 +1,12 @@
 # B8 Analytics and Network View Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
-
 **Goal:** Operators see how often each flag is evaluated (per env and reason, as sparklines and a range query), which SDK clients are connected, and which flags are stale. Unleash only offers this in Enterprise.
 
 **Architecture:** `insights.go` owns a lock-free `Counters` (a `sync.Map` of `*atomic.Int64`). Server-side evaluate handlers and `POST /api/metrics` (fed by the Go SDK, which evaluates locally) increment it. A `Scheduler.Every` tick drains it into an hourly SQLite table in one transaction. An hourly tick rolls raw hours older than 30 days into a daily table and purges. A mutex-guarded in-memory `ClientTracker` records connected clients. Stale flags are computed from the count tables plus a new `flags.created_at` column.
 
 **Tech Stack:** Go stdlib (`sync`, `sync/atomic`, `database/sql`), `modernc.org/sqlite` (existing), Svelte 5 + TypeScript, plain `testing`.
 
-**Spec:** [docs/superpowers/specs/2026-10-20-beyond-unleash-oss-design.md](../specs/2026-10-20-beyond-unleash-oss-design.md) §6 B8. Contract: [milestones index](2026-10-20-milestones-index.md) "B8: produces".
+**Spec:** [docs/design/2026-10-20-beyond-unleash-oss-design.md](../design/2026-10-20-beyond-unleash-oss-design.md) §6 B8. Contract: [milestones index](2026-10-20-milestones-index.md) "B8: produces".
 
 **Precondition:** Every earlier row of the index has merged (M1, B1, B2, M2, B3, B4, B5, M3, M4, B6, B7). In particular this plan uses `Scheduler.Every`, `settingDefs`, `Auth.CreateKey`/`Require`, `Authz.CanSeeProject`, `Store.Config`, `eval.Config.Evaluate`, and the append-only `migrations` slice.
 
@@ -602,7 +600,7 @@ git commit -m "feat(web): insights page and flag sparklines"
 ### Task 7: Docs and spec status
 
 **Files:**
-- Modify: `docs/arc42.md`, `docs/superpowers/specs/2026-10-20-beyond-unleash-oss-design.md`
+- Modify: `docs/arc42.md`, `docs/design/2026-10-20-beyond-unleash-oss-design.md`
 
 **Interfaces:**
 - Consumes: Tasks 1–6.
@@ -625,7 +623,7 @@ Expected: PASS
 - [ ] **Step 4: Commit**
 
 ```bash
-git add docs/arc42.md docs/superpowers/specs/2026-10-20-beyond-unleash-oss-design.md
+git add docs/arc42.md docs/design/2026-10-20-beyond-unleash-oss-design.md
 git commit -m "docs: arc42 and spec status for B8 analytics"
 ```
 

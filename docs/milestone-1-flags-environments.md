@@ -1,4 +1,4 @@
-# Milestone 1 — Flags & Environments (design spec)
+# Milestone 1: Flags & Environments (design spec)
 
 > **Status: IMPLEMENTED.** Flags and environments are live in the API and the Flags/Environments UI pages; the text below describes what the code does. Architecture overview: [arc42.md](arc42.md).
 
@@ -55,12 +55,12 @@ Keys (`flag`, `env`) must match `^[a-z0-9._-]{1,64}$` (400 otherwise). Unknown e
 
 | Method and path | Purpose | Body | Response |
 |---|---|---|---|
-| `GET /api/flags` | List flags with state in every environment | — | `[{key, description, environments: {env: State}}]` |
+| `GET /api/flags` | List flags with state in every environment | - | `[{key, description, environments: {env: State}}]` |
 | `PUT /api/flags/{key}` | Create/update a definition | `{description}` | `{key, description}` |
-| `DELETE /api/flags/{key}` | Delete flag and all its state | — | `{ok: true}` |
-| `GET /api/environments` | List environments | — | `[{key, name}]` |
+| `DELETE /api/flags/{key}` | Delete flag and all its state | - | `{ok: true}` |
+| `GET /api/environments` | List environments | - | `[{key, name}]` |
 | `PUT /api/environments/{env}` | Create/update environment | `{name}` (defaults to key) | `{key, name}` |
-| `DELETE /api/environments/{env}` | Delete environment and its state | — | `{ok: true}`; 409 if last |
+| `DELETE /api/environments/{env}` | Delete environment and its state | - | `{ok: true}`; 409 if last |
 | `PUT /api/environments/{env}/flags/{key}` | Set flag state in an environment | `State` | `State` |
 | `POST /api/environments/{env}/evaluate/{key}` | Evaluate one flag | context (JSON, may be empty) | `{key, value, reason}` |
 | `POST /api/environments/{env}/evaluate` | Evaluate all flags | context | `{key: value, ...}` |

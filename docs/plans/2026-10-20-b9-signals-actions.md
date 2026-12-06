@@ -1,14 +1,12 @@
 # B9 Signals and Actions Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
-
 **Goal:** An external system (typically Alertmanager) POSTs a JSON payload to a named, token-protected signal endpoint. Matching action sets then enable or disable flags as a service account, so an alert can flip a kill switch. Unleash gates this behind Enterprise.
 
 **Architecture:** `signals.go` holds everything. Endpoints and action sets live in SQLite only, because they are off the evaluation read path. The signal handler stores the payload (last 100 per endpoint), flattens it to dot-paths, and runs each enabled action set on that endpoint whose `eval.Condition` filters match. The cooldown is claimed with one atomic `UPDATE`. Actions run through `Authz.Authorize` as the service account, under `withCRBypass`, with audit actor `action`. Every run is recorded in `action_runs`. After the action sets, the signal is handed to hooks registered with `App.OnSignal` (B10 safeguards).
 
 **Tech Stack:** Go stdlib (`crypto/sha256`, `crypto/subtle`, `crypto/rand`), `modernc.org/sqlite` (existing), plain `testing`; Svelte 5 UI.
 
-**Spec:** [docs/superpowers/specs/2026-10-20-beyond-unleash-oss-design.md](../specs/2026-10-20-beyond-unleash-oss-design.md) §6 B9 and §7 call 4. Contract: [milestones index](2026-10-20-milestones-index.md) "B9: produces".
+**Spec:** [docs/design/2026-10-20-beyond-unleash-oss-design.md](../design/2026-10-20-beyond-unleash-oss-design.md) §6 B9 and §7 call 4. Contract: [milestones index](2026-10-20-milestones-index.md) "B9: produces".
 
 **Precondition:** Every earlier row of the index (M1, B1–B8, M2–M4) has merged. In particular: `migrations`/`migrate` (B2), `Auth.Require`, `doAs`, `testAdminToken` (M2), `Authz.CreateServiceAccount`, `Authz.Authorize`, `Principal`, `Permission` (B4/B5), `recordEvent`, `Store.Events`, `Event.ActorType` (M4/B6), `withCRBypass`, `Store.PutState` (B7).
 
@@ -486,7 +484,7 @@ git commit -m "feat(ui): signals page with endpoints, action sets and runs"
 ### Task 5: Docs
 
 **Files:**
-- Modify: `docs/arc42.md`, `docs/superpowers/specs/2026-10-20-beyond-unleash-oss-design.md`
+- Modify: `docs/arc42.md`, `docs/design/2026-10-20-beyond-unleash-oss-design.md`
 
 - [ ] **Step 1: Update `docs/arc42.md`.**
   - Building blocks: `signals.go` (endpoints, action sets, `OnSignal`).
@@ -505,7 +503,7 @@ Expected: PASS.
 - [ ] **Step 4: Commit**
 
 ```bash
-git add docs/arc42.md docs/superpowers/specs/2026-10-20-beyond-unleash-oss-design.md
+git add docs/arc42.md docs/design/2026-10-20-beyond-unleash-oss-design.md
 git commit -m "docs: B9 signals and actions in arc42; mark spec implemented"
 ```
 

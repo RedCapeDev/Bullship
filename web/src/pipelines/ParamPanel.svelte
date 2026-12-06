@@ -1,4 +1,7 @@
 <script lang="ts">
+  import Plus from '@lucide/svelte/icons/plus'
+  import Trash2 from '@lucide/svelte/icons/trash-2'
+  import X from '@lucide/svelte/icons/x'
   import type { GEdge, GNode, Graph, Pipeline } from '../api'
   import { db } from '../store.svelte'
   import { blocks } from './blocks'
@@ -56,7 +59,7 @@
     {@const def = blocks[node.type]}
     <div class="panel-head"><b>{def?.label ?? node.type}</b><small class="mono">{node.id}</small></div>
     <fieldset disabled={readonly}>
-      <label>Label <input value={node.label} oninput={(e) => setNode(node, { label: e.currentTarget.value })} /></label>
+      <label>Label <input name="label" value={node.label} oninput={(e) => setNode(node, { label: e.currentTarget.value })} /></label>
 
       {#if node.type === 'start'}
         <span class="sub">Run parameters</span>
@@ -64,21 +67,23 @@
           <div class="pair">
             <input
               class="mono"
+              name="param-name-{i}"
               placeholder="name"
               aria-label="Parameter name"
               value={p.name}
               oninput={(e) => setEntries(node, entries(node).with(i, { ...p, name: e.currentTarget.value }))}
             />
             <input
+              name="param-default-{i}"
               placeholder="default (empty: required)"
               aria-label="Default value"
               value={p.default ?? ''}
               oninput={(e) => setEntries(node, entries(node).with(i, { ...p, default: e.currentTarget.value }))}
             />
-            <button class="sm" type="button" aria-label="Remove parameter" onclick={() => setEntries(node, entries(node).toSpliced(i, 1))}>×</button>
+            <button class="sm" type="button" aria-label="Remove parameter" onclick={() => setEntries(node, entries(node).toSpliced(i, 1))}><X size={14} /></button>
           </div>
         {/each}
-        <button class="sm add" type="button" onclick={() => setEntries(node, [...entries(node), { name: '' }])}>Add parameter</button>
+        <button class="sm add" type="button" onclick={() => setEntries(node, [...entries(node), { name: '' }])}><Plus size={14} />Add parameter</button>
       {/if}
 
       {#each def?.params ?? [] as d (d.key)}
@@ -91,20 +96,21 @@
           <label class:check={d.kind === 'bool'}>
             <span>{d.label}{d.required ? ' *' : ''}</span>
             {#if d.kind === 'bool'}
-              <input type="checkbox" checked={!!v} onchange={(e) => setParam(node, d.key, e.currentTarget.checked)} />
+              <input type="checkbox" name={d.key} checked={!!v} onchange={(e) => setParam(node, d.key, e.currentTarget.checked)} />
             {:else if d.kind === 'number'}
               <input
                 type="number"
+                name={d.key}
                 value={v ?? ''}
                 oninput={(e) => setParam(node, d.key, Number.isNaN(e.currentTarget.valueAsNumber) ? '' : e.currentTarget.valueAsNumber)}
               />
             {:else if d.kind === 'select'}
-              <select value={v ?? ''} onchange={(e) => setParam(node, d.key, e.currentTarget.value)}>
+              <select name={d.key} value={v ?? ''} onchange={(e) => setParam(node, d.key, e.currentTarget.value)}>
                 {#if !d.required}<option value="">Default</option>{/if}
                 {#each d.options ?? [] as o (o)}<option value={o}>{o}</option>{/each}
               </select>
             {:else if d.kind === 'textarea'}
-              <textarea class="mono" rows="4" value={String(v ?? '')} oninput={(e) => setParam(node, d.key, e.currentTarget.value)}></textarea>
+              <textarea class="mono" name={d.key} rows="4" value={String(v ?? '')} oninput={(e) => setParam(node, d.key, e.currentTarget.value)}></textarea>
             {:else if d.kind === 'env' || d.kind === 'flag' || d.kind === 'pipeline'}
               {@const opts =
                 d.kind === 'env'
@@ -112,25 +118,25 @@
                   : d.kind === 'flag'
                     ? db.flags.map((x) => [x.key, x.key])
                     : pipelines.map((x) => [x.id, `${x.project}/${x.name}`])}
-              <select value={v ?? ''} onchange={(e) => setParam(node, d.key, e.currentTarget.value)}>
+              <select name={d.key} value={v ?? ''} onchange={(e) => setParam(node, d.key, e.currentTarget.value)}>
                 <option value="">Select</option>
                 {#each opts as [key, name] (key)}<option value={key}>{name}</option>{/each}
               </select>
             {:else}
-              <input class="mono" value={String(v ?? '')} oninput={(e) => setParam(node, d.key, e.currentTarget.value)} />
+              <input class="mono" name={d.key} value={String(v ?? '')} oninput={(e) => setParam(node, d.key, e.currentTarget.value)} />
             {/if}
           </label>
         {/if}
       {/each}
 
-      <button class="sm quiet" type="button" onclick={() => removeNode(node)}>Delete block</button>
+      <button class="sm quiet" type="button" onclick={() => removeNode(node)}><Trash2 size={14} />Delete block</button>
     </fieldset>
   {:else if edge}
     <div class="panel-head"><b>Edge</b><small class="mono">{edge.source} → {edge.target}</small></div>
     <fieldset disabled={readonly}>
       <label
         >Run on
-        <select value={edge.on || 'success'} onchange={(e) => setEdge(edge, { on: e.currentTarget.value as GEdge['on'] })}>
+        <select name="on" value={edge.on || 'success'} onchange={(e) => setEdge(edge, { on: e.currentTarget.value as GEdge['on'] })}>
           <option value="success">success</option>
           <option value="failure">failure</option>
           <option value="always">always</option>
@@ -140,6 +146,7 @@
         ><span>Condition</span>
         <input
           type="checkbox"
+          name="condition"
           checked={!!edge.when}
           onchange={(e) => setEdge(edge, { when: e.currentTarget.checked ? { param: startParams[0] ?? '', op: '==', value: '' } : null })}
         /></label
@@ -147,18 +154,18 @@
       {#if edge.when}
         {@const w = edge.when}
         <div class="pair">
-          <select aria-label="Parameter" value={w.param} onchange={(e) => setEdge(edge, { when: { ...w, param: e.currentTarget.value } })}>
+          <select name="when-param" aria-label="Parameter" value={w.param} onchange={(e) => setEdge(edge, { when: { ...w, param: e.currentTarget.value } })}>
             {#each startParams as p (p)}<option value={p}>{p}</option>{/each}
           </select>
-          <select aria-label="Operator" value={w.op} onchange={(e) => setEdge(edge, { when: { ...w, op: e.currentTarget.value as '==' | '!=' } })}>
+          <select name="when-op" aria-label="Operator" value={w.op} onchange={(e) => setEdge(edge, { when: { ...w, op: e.currentTarget.value as '==' | '!=' } })}>
             <option value="==">==</option>
             <option value="!=">!=</option>
           </select>
-          <input aria-label="Value" value={w.value} oninput={(e) => setEdge(edge, { when: { ...w, value: e.currentTarget.value } })} />
+          <input name="when-value" aria-label="Value" value={w.value} oninput={(e) => setEdge(edge, { when: { ...w, value: e.currentTarget.value } })} />
         </div>
       {/if}
       <button class="sm quiet" type="button" onclick={() => onchange({ ...graph, edges: graph.edges.filter((x) => x.id !== edge.id) })}
-        >Delete edge</button
+        ><Trash2 size={14} />Delete edge</button
       >
     </fieldset>
   {:else}
@@ -197,25 +204,26 @@
     align-self: flex-start;
   }
   textarea {
-    padding: 8px 12px;
-    border-radius: 8px;
+    padding: 10px 14px;
+    border-radius: var(--r-field);
     border: 1px solid var(--input-line);
-    background: var(--bg);
+    background: var(--field);
     color: var(--strong);
     font-size: 12.5px;
     resize: vertical;
     outline: none;
   }
-  textarea:focus {
-    border-color: var(--accent);
-  }
-  .pair input,
   .pair select {
-    height: 32px;
-    padding: 0 8px;
-    border-radius: 8px;
+    height: 36px;
+    padding-left: 12px;
+    font-size: 12.5px;
+  }
+  .pair input {
+    height: 36px;
+    padding: 0 10px;
+    border-radius: 10px;
     border: 1px solid var(--input-line);
-    background: var(--bg);
+    background: var(--field);
     color: var(--strong);
     font: inherit;
     font-size: 12.5px;

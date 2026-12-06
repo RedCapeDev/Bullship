@@ -135,6 +135,22 @@ pipelines:
     existingSecret: ""
     image: alpine/git:2.49.1
 
+# The monitoring dashboard: pods from the Kubernetes API, history from Prometheus.
+monitoring:
+  # -- Prometheus base URL, http or https, for example
+  # http://prometheus-server.monitoring.svc. Empty: the dashboard shows the pod
+  # table only. With networkPolicy.enabled, egress to its port is allowed.
+  prometheusURL: ""
+  # -- The port of the Prometheus pod, for the NetworkPolicy. Empty means the
+  # URL port (443 or 80 without one). Set it when the Service port differs from
+  # the pod port, for example 9090 behind a Service on port 80: the policy
+  # matches the pod port, after the Service translation.
+  prometheusPort: ""
+  # -- Namespaces the dashboard may show. Empty means pipelines.namespaces.
+  # The chart creates a Role with pods (get, list) in each namespace that the
+  # pipelines Role does not cover. The namespaces must exist.
+  namespaces: []
+
 ingress:
   enabled: false
   className: ""
@@ -159,9 +175,10 @@ networkPolicy:
   # -- Who may read the metrics port. Empty means nobody.
   # For example: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: monitoring}}}]
   metricsFrom: []
-  # -- Without pipelines the server calls nothing, so all egress is denied. With
-  # pipelines.enabled the policy allows TCP 443 and 6443 to any address, for the
-  # Kubernetes API, and UDP and TCP 53 to any address, for DNS. The pipeline blocks `http` and `metric_gate` that call other
+  # -- Without pipelines and monitoring the server calls nothing, so all egress
+  # is denied. With pipelines.enabled or monitoring namespaces the policy allows
+  # TCP 443 and 6443 to any address, for the Kubernetes API, and UDP and TCP 53
+  # to any address, for DNS. With monitoring.prometheusURL it allows its port. The pipeline blocks `http` and `metric_gate` that call other
   # ports need a rule here. Add rules here for a sidecar too.
   extraEgress: []
 

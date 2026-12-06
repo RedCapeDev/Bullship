@@ -1,14 +1,12 @@
 # Pipelines Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
-
 **Goal:** A pipelines module: graphs of blocks edited in Svelte Flow, run by an engine inside the Bullship binary, container steps as Kubernetes Jobs, promotion between the existing environments, flag blocks, a plan preview and audit tables.
 
 **Architecture:** New package `internal/pipeline` holds the graph model, validation, plan, repository (SQLite, no in-memory copy), engine and a `net/http` Kubernetes client. `internal/server/pipelines.go` exposes it. The UI adds four pages and one canvas component built on `@xyflow/svelte`.
 
 **Tech Stack:** Go stdlib + existing `modernc.org/sqlite`; Svelte 5, `@xyflow/svelte` (pin an exact version published at least 14 days before the install date, peer `svelte ^5`).
 
-**Spec:** [docs/superpowers/specs/2026-12-06-pipelines-design.md](../specs/2026-12-06-pipelines-design.md)
+**Spec:** [docs/design/2026-12-06-pipelines-design.md](../design/2026-12-06-pipelines-design.md)
 
 ## Global Constraints
 

@@ -94,4 +94,29 @@ func TestConfigKube(t *testing.T) {
 	}
 }
 
+func TestConfigMonitor(t *testing.T) {
+	t.Setenv("BULLSHIP_STEP_NAMESPACE", "apps")
+	t.Setenv("BULLSHIP_PROMETHEUS_URL", "")
+	t.Setenv("BULLSHIP_MONITOR_NAMESPACES", "")
+	if c, err := FromEnv(); err != nil || c.PrometheusURL != "" || !slices.Equal(c.MonitorNamespaces, []string{"apps"}) {
+		t.Fatalf("defaults: %+v %v", c, err)
+	}
+	t.Setenv("BULLSHIP_PROMETHEUS_URL", "http://prometheus.monitoring.svc:9090")
+	t.Setenv("BULLSHIP_MONITOR_NAMESPACES", " shop, ,ci ")
+	c, err := FromEnv()
+	if err != nil || c.PrometheusURL != "http://prometheus.monitoring.svc:9090" || !slices.Equal(c.MonitorNamespaces, []string{"shop", "ci"}) {
+		t.Fatalf("%+v %v", c, err)
+	}
+	t.Setenv("BULLSHIP_MONITOR_NAMESPACES", "shop,ci,shop")
+	if c, err := FromEnv(); err != nil || !slices.Equal(c.MonitorNamespaces, []string{"shop", "ci"}) {
+		t.Fatalf("duplicates: %+v %v", c, err)
+	}
+	for _, u := range []string{"ftp://prom", "prom:9090", "http://", "file:///etc/passwd", "http://prom/?a=b", "http://prom/?", "http://prom/#x"} {
+		t.Setenv("BULLSHIP_PROMETHEUS_URL", u)
+		if _, err := FromEnv(); err == nil {
+			t.Fatalf("accepted %q", u)
+		}
+	}
+}
+
 const testAdminToken = "bs_admin_testtoken0000000000000000"

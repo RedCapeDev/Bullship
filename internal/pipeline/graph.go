@@ -77,7 +77,15 @@ func (g Graph) Validate(selfID string, lookup Lookup) error {
 
 	indeg := map[string]int{}
 	next := map[string][]string{}
+	edgeIDs := map[string]bool{}
 	for _, ed := range g.Edges {
+		if ed.ID == "" {
+			return invalid("edge without an id")
+		}
+		if edgeIDs[ed.ID] {
+			return invalid("duplicate edge id %q", ed.ID)
+		}
+		edgeIDs[ed.ID] = true
 		if _, ok := ids[ed.Source]; !ok {
 			return invalid("edge %q: unknown source %q", ed.ID, ed.Source)
 		}

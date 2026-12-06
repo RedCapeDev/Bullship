@@ -80,7 +80,7 @@ In-process blocks run inside the Bullship process. Container blocks create a Job
 
 Templates are container blocks with a fixed image and command. The plan shows the final image, command and arguments.
 
-Parameter values may use `${param.NAME}`, `${run.id}`, `${steps.NODE.output.KEY}`. A container step writes outputs as log lines `::output key=value`. Nothing else expands.
+Parameter values may use `${param.NAME}`, `${run.id}`, `${steps.NODE.output.KEY}`. A container step writes outputs as log lines `::output key=value`. Nothing else expands. Exception: the `script` text of a `script` block is never expanded. The run params reach the script as env `BS_PARAM_<NAME>` (name in upper case, other characters become `_`).
 
 ## 7. Data model (migration 3)
 

@@ -2,7 +2,7 @@
 
 This document is the single source of truth for names that cross milestone boundaries. Every milestone plan **consumes** the names listed for earlier milestones and **produces** exactly the names listed for its own milestone. A plan may add private helpers, but it must not rename or re-sign anything listed here. If a plan has to deviate, update this file in the same change.
 
-Specs: [M1](../../milestone-1-flags-environments.md) · [M2–M5](../specs/2026-10-20-core-milestones-m2-m5-design.md) · [B1–B10](../specs/2026-10-20-beyond-unleash-oss-design.md)
+Specs: [M1](../milestone-1-flags-environments.md), [M2–M5](../design/2026-10-20-core-milestones-m2-m5-design.md), [B1–B10](../design/2026-10-20-beyond-unleash-oss-design.md)
 
 ## Build order and plan files
 

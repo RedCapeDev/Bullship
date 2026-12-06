@@ -37,12 +37,14 @@ spec:
       from:
         {{- toYaml . | nindent 8 }}
     {{- end }}
-  # Without pipelines the server calls nothing, not even DNS. With pipelines it
-  # calls the Kubernetes API: TCP 443 and 6443 to any address, because the API
-  # server address is different in each cluster. It also resolves host names:
-  # UDP and TCP 53 to any address.
+  # Without pipelines and monitoring the server calls nothing, not even DNS.
+  # With them it calls the Kubernetes API: TCP 443 and 6443 to any address,
+  # because the API server address is different in each cluster. It also
+  # resolves host names: UDP and TCP 53 to any address.
+  {{- $kube := or .Values.pipelines.enabled (.Values.monitoring.namespaces | default .Values.pipelines.namespaces) }}
+  {{- $prom := .Values.monitoring.prometheusURL }}
   egress:
-    {{- if .Values.pipelines.enabled }}
+    {{- if $kube }}
     - ports:
         - protocol: TCP
           port: 443
@@ -53,7 +55,18 @@ spec:
         - protocol: TCP
           port: 53
     {{- end }}
-    {{- if or .Values.networkPolicy.extraEgress (not .Values.pipelines.enabled) }}
+    {{- with $prom }}
+    {{- $u := urlParse . }}
+    {{- $port := $.Values.monitoring.prometheusPort | default (regexFind "[0-9]+$" (regexFind ":[0-9]+$" $u.host)) | default (ternary "443" "80" (eq $u.scheme "https")) }}
+    - ports:
+        - protocol: TCP
+          port: {{ $port | int }}
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    {{- end }}
+    {{- if or .Values.networkPolicy.extraEgress (not (or $kube $prom)) }}
     {{- toYaml .Values.networkPolicy.extraEgress | nindent 4 }}
     {{- end }}
 {{- end }}

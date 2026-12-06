@@ -1,14 +1,12 @@
 # M5 Percentage Rollouts and A/B Variants Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
-
 **Goal:** A rule can release to a growing percentage of users (`rollout`) and split matching traffic between several values (`variants`), identically on the server, in the Go SDK and in the UI Playground.
 
 **Architecture:** All logic lives in the shared `eval` package (`eval/rollout.go`), so the server, `eval.Config` consumers and the Go SDK cannot disagree. A rule that already matched on conditions and segments goes through one private step, `Rule.pick`, which applies the rollout gate and then the variant choice. Writes are validated in `Store.PutState` through `Rule.Validate`; `ErrInvalid` becomes 400. The UI gets a rollout slider and a variants table in `RuleEditor.svelte` and a variant badge in the Playground.
 
 **Tech Stack:** Go stdlib only (FNV-1a is hand-rolled, no allocation), plain `testing` + `httptest`, Svelte 5 + TypeScript.
 
-**Spec:** [docs/superpowers/specs/2026-10-20-core-milestones-m2-m5-design.md](../specs/2026-10-20-core-milestones-m2-m5-design.md) §M5. Contract: [milestones index](2026-10-20-milestones-index.md) "M5: produces".
+**Spec:** [docs/design/2026-10-20-core-milestones-m2-m5-design.md](../design/2026-10-20-core-milestones-m2-m5-design.md) §M5. Contract: [milestones index](2026-10-20-milestones-index.md) "M5: produces".
 
 **Precondition:** Every milestone before M5 in the index has merged. In particular: `eval.Config.Evaluate(key, ctx) (json.RawMessage, string, bool)` exists (M2), `eval.Rule` has `Segments` and the rule loop checks conditions and segments (M3), `Store.PutState` writes through `recordEvent` (M4), `RuleEditor.svelte` and `Playground.svelte` are live (M3), and the Go SDK `sdk/go` evaluates through `eval.Config` (M2).
 
@@ -487,7 +485,7 @@ git commit -m "feat(ui): rollout slider, variants table and Playground variant d
 ### Task 6: Docs
 
 **Files:**
-- Modify: `docs/arc42.md`, `docs/superpowers/specs/2026-10-20-core-milestones-m2-m5-design.md` (M5 status line)
+- Modify: `docs/arc42.md`, `docs/design/2026-10-20-core-milestones-m2-m5-design.md` (M5 status line)
 
 - [ ] **Step 1: Update `docs/arc42.md`.** Building blocks: `eval/rollout.go` (bucketing, rollout gate, variant pick, `Rule.Validate`). Runtime: evaluation order is enabled check → rules in order (conditions, segments, rollout gate, variant pick) → default. Crosscutting: deterministic bucketing, FNV-1a 32 spec, the number/boolean formatting rule, 400 validation. Glossary: Rollout, Stickiness, Variant, Bucket. ADR row: "Bucketing is FNV-1a 32 of `seed:value`, shared by server and SDK through `eval`" with consequence "changing it reshuffles every user, so it is frozen". Replace line 116 ("Not yet supported: percentage rollouts…") accordingly. Add a `ponytail:` note for hand-edited DB rows with weights ≠ 1000 falling through.
 

@@ -1,7 +1,7 @@
 # Rebuild plan: Bullship as a Kubernetes-native feature-flag service
 
 **Status:** proposal, 2026-12-04. Branch `rebuild/k8s-native` (cut from `main` at `b8d958b`).
-**Inputs:** the code on `main`, [arc42](arc42.md), the specs under `superpowers/specs/`, and the unmerged draft `docs/suggestions-2026-10.md` on branch `docs/sebastian`.
+**Inputs:** the code on `main`, [arc42](arc42.md), the specs under `design/`, and the unmerged draft `docs/suggestions-2026-10.md` on branch `docs/sebastian`.
 
 Sizes: **S** ≤ 1 day, **M** ≤ 1 week.
 
@@ -63,7 +63,7 @@ Decisions, with the reason for each:
 
 Each phase lands as its own PR into `rebuild/k8s-native` and adds its own CI job. A phase is done only when its check passes.
 
-### Phase 1 — Runtime hardening (M)
+### Phase 1: Runtime hardening (M)
 
 Files: `main.go`, `config.go`, `db.go`, `store.go`, `stream.go`, `auth.go`, `apikeys.go`, `errors.go`, `eval/eval.go`, one new `ops.go`.
 
@@ -108,7 +108,7 @@ Known gaps, with the phase that closes them:
 | The admin token is checked for length only, and the value from the environment variable is not trimmed. | Accept; the chart generates the token |
 | 401 and 403 log lines carry no client address or key ID. | Add when someone needs audit logs |
 
-### Phase 2 — Container image (S)
+### Phase 2: Container image (S)
 
 1. `Dockerfile`, three stages: Node builds `web/dist`, Go builds with `CGO_ENABLED=0 -trimpath`, final stage is `gcr.io/distroless/static:nonroot` pinned by digest. Go cross-compiles for `amd64` and `arm64` without QEMU.
 2. `.dockerignore`.
@@ -145,7 +145,7 @@ Inputs for phase 3:
 
 Found on the way, not fixed: the API accepts a rule condition with an unknown field or an empty `attr` and stores it. Such a rule does not do what the user wanted, and the user gets no error. Fix with the validation work in the frozen feature milestones, or earlier if a user hits it.
 
-### Phase 3 — Helm chart (M)
+### Phase 3: Helm chart (M)
 
 `charts/bullship/`, version in lockstep with the app.
 
@@ -206,7 +206,7 @@ Known gaps:
 | The `HTTPRoute` has no timeout settings. Whether a gateway cuts a long stream depends on the gateway. | Check with the first user of Gateway API |
 | No `persistence.existingClaim` and no `service.type`. | Add when someone asks |
 
-### Phase 4 — Zero-touch install and data safety (M)
+### Phase 4: Zero-touch install and data safety (M)
 
 1. **Static API keys from a Secret** (`BULLSHIP_KEYS_FILE`: name, type, environment, token per line). They load into the in-memory key map at start and have no database row. An application chart can then reference the same Secret, and `helm install` of app plus Bullship needs no click in the UI.
 2. `bullship backup <path|->`: `VACUUM INTO` a temp file, stream it out. Works with `kubectl exec` in a distroless image.
@@ -243,7 +243,7 @@ Known gaps:
 | A new static key token needs a restart; the server does not watch the files. | Add when someone needs rotation without a restart |
 | Litestream was tested with `rclone serve s3`, not with AWS S3 or with workload identity. | Check with the first user on a cloud |
 
-### Phase 5 — Client resilience (S)
+### Phase 5: Client resilience (S)
 
 1. Go SDK: exponential backoff with full jitter (1 s to 30 s) in place of the fixed 30 s; reconnect when no byte arrives for two heartbeat periods; `http.Client` with dial and header timeouts.
 2. TS SDK: the same backoff and watchdog; retry on 404 and 5xx; stop only on 401 and 403; `ready({ timeoutMs })`.
@@ -280,7 +280,7 @@ Known gaps:
 | A `change` listener that throws, or a malformed event, ends the stream and the client reconnects once. Older than this phase. | Catch per listener when someone hits it |
 | The Go SDK reports the end of every stream to `OnError`, also a clean end at a restart, and a failed attempt reports twice (stream and config). Older than this phase. | Separate "stream ended" from errors if the logs get noisy |
 
-### Phase 6 — Open-source release (M)
+### Phase 6: Open-source release (M)
 
 1. `LICENSE`, `README.md` (what it is, `docker run`, `helm install`, config table, reliability model), `SECURITY.md` with private reporting, `CONTRIBUTING.md` with DCO sign-off.
 2. Fix the module path to match the repo (see decision D2).

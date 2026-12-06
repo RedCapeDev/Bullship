@@ -2,9 +2,11 @@ package pipeline
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/bullship-industries/bullship/internal/kube"
 	"github.com/bullship-industries/bullship/internal/store"
 )
 
@@ -68,7 +70,7 @@ func TestNextConditions(t *testing.T) {
 	if len(ready) != 1 || ready[0] != "a" {
 		t.Fatalf("ready %v", ready)
 	}
-	if !strings.Contains(skipped["b"], `env != "prod"`) {
+	if skipped["b"] != `edge e2: env != "prod" is false (env = "prod")` {
 		t.Fatalf("skipped %v", skipped)
 	}
 	ready, _ = Next(g, nil, nil)
@@ -124,7 +126,7 @@ func TestPlanInlinesSubflow(t *testing.T) {
 		Edges: []Edge{e("e1", "start", "s"), e("e2", "s", "after")},
 	}
 	lookup := func(id string, v int) (Graph, bool) { return child, id == "p2" && v == 1 }
-	plan, err := Plan(parent, map[string]string{"t": "v7"}, lookup)
+	plan, err := Plan(parent, map[string]string{"t": "v7"}, lookup, kube.JobDefaults{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -148,7 +150,7 @@ func TestPlanSkipsAndKeepsStepsLiteral(t *testing.T) {
 			{ID: "e2", Source: "start", Target: "b", When: &Cond{Param: "env", Op: "!=", Value: "prod"}},
 		},
 	}
-	plan, err := Plan(g, map[string]string{"env": "prod"}, nil)
+	plan, err := Plan(g, map[string]string{"env": "prod"}, nil, kube.JobDefaults{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -180,11 +182,87 @@ func TestParamsRejectsUnknown(t *testing.T) {
 
 func TestPlanKeepsScriptRaw(t *testing.T) {
 	g := chain(Node{ID: "sh", Type: "script", Params: map[string]any{"script": "echo ${HOME} ${VAR:-x}", "image": "${param.img}"}})
-	plan, err := Plan(g, map[string]string{"img": "alpine"}, nil)
+	plan, err := Plan(g, map[string]string{"img": "alpine"}, nil, kube.JobDefaults{Namespace: "bs"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if p := plan[1]; p.Error != "" || p.Params["script"] != "echo ${HOME} ${VAR:-x}" || p.Params["image"] != "alpine" {
 		t.Fatalf("%+v", p)
+	}
+}
+
+func TestPlanShowsJob(t *testing.T) {
+	g := chain(
+		Node{ID: "helm", Type: "helm", Params: map[string]any{"release": "${param.tag}", "chart": "c"}},
+		Node{ID: "sh", Type: "script", Params: map[string]any{"script": "echo $BS_PARAM_TAG"}},
+		Node{ID: "bad", Type: "container", Params: map[string]any{"image": "i", "timeout": "soon"}},
+		Node{ID: "w", Type: "wait", Params: map[string]any{"seconds": 1}},
+	)
+	plan, err := Plan(g, map[string]string{"tag": "v1"}, nil, kube.JobDefaults{Namespace: "bs", ServiceAccount: "sa"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := plan[1].Job
+	if h == nil || h.Image != "alpine/helm:3.19.0" || h.Namespace != "bs" || h.ServiceAccount != "sa" || !slices.Contains(h.Args, "v1") || h.Command[0] != "helm" {
+		t.Fatalf("helm %+v", h)
+	}
+	s := plan[2].Job
+	if s == nil || s.Args[0] != "echo $BS_PARAM_TAG" || s.Env["BS_PARAM_TAG"] != "v1" {
+		t.Fatalf("script %+v", s)
+	}
+	if plan[3].Job != nil || !strings.Contains(plan[3].Error, "timeout") {
+		t.Fatalf("bad %+v", plan[3])
+	}
+	if plan[0].Job != nil || plan[4].Job != nil {
+		t.Fatalf("in-process job %+v %+v", plan[0].Job, plan[4].Job)
+	}
+}
+
+func TestPlanSkippedContainerHasNoJob(t *testing.T) {
+	g := Graph{
+		Nodes: []Node{n("start", "start", nil), n("c", "container", map[string]any{"image": "i"})},
+		Edges: []Edge{{ID: "e1", Source: "start", Target: "c", When: &Cond{Param: "env", Op: "==", Value: "prod"}}},
+	}
+	plan, err := Plan(g, map[string]string{"env": "dev"}, nil, kube.JobDefaults{Namespace: "bs"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plan[1].WillRun || plan[1].Job != nil || plan[1].Reason != `edge e1: env == "prod" is false (env = "dev")` {
+		t.Fatalf("%+v", plan[1])
+	}
+}
+
+func TestPlanSubflowNumericParam(t *testing.T) {
+	child := chain(n("h", "http", map[string]any{"url": "x/${param.n}"}))
+	child.Nodes[0].Params = map[string]any{"params": []any{map[string]any{"name": "n", "default": "1"}}}
+	parent := chain(n("s", "subflow", map[string]any{"pipeline": "p2", "version": 1, "params": map[string]any{"n": 2.0}}))
+	lookup := func(id string, v int) (Graph, bool) { return child, true }
+	plan, err := Plan(parent, nil, lookup, kube.JobDefaults{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := plan[len(plan)-1].Params["url"]; got != "x/2" {
+		t.Fatalf("url %v", got)
+	}
+}
+
+func TestPlanStepRefsResolvedAtRunTime(t *testing.T) {
+	g := chain(
+		Node{ID: "helm", Type: "helm", Params: map[string]any{"release": "${steps.build.output.name}", "chart": "c"}},
+		Node{ID: "c", Type: "container", Params: map[string]any{"image": "i", "timeout": "${steps.build.output.t}"}},
+		Node{ID: "bad", Type: "container", Params: map[string]any{"image": "${steps.build.output.i}", "timeout": "soon"}},
+	)
+	plan, err := Plan(g, nil, nil, kube.JobDefaults{Namespace: "bs"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if h := plan[1]; h.Error != "" || h.Job == nil || !slices.Contains(h.Job.Args, "${steps.build.output.name}") {
+		t.Fatalf("helm %+v", h)
+	}
+	if c := plan[2]; c.Error != "" || c.Job == nil || c.Reason != "resolved at run time: timeout" {
+		t.Fatalf("container %+v", c)
+	}
+	if b := plan[3]; !strings.Contains(b.Error, "timeout") {
+		t.Fatalf("bad %+v", b)
 	}
 }

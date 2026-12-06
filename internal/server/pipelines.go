@@ -172,7 +172,7 @@ func (a *App) plan(r *http.Request, id string, body runRequest) ([]pipeline.Plan
 	if err != nil {
 		return nil, err
 	}
-	return pipeline.Plan(g, params, a.pipes.Lookup(ctx))
+	return pipeline.Plan(g, params, a.pipes.Lookup(ctx), a.engine.JobDefaults())
 }
 
 func runFinished(status string) bool {

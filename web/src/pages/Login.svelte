@@ -1,5 +1,7 @@
 <script lang="ts">
   import { clearToken, listKeys, setToken } from '../api'
+  import Spinner from '../Spinner.svelte'
+  import LogIn from '@lucide/svelte/icons/log-in'
 
   let { onsuccess }: { onsuccess?: () => void } = $props()
   let token = $state('')
@@ -29,6 +31,10 @@
       <div class="mark"><img src="/bullship-mark.png" alt="" /></div>
       <div><b>Bullship</b><small>Flags &amp; deployment</small></div>
     </div>
+    <div class="intro">
+      <h1>Sign in</h1>
+      <p>Use an admin token to manage flags, pipelines and releases.</p>
+    </div>
     <div class="fields">
       <label
         >Admin token
@@ -44,7 +50,7 @@
     </div>
     <div class="panel-foot">
       <span class="error" role="alert">{error}</span>
-      <button class="primary" type="submit" disabled={busy}>Sign in</button>
+      <button class="primary" type="submit" disabled={busy} aria-busy={busy}>{#if busy}<Spinner />{/if}<LogIn size={16} />Sign in</button>
     </div>
   </form>
 </div>
@@ -59,10 +65,33 @@
   }
   .login form {
     width: 100%;
-    max-width: 380px;
-    padding: 22px;
+    max-width: 420px;
+    padding: 32px;
+    gap: 22px;
+    border-radius: 28px;
+    border-color: var(--line);
+    box-shadow: 0 30px 80px -30px var(--accent-glow);
   }
   .brand {
-    padding: 0 0 4px;
+    padding: 0;
+  }
+  .intro h1 {
+    margin: 0 0 6px;
+    font-size: 26px;
+    font-weight: 600;
+    letter-spacing: -0.02em;
+    color: var(--strong);
+  }
+  .intro p {
+    margin: 0;
+    font-size: 13.5px;
+    color: var(--muted);
+  }
+  .panel-foot {
+    flex-direction: column-reverse;
+    align-items: stretch;
+  }
+  .panel-foot .primary {
+    height: 46px;
   }
 </style>
