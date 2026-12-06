@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -115,6 +116,12 @@ func (a *App) observe(next http.Handler) http.Handler {
 			// of API keys. remote is the proxy when there is one.
 			slog.Info("audit", "key_id", who.ID, "key_name", who.Name, "method", r.Method,
 				"route", r.Pattern, "path", r.URL.Path, "status", sw.code, "remote", r.RemoteAddr)
+			data, _ := json.Marshal(map[string]any{"route": r.Pattern, "status": sw.code})
+			if _, err := a.db.ExecContext(context.WithoutCancel(r.Context()),
+				`INSERT INTO events(at, actor_id, actor_name, type, target, data) VALUES(?,?,?,?,?,?)`,
+				time.Now().UnixMilli(), who.ID, who.Name, "http."+r.Method, r.URL.Path, string(data)); err != nil {
+				slog.Error("audit row", "err", err)
+			}
 		}
 	})
 }

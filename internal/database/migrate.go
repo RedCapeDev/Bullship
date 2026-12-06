@@ -10,7 +10,7 @@ import (
 // once released; PRAGMA user_version records how many have run.
 type migration func(tx *sql.Tx) error
 
-var migrations = []migration{migration0, migration1, migration2}
+var migrations = []migration{migration0, migration1, migration2, migration3}
 
 func migrate(db *sql.DB) error { return runMigrations(db, migrations) }
 
@@ -106,6 +106,74 @@ func migration2(tx *sql.Tx) error {
 		last_used_at INTEGER,
 		revoked_at  INTEGER
 	) WITHOUT ROWID`)
+	return err
+}
+
+func migration3(tx *sql.Tx) error {
+	_, err := tx.Exec(`
+CREATE TABLE pipelines (
+	id         TEXT PRIMARY KEY,
+	project    TEXT NOT NULL,
+	name       TEXT NOT NULL,
+	version    INTEGER NOT NULL,
+	created_at INTEGER NOT NULL,
+	updated_at INTEGER NOT NULL
+);
+CREATE TABLE pipeline_versions (
+	pipeline_id TEXT NOT NULL,
+	version     INTEGER NOT NULL,
+	graph       TEXT NOT NULL,
+	author      TEXT NOT NULL,
+	created_at  INTEGER NOT NULL,
+	PRIMARY KEY (pipeline_id, version)
+);
+CREATE TABLE runs (
+	id            TEXT PRIMARY KEY,
+	pipeline_id   TEXT NOT NULL,
+	version       INTEGER NOT NULL,
+	parent_run_id TEXT NOT NULL DEFAULT '',
+	parent_node   TEXT NOT NULL DEFAULT '',
+	params        TEXT NOT NULL,
+	status        TEXT NOT NULL,
+	actor         TEXT NOT NULL,
+	created_at    INTEGER NOT NULL,
+	started_at    INTEGER,
+	finished_at   INTEGER,
+	error         TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX runs_pipeline_created ON runs(pipeline_id, created_at);
+CREATE INDEX runs_status ON runs(status);
+CREATE TABLE run_steps (
+	run_id      TEXT NOT NULL,
+	node_id     TEXT NOT NULL,
+	status      TEXT NOT NULL,
+	job_name    TEXT NOT NULL DEFAULT '',
+	output      TEXT NOT NULL DEFAULT '{}',
+	log         TEXT NOT NULL DEFAULT '',
+	started_at  INTEGER,
+	finished_at INTEGER,
+	error       TEXT NOT NULL DEFAULT '',
+	PRIMARY KEY (run_id, node_id)
+);
+CREATE TABLE releases (
+	pipeline_id TEXT NOT NULL,
+	env         TEXT NOT NULL,
+	version     TEXT NOT NULL,
+	run_id      TEXT NOT NULL,
+	at          INTEGER NOT NULL,
+	PRIMARY KEY (pipeline_id, env, at)
+);
+CREATE TABLE events (
+	id         INTEGER PRIMARY KEY AUTOINCREMENT,
+	at         INTEGER NOT NULL,
+	actor_id   TEXT NOT NULL,
+	actor_name TEXT NOT NULL,
+	type       TEXT NOT NULL,
+	target     TEXT NOT NULL,
+	data       TEXT NOT NULL DEFAULT '{}'
+);
+CREATE INDEX events_type_at ON events(type, at);
+CREATE INDEX events_target_at ON events(target, at);`)
 	return err
 }
 
