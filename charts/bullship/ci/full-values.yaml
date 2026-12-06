@@ -6,6 +6,22 @@ image:
   digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
 imagePullSecrets:
   - name: registry
+staticKeys:
+  - name: shop
+    type: server
+    env: production
+    secret:
+      name: shop-flags
+      key: token
+  - name: shop-web
+    type: client
+    env: production
+    projects:
+      - shop
+      - checkout
+    secret:
+      name: shop-flags
+      key: client-token
 corsOrigins:
   - https://app.example.com
   - https://admin.example.com
@@ -70,6 +86,14 @@ extraVolumeMounts:
 sidecars:
   - name: sidecar
     image: example.com/sidecar:1
+    securityContext:
+      allowPrivilegeEscalation: false
+      capabilities:
+        drop:
+          - ALL
+initContainers:
+  - name: init
+    image: example.com/init:1
     securityContext:
       allowPrivilegeEscalation: false
       capabilities:

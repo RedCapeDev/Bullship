@@ -30,6 +30,22 @@ auth:
   # -- The key in that Secret.
   secretKey: admin-token
 
+# -- API keys that come from Secrets instead of the UI, so an install of an
+# application and Bullship together needs no manual step. The application reads
+# its token from the same Secret key, for example with env.valueFrom.secretKeyRef.
+# Tokens: 16 characters or more, for example: openssl rand -hex 32
+# The server reads them at start: restart the pod after you change a Secret.
+# They cannot be revoked in the UI; remove them here instead.
+# For example:
+#   - name: shop          # a-z, 0-9, '.', '_' and '-'
+#     type: server        # server or client
+#     env: production
+#     projects: []        # empty: all projects
+#     secret:
+#       name: shop-flags
+#       key: token
+staticKeys: []
+
 # -- debug, info, warn or error. "info" logs failures and refused credentials only.
 logLevel: info
 
@@ -139,6 +155,9 @@ extraVolumeMounts: []
 # needs its own securityContext with allowPrivilegeEscalation: false and
 # capabilities.drop: [ALL], or the pod is not created.
 sidecars: []
+# -- Containers that run to the end before the server starts, for example a
+# restore from a replica. The same securityContext rule as for sidecars applies.
+initContainers: []
 
 nodeSelector: {}
 tolerations: []

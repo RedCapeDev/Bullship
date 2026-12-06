@@ -26,6 +26,11 @@ func newApp(cfg Config) (*App, error) {
 	if err != nil {
 		return nil, err
 	}
+	// Under the lock and before the open: a staged restore replaces the file.
+	if err := applyRestore(cfg.DBPath); err != nil {
+		lock.Close()
+		return nil, err
+	}
 	db, err := openDB(cfg.DBPath)
 	if err != nil {
 		lock.Close()
@@ -40,6 +45,12 @@ func newApp(cfg Config) (*App, error) {
 	st.broker.max = cfg.MaxStreams
 	auth, err := newAuth(db, cfg.AdminToken)
 	if err != nil {
+		db.Close()
+		lock.Close()
+		return nil, err
+	}
+	if err := auth.loadStatic(cfg.StaticKeys); err != nil {
+		auth.Close()
 		db.Close()
 		lock.Close()
 		return nil, err

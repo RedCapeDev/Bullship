@@ -10,7 +10,7 @@ import (
 	"strings"
 )
 
-const minAdminToken = 16
+const minToken = 16
 
 type Config struct {
 	DBPath      string
@@ -20,6 +20,7 @@ type Config struct {
 	CORSOrigins []string
 	LogLevel    slog.Level // zero value is info
 	MaxStreams  int        // open streams allowed at one time; 0: no cap
+	StaticKeys  string     // BULLSHIP_KEYS; loadStatic reads it
 }
 
 // configFromEnv reads BULLSHIP_* and fails on any value the server cannot run with,
@@ -30,6 +31,7 @@ func configFromEnv() (Config, error) {
 		Addr:        os.Getenv("BULLSHIP_ADDR"),
 		MetricsAddr: os.Getenv("BULLSHIP_METRICS_ADDR"),
 		AdminToken:  os.Getenv("BULLSHIP_ADMIN_TOKEN"),
+		StaticKeys:  os.Getenv("BULLSHIP_KEYS"),
 	}
 	if c.DBPath == "" {
 		c.DBPath = "bullship.db"
@@ -58,8 +60,8 @@ func configFromEnv() (Config, error) {
 			return c, fmt.Errorf("BULLSHIP_ADMIN_TOKEN_FILE %s is empty", path)
 		}
 	}
-	if c.AdminToken != "" && len(c.AdminToken) < minAdminToken {
-		return c, fmt.Errorf("admin token is shorter than %d characters; generate one with: openssl rand -hex 32", minAdminToken)
+	if c.AdminToken != "" && len(c.AdminToken) < minToken {
+		return c, fmt.Errorf("admin token is shorter than %d characters; generate one with: openssl rand -hex 32", minToken)
 	}
 	if v := os.Getenv("BULLSHIP_LOG_LEVEL"); v != "" {
 		if err := c.LogLevel.UnmarshalText([]byte(v)); err != nil {

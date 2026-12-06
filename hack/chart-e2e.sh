@@ -4,7 +4,10 @@
 #   2. `helm test` passes, also when the NetworkPolicy lets in one other namespace only,
 #   3. a flag survives SIGKILL of the server process and a forced delete of the pod,
 #   4. `helm upgrade` to a higher chart version works (the StatefulSet has fields
-#      that cannot change, and a version label in one of them would block it).
+#      that cannot change, and a version label in one of them would block it),
+#   5. a static API key from a Secret works,
+#   6. the restore drill: back up, delete the volume, install again, restore;
+#      the flag and an API key made in the API are back.
 #
 # Needs: docker, kind, helm, kubectl, curl, openssl. Build the image first: make image
 # Keep the cluster for a look around: KEEP=1 hack/chart-e2e.sh
@@ -45,6 +48,9 @@ kubectl create namespace "$NS"
 kubectl label namespace "$NS" pod-security.kubernetes.io/enforce=restricted pod-security.kubernetes.io/enforce-version=latest
 TOKEN=$(openssl rand -hex 32)
 kubectl -n "$NS" create secret generic bullship-admin --from-literal=admin-token="$TOKEN"
+# The Secret an application would read its server key from.
+SHOP=$(openssl rand -hex 32)
+kubectl -n "$NS" create secret generic shop-flags --from-literal=token="$SHOP"
 
 # install <chart> [more helm flags]
 install() {
@@ -53,6 +59,7 @@ install() {
 	helm upgrade --install bullship "$chart" -n "$NS" --wait --timeout 120s \
 		--set auth.existingSecret=bullship-admin \
 		--set image.repository="${IMAGE%:*}" --set image.tag="${IMAGE##*:}" \
+		--set-json 'staticKeys=[{"name":"shop","type":"server","env":"production","secret":{"name":"shop-flags","key":"token"}}]' \
 		--set networkPolicy.enabled=true "$@"
 }
 
@@ -95,6 +102,8 @@ install charts/bullship
 helm test bullship -n "$NS"
 
 forward
+curl -fsS -o /dev/null -H "Authorization: Bearer $SHOP" "http://127.0.0.1:$PORT/api/environments/production/config" ||
+	{ echo "the static key from the Secret does not work"; exit 1; }
 api -o /dev/null -X PUT -d '{"description":"written before the kills"}' "http://127.0.0.1:$PORT/api/flags/e2e"
 api -o /dev/null -X PUT -d '{"enabled":true,"default":true}' "http://127.0.0.1:$PORT/api/environments/production/flags/e2e"
 
@@ -118,5 +127,25 @@ install "$pkg/bullship-9.9.9.tgz" --set-json 'networkPolicy.ingressFrom=[{"names
 kubectl -n "$NS" rollout status statefulset/bullship --timeout=120s
 helm test bullship -n "$NS"
 flag_is_there "the upgrade"
+
+# The restore drill, as docs/operations.md describes it.
+KEY=$(api -X POST -d '{"name":"drill","type":"server","env":"production"}' "http://127.0.0.1:$PORT/api/api-keys" | sed -n 's/.*"token":"\([^"]*\)".*/\1/p')
+[ -n "$KEY" ] || { echo "no API key was made"; exit 1; }
+BACKUP="$pkg/backup.db"
+kubectl -n "$NS" exec bullship-0 -- /bullship backup - > "$BACKUP"
+[ "$(head -c 15 "$BACKUP")" = "SQLite format 3" ] || { echo "the backup is not a database"; exit 1; }
+stop_forward
+helm uninstall bullship -n "$NS" --wait
+kubectl -n "$NS" delete pvc data-bullship-0 --wait
+install "$pkg/bullship-9.9.9.tgz"
+forward
+if api "http://127.0.0.1:$PORT/api/flags" | grep -q '"key":"e2e"'; then echo "the new volume is not empty"; exit 1; fi
+kubectl -n "$NS" exec -i bullship-0 -- /bullship restore - < "$BACKUP"
+uid=$(kubectl -n "$NS" get pod bullship-0 -o jsonpath='{.metadata.uid}')
+kubectl -n "$NS" delete pod bullship-0
+wait_pod '.metadata.uid' "$uid"
+flag_is_there "the restore"
+curl -fsS -o /dev/null -H "Authorization: Bearer $KEY" "http://127.0.0.1:$PORT/api/environments/production/config" ||
+	{ echo "the API key did not come back"; exit 1; }
 
 echo "chart e2e: ok"

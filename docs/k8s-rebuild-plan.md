@@ -214,6 +214,35 @@ Known gaps:
 
 **Done when:** a restore drill on kind passes: back up, delete the PVC, reinstall, restore, flags and keys are back.
 
+**Status (2026-12-05): implemented.** Procedures are in `docs/operations.md`. Results on kind v0.33:
+
+| Check | Result |
+|---|---|
+| Go tests with `-race` (static key lines, backup, restore, refused files, a start that dies halfway through a restore, a restore from a file with a WAL) | 119 pass |
+| Static key from a Secret, through the chart | the key reads `/api/environments/production/config` |
+| Restore drill in `hack/chart-e2e.sh`: back up, uninstall, delete the PVC, install, restore, restart | the flag and an API key made in the API are back |
+| Phase 3 checks (SIGKILL, forced delete, upgrade, `helm test`) | still pass |
+| Litestream 0.5.19 sidecar, namespace that enforces `restricted`, `rclone serve s3` as the store | replicates; a restart skips the restore; after the PVC is deleted the data comes back from the replica |
+| `bullship restore` with the Litestream sidecar running | the replica follows the restored data |
+| Restore to a point in time from the replica | the state at that time is back |
+
+Differences from the list above:
+
+- `BULLSHIP_KEYS`, not `BULLSHIP_KEYS_FILE`: one key per line with the path of its token file. The chart builds the list from `staticKeys` and mounts each token from its Secret, so tokens never appear in the pod spec. A change to the list changes the pod template and restarts the pod.
+- Static keys are `server` or `client`, never `admin`. The UI marks them "Static" and has no Revoke button for them.
+- `bullship restore` is new. The image has no shell, so a restore must be a command too. The server keeps the data in memory, so a restore cannot happen under it: the command checks and stages the file, and the next start swaps it in under the lock, before the database opens.
+- A new `initContainers` value, for the Litestream restore before the server starts.
+
+Known gaps:
+
+| Gap | Where |
+|---|---|
+| Roll back after a schema change is documented but not run: no release has a schema change yet. | First release with a migration |
+| The chart has no scheduled backup. A CronJob cannot `kubectl exec` without RBAC, and the server holds the volume. | Litestream, or a cron job outside the cluster |
+| `bullship.db.before-restore` stays on the volume until the next restore. The image has no shell to delete it. | Add a cleanup command if the volume gets tight |
+| A new static key token needs a restart; the server does not watch the files. | Add when someone needs rotation without a restart |
+| Litestream was tested with `rclone serve s3`, not with AWS S3 or with workload identity. | Check with the first user on a cloud |
+
 ### Phase 5 — Client resilience (S)
 
 1. Go SDK: exponential backoff with full jitter (1 s to 30 s) in place of the fixed 30 s; reconnect when no byte arrives for two heartbeat periods; `http.Client` with dial and header timeouts.

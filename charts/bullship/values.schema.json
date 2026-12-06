@@ -30,6 +30,29 @@
         "secretKey": { "type": "string", "minLength": 1 }
       }
     },
+    "staticKeys": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "type", "env", "secret"],
+        "properties": {
+          "name": { "type": "string", "pattern": "^[a-z0-9_-][a-z0-9._-]{0,63}$", "description": "Also a file name in the pod, so it cannot start with a dot." },
+          "type": { "enum": ["server", "client"] },
+          "env": { "type": "string", "pattern": "^[a-z0-9._-]{1,64}$" },
+          "projects": { "type": "array", "items": { "type": "string", "pattern": "^(\\*|[a-z0-9._-]{1,64})$" } },
+          "secret": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name", "key"],
+            "properties": {
+              "name": { "type": "string", "minLength": 1 },
+              "key": { "type": "string", "minLength": 1 }
+            }
+          }
+        }
+      }
+    },
     "logLevel": { "enum": ["debug", "info", "warn", "error"] },
     "corsOrigins": { "type": "array", "items": { "type": "string", "minLength": 1 } },
     "streams": {
@@ -118,6 +141,7 @@
     "extraVolumes": { "type": "array", "items": { "type": "object" } },
     "extraVolumeMounts": { "type": "array", "items": { "type": "object" } },
     "sidecars": { "type": "array", "items": { "type": "object" } },
+    "initContainers": { "type": "array", "items": { "type": "object" } },
     "nodeSelector": { "$ref": "#/definitions/stringMap" },
     "tolerations": { "type": "array", "items": { "type": "object" } },
     "affinity": { "type": "object" },

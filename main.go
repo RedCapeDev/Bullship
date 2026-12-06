@@ -30,8 +30,24 @@ func main() {
 			fmt.Println(buildVersion())
 		case "healthcheck":
 			os.Exit(healthcheck(os.Args[2:]))
+		case "backup", "restore":
+			if len(os.Args) != 3 {
+				fmt.Fprintf(os.Stderr, "usage: bullship %s <file | ->\n", os.Args[1])
+				os.Exit(2)
+			}
+			run := backup
+			if os.Args[1] == "restore" {
+				run = stageRestore
+			}
+			if err := run(dbPathFromEnv(), os.Args[2]); err != nil {
+				fmt.Fprintf(os.Stderr, "%s: %v\n", os.Args[1], err)
+				os.Exit(1)
+			}
+			if os.Args[1] == "restore" {
+				fmt.Fprintln(os.Stderr, "restore: the backup is checked and staged. Restart the server to apply it; the current data is kept as <db>.before-restore.")
+			}
 		default:
-			fmt.Fprintln(os.Stderr, "usage: bullship [version | healthcheck [url]]")
+			fmt.Fprintln(os.Stderr, "usage: bullship [version | healthcheck [url] | backup <file | -> | restore <file | ->]")
 			os.Exit(2)
 		}
 		return

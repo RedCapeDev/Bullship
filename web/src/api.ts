@@ -16,6 +16,7 @@ export interface ApiKey {
   created_at: string
   last_used_at: string | null
   revoked_at: string | null
+  static: boolean
 }
 
 const TOKEN_KEY = 'bullship_token'

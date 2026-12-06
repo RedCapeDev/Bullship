@@ -44,6 +44,10 @@ spec:
       terminationGracePeriodSeconds: {{ .Values.terminationGracePeriodSeconds }}
       securityContext:
         {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      {{- with .Values.initContainers }}
+      initContainers:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
       containers:
         - name: bullship
           image: {{ include "bullship.image" . }}
@@ -66,6 +70,15 @@ spec:
             {{- with .Values.corsOrigins }}
             - name: BULLSHIP_CORS_ORIGINS
               value: {{ join "," . | quote }}
+            {{- end }}
+            {{- with .Values.staticKeys }}
+            {{- $lines := list }}
+            {{- range . }}
+            {{- $lines = append $lines (printf "%s %s %s /etc/bullship/keys/%s %s" .name .type .env .name (join "," (.projects | default (list "*")))) }}
+            {{- end }}
+            # One key per line; the tokens are in the files, never here.
+            - name: BULLSHIP_KEYS
+              value: {{ join "\n" $lines | quote }}
             {{- end }}
             {{- with .Values.extraEnv }}
             {{- toYaml . | nindent 12 }}
@@ -107,6 +120,11 @@ spec:
               readOnly: true
             - name: tmp
               mountPath: /tmp
+            {{- if .Values.staticKeys }}
+            - name: static-keys
+              mountPath: /etc/bullship/keys
+              readOnly: true
+            {{- end }}
             {{- with .Values.extraVolumeMounts }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
@@ -122,6 +140,18 @@ spec:
                 path: admin-token
         - name: tmp
           emptyDir: {}
+        {{- with .Values.staticKeys }}
+        - name: static-keys
+          projected:
+            sources:
+              {{- range . }}
+              - secret:
+                  name: {{ .secret.name | quote }}
+                  items:
+                    - key: {{ .secret.key | quote }}
+                      path: {{ .name | quote }}
+              {{- end }}
+        {{- end }}
         {{- with .Values.extraVolumes }}
         {{- toYaml . | nindent 8 }}
         {{- end }}
