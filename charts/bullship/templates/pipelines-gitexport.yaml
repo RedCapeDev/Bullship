@@ -1,0 +1,85 @@
+{{- if and .Values.pipelines.enabled .Values.pipelines.gitExport.enabled }}
+{{- $g := .Values.pipelines.gitExport }}
+{{- if not $g.repo }}
+{{- fail "pipelines.gitExport.repo is required when pipelines.gitExport.enabled is true" }}
+{{- end }}
+{{- if not $g.existingSecret }}
+{{- fail "pipelines.gitExport.existingSecret is required when pipelines.gitExport.enabled is true (keys api-key and git-token)" }}
+{{- end }}
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ include "bullship.fullname" . }}-gitexport
+  labels:
+    {{- include "bullship.labels" . | nindent 4 }}
+spec:
+  schedule: {{ $g.schedule | quote }}
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: {{ include "bullship.name" . }}-gitexport
+            app.kubernetes.io/instance: {{ .Release.Name }}
+            app.kubernetes.io/component: gitexport
+        spec:
+          restartPolicy: Never
+          automountServiceAccountToken: false
+          {{- with .Values.imagePullSecrets }}
+          imagePullSecrets:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          securityContext:
+            {{- toYaml .Values.podSecurityContext | nindent 12 }}
+          containers:
+            - name: export
+              image: {{ $g.image | quote }}
+              imagePullPolicy: {{ .Values.image.pullPolicy }}
+              securityContext:
+                {{- toYaml .Values.securityContext | nindent 16 }}
+              command: ["/bin/sh", "-ec"]
+              args:
+                - |
+                  git config --global credential.helper '!f() { echo username=x-access-token; echo "password=$(cat /etc/gitexport/git-token)"; }; f'
+                  git config --global user.name bullship
+                  git config --global user.email bullship@localhost
+                  git clone --quiet --depth 1 --branch "$BRANCH" "$REPO" /work/repo
+                  mkdir -p "/work/repo/$EXPORT_PATH"
+                  wget -q -O "/work/repo/$EXPORT_PATH/pipelines.yaml" --header "Authorization: Bearer $(cat /etc/gitexport/api-key)" "$EXPORT_URL"
+                  cd /work/repo
+                  git add -A -- "$EXPORT_PATH"
+                  if git diff --cached --quiet; then
+                    echo "no change"
+                    exit 0
+                  fi
+                  git commit --quiet -m "chore: export pipelines"
+                  git push --quiet origin "HEAD:$BRANCH"
+              env:
+                - name: HOME
+                  value: /work
+                - name: REPO
+                  value: {{ $g.repo | quote }}
+                - name: BRANCH
+                  value: {{ $g.branch | quote }}
+                - name: EXPORT_PATH
+                  value: {{ $g.path | quote }}
+                - name: EXPORT_URL
+                  value: http://{{ include "bullship.fullname" . }}.{{ .Release.Namespace }}.svc:{{ .Values.service.port }}/api/pipelines/export
+              volumeMounts:
+                - name: work
+                  mountPath: /work
+                - name: secrets
+                  mountPath: /etc/gitexport
+                  readOnly: true
+          volumes:
+            - name: work
+              emptyDir: {}
+            - name: secrets
+              secret:
+                secretName: {{ $g.existingSecret | quote }}
+                defaultMode: 0440
+{{- end }}

@@ -32,8 +32,8 @@ spec:
       {{- end }}
     spec:
       serviceAccountName: {{ include "bullship.serviceAccountName" . }}
-      # The server never calls the Kubernetes API.
-      automountServiceAccountToken: false
+      # Only the pipelines module calls the Kubernetes API.
+      automountServiceAccountToken: {{ .Values.pipelines.enabled }}
       {{- with .Values.imagePullSecrets }}
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}
@@ -79,6 +79,16 @@ spec:
             # One key per line; the tokens are in the files, never here.
             - name: BULLSHIP_KEYS
               value: {{ join "\n" $lines | quote }}
+            {{- end }}
+            {{- if .Values.pipelines.enabled }}
+            {{- with .Values.pipelines.stepServiceAccount }}
+            - name: BULLSHIP_STEP_SERVICE_ACCOUNT
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with .Values.pipelines.namespaces }}
+            - name: BULLSHIP_STEP_NAMESPACE
+              value: {{ first . | quote }}
+            {{- end }}
             {{- end }}
             {{- with .Values.extraEnv }}
             {{- toYaml . | nindent 12 }}

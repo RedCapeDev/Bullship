@@ -109,6 +109,32 @@ securityContext:
     drop:
       - ALL
 
+# Pipelines run steps as Kubernetes Jobs. The chart gives the server the
+# rights to run Jobs in the namespaces below, and nothing cluster-wide.
+pipelines:
+  enabled: false
+  # -- Namespaces where steps run. The first one is the default. The chart
+  # creates a Role and a RoleBinding in each: Jobs (create, get, list, watch,
+  # delete) and pods, pods/log (get, list). The namespaces must exist.
+  # Required when pipelines are enabled.
+  namespaces: []
+  # -- The service account that step pods run under, with the rights the steps
+  # need (for example a deploy). Empty means each namespace's default.
+  stepServiceAccount: ""
+  # One-way export of all pipelines to a Git repository, from a CronJob.
+  gitExport:
+    enabled: false
+    schedule: "*/15 * * * *"
+    # -- HTTPS URL of the repository. The token is read from the Secret, never from the URL.
+    repo: ""
+    branch: main
+    # -- Directory in the repository that holds pipelines.yaml.
+    path: pipelines
+    # -- REQUIRED with gitExport. The name of a Secret with the keys api-key
+    # (an admin API key; the export route is an admin route) and git-token.
+    existingSecret: ""
+    image: alpine/git:2.49.1
+
 ingress:
   enabled: false
   className: ""
@@ -133,7 +159,10 @@ networkPolicy:
   # -- Who may read the metrics port. Empty means nobody.
   # For example: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: monitoring}}}]
   metricsFrom: []
-  # -- The server calls nothing, so all egress is denied. Add rules here for a sidecar.
+  # -- Without pipelines the server calls nothing, so all egress is denied. With
+  # pipelines.enabled the policy allows TCP 443 and 6443 to any address, for the
+  # Kubernetes API, and UDP and TCP 53 to any address, for DNS. The pipeline blocks `http` and `metric_gate` that call other
+  # ports need a rule here. Add rules here for a sidecar too.
   extraEgress: []
 
 # Prometheus Operator. The cluster must have the ServiceMonitor resource.

@@ -32,6 +32,16 @@ service:
   port: 8080
   annotations:
     example.com/owner: platform
+pipelines:
+  enabled: true
+  namespaces:
+    - ci
+    - staging
+  stepServiceAccount: bullship-steps
+  gitExport:
+    enabled: true
+    repo: https://git.example.com/platform/pipelines.git
+    existingSecret: bullship-export
 serviceAccount:
   annotations:
     example.com/role: backup

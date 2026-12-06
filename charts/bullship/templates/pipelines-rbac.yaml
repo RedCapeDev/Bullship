@@ -1,0 +1,38 @@
+{{- if .Values.pipelines.enabled }}
+{{- if not .Values.pipelines.namespaces }}
+{{- fail "pipelines.namespaces must list at least one namespace when pipelines.enabled is true" }}
+{{- end }}
+{{- range .Values.pipelines.namespaces }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ include "bullship.fullname" $ }}-pipelines
+  namespace: {{ . | quote }}
+  labels:
+    {{- include "bullship.labels" $ | nindent 4 }}
+rules:
+  - apiGroups: ["batch"]
+    resources: ["jobs"]
+    verbs: ["create", "get", "list", "watch", "delete"]
+  - apiGroups: [""]
+    resources: ["pods", "pods/log"]
+    verbs: ["get", "list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "bullship.fullname" $ }}-pipelines
+  namespace: {{ . | quote }}
+  labels:
+    {{- include "bullship.labels" $ | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ include "bullship.fullname" $ }}-pipelines
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "bullship.serviceAccountName" $ }}
+    namespace: {{ $.Release.Namespace | quote }}
+{{- end }}
+{{- end }}
