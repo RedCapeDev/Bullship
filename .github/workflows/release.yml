@@ -1,0 +1,102 @@
+name: release
+
+# Push a tag vX.Y.Z after Chart.yaml has version X.Y.Z and appVersion "X.Y.Z".
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  IMAGE: ghcr.io/bullship-industries/bullship
+  CHARTS: ghcr.io/bullship-industries/charts
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write # push the image and the chart to ghcr.io
+      id-token: write # keyless cosign signatures
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # the history of main, for the check below
+
+      # Only a commit that is on main, where CI has run, is released.
+      - name: the tag is on main
+        run: |
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "::error::Tag a commit on main."
+            exit 1
+          fi
+
+      # The chart and the app move together, and the chart's default image tag is
+      # its appVersion: a tag that does not match would ship a chart that pulls
+      # another image.
+      - name: the tag matches Chart.yaml
+        run: |
+          v=${GITHUB_REF_NAME#v}
+          if ! grep -qx "version: $v" charts/bullship/Chart.yaml || ! grep -qx "appVersion: \"$v\"" charts/bullship/Chart.yaml; then
+            echo "::error::Set version: $v and appVersion: \"$v\" in charts/bullship/Chart.yaml, then tag again."
+            exit 1
+          fi
+          echo "VERSION=$v" >> "$GITHUB_ENV"
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: meta
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        with:
+          images: ${{ env.IMAGE }}
+          tags: |
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+          labels: |
+            org.opencontainers.image.licenses=Apache-2.0
+      # Go cross-compiles in the Dockerfile, so two platforms need no emulation.
+      # sbom and provenance are attached to the image as attestations.
+      - id: build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          build-args: VERSION=${{ github.ref_name }}
+          sbom: true
+          provenance: mode=max
+
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        with:
+          cosign-release: v3.1.6
+      - name: sign the image
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: cosign sign --yes "$IMAGE@$DIGEST"
+
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: v4.3.2
+      - name: push and sign the chart
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "$TOKEN" | helm registry login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          helm package charts/bullship
+          helm push "bullship-$VERSION.tgz" "oci://$CHARTS" 2>&1 | tee push.log
+          digest=$(grep -o 'sha256:[0-9a-f]\{64\}' push.log | head -1)
+          if [ -z "$digest" ]; then echo "::error::no digest in the helm push output"; exit 1; fi
+          cosign sign --yes "$CHARTS/bullship@$digest"

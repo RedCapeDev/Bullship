@@ -149,8 +149,10 @@ export class BullshipClient {
   }
 
   async #consume(signal: AbortSignal): Promise<void> {
-    // The key goes in the Authorization header, never in the URL: a URL ends up in proxy and ingress logs.
-    const q = new URLSearchParams({ context: JSON.stringify(this.#context) })
+    // The key and the context go in headers, never in the URL: a URL ends up in proxy
+    // and ingress logs. The context is UTF-8 JSON in base64, because a header is ASCII.
+    let ctx = ''
+    for (const b of new TextEncoder().encode(JSON.stringify(this.#context))) ctx += String.fromCharCode(b)
     const path = `/api/environments/${encodeURIComponent(this.#env)}/stream`
     // One controller ends the request: on close or setContext (signal), from the watchdog,
     // and in finally. Not AbortSignal.any, which older browsers do not have.
@@ -165,9 +167,9 @@ export class BullshipClient {
     }
     kick()
     try {
-      const res = await fetch(`${this.#url}${path}?${q}`, {
+      const res = await fetch(`${this.#url}${path}`, {
         signal: ac.signal,
-        headers: { Accept: 'text/event-stream', Authorization: `Bearer ${this.#key}` },
+        headers: { Accept: 'text/event-stream', Authorization: `Bearer ${this.#key}`, 'Bullship-Context': btoa(ctx) },
       })
       if (!res.ok || !res.body) {
         const msg = `bullship: ${path} returned ${res.status}`

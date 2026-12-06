@@ -276,7 +276,7 @@ Known gaps:
 |---|---|
 | The TS SDK has no error callback. A failed attempt is silent until `ready()` rejects or times out. | Add `onError` when someone needs to log reconnects |
 | The 50-client check for the TS SDK uses a fake server in vitest, not the real server. The Go test covers the real server. | Phase 6 CI can run the TS SDK against the built binary |
-| The TS SDK sends the evaluation context in the stream URL, so user attributes (an email, a user ID) can land in proxy and ingress logs. The key already moved to a header for this reason. | Needs a server change: read the context from a header. Before v0.1.0 |
+| The TS SDK sends the evaluation context in the stream URL, so user attributes (an email, a user ID) can land in proxy and ingress logs. The key already moved to a header for this reason. | Done in phase 6: the `Bullship-Context` header |
 | A `change` listener that throws, or a malformed event, ends the stream and the client reconnects once. Older than this phase. | Catch per listener when someone hits it |
 | The Go SDK reports the end of every stream to `OnError`, also a clean end at a restart, and a failed attempt reports twice (stream and config). Older than this phase. | Separate "stream ended" from errors if the logs get noisy |
 
@@ -289,6 +289,34 @@ Known gaps:
 5. Update `arc42.md` sections 7, 8 and 9 with the decisions in section 3 of this plan. Mark the stale statements listed by the docs review.
 
 **Done when:** tag `v0.1.0` produces a signed image and chart, and `helm install bullship oci://…` on a clean cluster reaches Ready with the documented two commands.
+
+**Status (2026-12-06): implemented, not released.** The "done when" needs a push, a merge to `main` and the tag. Rehearsal results:
+
+| Check | Result |
+|---|---|
+| Every CI job on a clean copy of the tree (tracked and new files, no `node_modules`) | gofmt clean; 123 Go tests pass with `-race`; govulncheck clean after the Go bump below; UI check 0 errors, build ok; TS SDK 15 tests and build ok; chart lint ok, kubeconform 4 of 4 valid |
+| `make chart-e2e` on kind | ok: Pod Security "restricted", `helm test`, SIGKILL and forced delete, upgrade, static keys, restore drill |
+| Release rehearsal against a local registry | two-platform image with SBOM (17 SPDX packages per platform) and provenance; `version` prints the tag on amd64 and arm64; the tag check accepts `v0.1.0` and refuses `v0.2.0`; the digest is parsed from `helm push`; cosign sign and verify for image and chart (with a key: keyless needs GitHub's OIDC); `helm template` from the OCI chart |
+| `actionlint` on both workflows | clean |
+| Stream context header | the header wins over `?context=`; a header that is not base64 gives 400; the 8 KiB limit applies to the decoded context; the TS SDK sends no query string |
+
+Differences from the list above:
+
+- govulncheck found GO-2026-6859 (an HTTP/1 server crash, a `MaxBytesReader` header race in `net/http`), fixed in Go 1.27.4. `go.mod` now says `go 1.27.4`: CI, the image build and SDK users get the fix, and a build with an older Go and `GOTOOLCHAIN=local` (as in the `golang` image) stops.
+- The release workflow publishes only a commit that is on `main`, so a stray tag cannot publish.
+- The TS SDK is not on npm yet. The README says so.
+- From the review: `SECURITY.md` said the Service has no metrics port (it has one, ClusterIP only); the admin token is optional when the database has an active admin key; the DCO check skips Dependabot by PR author, not by the person who runs the job.
+
+Known gaps:
+
+| Gap | Where |
+|---|---|
+| Owner steps before `v0.1.0`: make the GHCR packages `bullship` and `charts/bullship` public after the first release; turn on private vulnerability reporting; rename the repo to lower case (D2); sign off the earlier commits of this branch, or the DCO check fails | Repository settings, `git rebase --signoff main` |
+| `go get` of the Go SDK pulls the whole module, SQLite included | Move `sdk/go` to its own module when someone asks |
+| A context over about 6 KB decoded makes a header over the default 8 KiB buffer of ingress-nginx | Raise `large_client_header_buffers`, or keep contexts small |
+| The DCO check uses the base SHA of the event. A re-run after `main` moved can list commits from `main` | Use the merge base if it happens |
+| No protection rule for `v*` tags | A tag ruleset in the repository settings |
+| The TS SDK runs against a fake server only (from phase 5) | A CI job against the built binary |
 
 ## 5. Not in this plan
 

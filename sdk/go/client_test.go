@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bullship/bullship/eval"
+	"github.com/bullship-industries/bullship/eval"
 )
 
 func cfgWith(version int64, enabled bool) *eval.Config {

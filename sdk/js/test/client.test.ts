@@ -3,7 +3,9 @@ import http from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { BullshipClient } from '../src/index'
 
-type Conn = { res: http.ServerResponse; url: URL; auth?: string; closed: boolean; at: number; status: number }
+type Conn = { res: http.ServerResponse; url: URL; auth?: string; ctx?: string; closed: boolean; at: number; status: number }
+
+const ctxOf = (c: Conn) => JSON.parse(Buffer.from(c.ctx!, 'base64').toString('utf8'))
 
 let server: http.Server
 let base: string
@@ -48,7 +50,15 @@ beforeEach(async () => {
   status = 200
   retryAfter = undefined
   server = http.createServer((req, res) => {
-    const c: Conn = { res, url: new URL(req.url!, 'http://x'), auth: req.headers.authorization, closed: false, at: Date.now(), status }
+    const c: Conn = {
+      res,
+      url: new URL(req.url!, 'http://x'),
+      auth: req.headers.authorization,
+      ctx: req.headers['bullship-context'] as string | undefined,
+      closed: false,
+      at: Date.now(),
+      status,
+    }
     conns.push(c)
     req.on('close', () => (c.closed = true))
     if (status !== 200) {
@@ -84,14 +94,14 @@ test('first snapshot makes the client ready', async () => {
   expect(c.isEnabled('n')).toBe(false)
 })
 
-test('stream request carries the key in the Authorization header and the context in the query', async () => {
-  mk({ context: { country: 'PL' } })
+test('stream request carries the key and the context in headers, not in the URL', async () => {
+  mk({ context: { country: 'PL', name: 'Zażółć' } })
   await until(() => conns.length === 1)
   const u = conns[0].url
   expect(u.pathname).toBe('/api/environments/production/stream')
+  expect(u.search).toBe('') // a URL is logged by proxies
   expect(conns[0].auth).toBe('Bearer bs_client_x')
-  expect(u.searchParams.has('key')).toBe(false) // a URL is logged by proxies
-  expect(JSON.parse(u.searchParams.get('context')!)).toEqual({ country: 'PL' })
+  expect(ctxOf(conns[0])).toEqual({ country: 'PL', name: 'Zażółć' })
 })
 
 test('change event fires for the first snapshot and for updates only when different', async () => {
@@ -113,7 +123,7 @@ test('setContext reconnects with the new context', async () => {
   await c.ready()
   c.setContext({ a: 2 })
   await until(() => conns.length === 2)
-  expect(JSON.parse(conns[1].url.searchParams.get('context')!)).toEqual({ a: 2 })
+  expect(ctxOf(conns[1])).toEqual({ a: 2 })
   await until(() => conns[0].closed)
   expect(c.isEnabled('f')).toBe(true) // old values kept until the new snapshot
   send(conns[1], { f: false })

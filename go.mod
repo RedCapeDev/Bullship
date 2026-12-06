@@ -1,6 +1,6 @@
-module github.com/bullship/bullship
+module github.com/bullship-industries/bullship
 
-go 1.27.1
+go 1.27.4
 
 require modernc.org/sqlite v1.60.1
 

@@ -331,7 +331,7 @@ func TestCORS(t *testing.T) {
 		t.Fatalf("options status %d", res.StatusCode)
 	}
 	checkHeaders(res, true)
-	if h := res.Header.Get("Access-Control-Allow-Headers"); !strings.Contains(h, "Authorization") {
+	if h := res.Header.Get("Access-Control-Allow-Headers"); !strings.Contains(h, "Authorization") || !strings.Contains(h, "Bullship-Context") {
 		t.Fatalf("allow-headers %q", h)
 	}
 	if h := res.Header.Get("Access-Control-Allow-Methods"); !strings.Contains(h, "POST") {

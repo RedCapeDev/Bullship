@@ -9,7 +9,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/bullship/bullship/eval"
+	"github.com/bullship-industries/bullship/eval"
 )
 
 type FlagDef struct {
@@ -172,7 +172,7 @@ func (s *Store) rebuild(env string) {
 	}
 	s.versions[env]++
 	s.snaps[env] = &envSnap{
-		cfg: &eval.Config{Version: s.versions[env], Flags: flags},
+		cfg:     &eval.Config{Version: s.versions[env], Flags: flags},
 		project: projects,
 	}
 }

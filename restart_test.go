@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	bullship "github.com/bullship/bullship/sdk/go"
+	bullship "github.com/bullship-industries/bullship/sdk/go"
 )
 
 // streamClock is a client's transport. It records when the client's config

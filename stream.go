@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -213,7 +214,18 @@ func streamHandler(st *Store, heartbeat time.Duration) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		env := r.PathValue("env")
 		ctx := map[string]any{}
-		if raw := r.URL.Query().Get("context"); raw != "" {
+		raw := r.URL.Query().Get("context") // for EventSource, which cannot set a header
+		if h := r.Header.Get("Bullship-Context"); h != "" {
+			// The SDKs send the context here: a URL, with the user attributes in it,
+			// ends up in proxy and ingress logs. Base64, because a header is ASCII.
+			b, err := base64.StdEncoding.DecodeString(h)
+			if err != nil {
+				reply(w, nil, fmt.Errorf("%w: the Bullship-Context header must be base64", ErrInvalid))
+				return
+			}
+			raw = string(b)
+		}
+		if raw != "" {
 			// The context stays in memory and is evaluated again on every change for
 			// the life of the stream, and a client key is public: keep it small.
 			if len(raw) > maxStreamContext {

@@ -13,7 +13,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/bullship/bullship/eval"
+	"github.com/bullship-industries/bullship/eval"
 )
 
 // Options configures a Client.

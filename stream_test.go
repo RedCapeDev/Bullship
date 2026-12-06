@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -12,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bullship/bullship/eval"
+	"github.com/bullship-industries/bullship/eval"
 )
 
 func TestBrokerCoalesces(t *testing.T) {
@@ -209,6 +210,40 @@ func TestStreamSendsSnapshotThenUpdate(t *testing.T) {
 		`{"enabled":true,"default":false,"rules":[{"conditions":[{"attr":"country","op":"in","value":["PL"]}],"value":true}]}`)
 	if _, data, _ := readEvent(t, r); data != `{"f":true}` {
 		t.Fatalf("update %q", data)
+	}
+}
+
+// The SDKs send the context in a header, so user attributes stay out of URL logs.
+func TestStreamContextFromHeader(t *testing.T) {
+	_, srv := newTestApp(t)
+	put(t, srv, "/api/flags/f", `{"description":"x"}`)
+	put(t, srv, "/api/environments/production/flags/f",
+		`{"enabled":true,"default":false,"rules":[{"conditions":[{"attr":"country","op":"in","value":["PL"]}],"value":true}]}`)
+	hdr := map[string]string{"Bullship-Context": base64.StdEncoding.EncodeToString([]byte(`{"country":"PL"}`))}
+	// The header wins over a context in the query.
+	res := rawReq(t, srv, "GET", "/api/environments/production/stream?context="+url.QueryEscape(`{"country":"DE"}`), testAdminToken, hdr)
+	defer res.Body.Close()
+	if ev, data, _ := readEvent(t, bufio.NewReader(res.Body)); ev != "flags" || data != `{"f":true}` {
+		t.Fatalf("%q %q", ev, data)
+	}
+	bad := rawReq(t, srv, "GET", "/api/environments/production/stream", testAdminToken, map[string]string{"Bullship-Context": "{not base64}"})
+	bad.Body.Close()
+	if bad.StatusCode != 400 {
+		t.Fatalf("a header that is not base64: %d", bad.StatusCode)
+	}
+	// The size limit applies to the decoded context.
+	big := base64.StdEncoding.EncodeToString([]byte(`{"a":"` + strings.Repeat("x", maxStreamContext) + `"}`))
+	tooBig := rawReq(t, srv, "GET", "/api/environments/production/stream", testAdminToken, map[string]string{"Bullship-Context": big})
+	tooBig.Body.Close()
+	if tooBig.StatusCode != 400 {
+		t.Fatalf("a context over the limit: %d", tooBig.StatusCode)
+	}
+	// A header over the limit is fine when its decoded context is not.
+	fits := base64.StdEncoding.EncodeToString([]byte(`{"a":"` + strings.Repeat("x", maxStreamContext*7/8) + `"}`))
+	ok := rawReq(t, srv, "GET", "/api/environments/production/stream", testAdminToken, map[string]string{"Bullship-Context": fits})
+	ok.Body.Close()
+	if len(fits) <= maxStreamContext || ok.StatusCode != 200 {
+		t.Fatalf("a context under the limit, header %d bytes: %d", len(fits), ok.StatusCode)
 	}
 }
 
