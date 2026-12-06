@@ -1,32 +1,40 @@
 <script lang="ts">
   import { onMount } from 'svelte'
   import { clearToken, getToken, onUnauthorized } from './api'
+  import { db, refresh, toast, ui, type Page } from './store.svelte'
   import Flags from './pages/Flags.svelte'
   import Environments from './pages/Environments.svelte'
   import Projects from './pages/Projects.svelte'
   import ApiKeys from './pages/ApiKeys.svelte'
   import Login from './pages/Login.svelte'
 
-  const menu = [
+  let authed = $state(false)
+
+  const menu: { title: string; items: { id: Page; label: string; count: () => number }[] }[] = [
     {
       title: 'Feature flags',
-      items: ['Flags', 'Projects', 'Environments'],
+      items: [
+        { id: 'flags', label: 'Flags', count: () => db.flags.length },
+        { id: 'projects', label: 'Projects', count: () => db.projects.length },
+        { id: 'environments', label: 'Environments', count: () => db.envs.length },
+      ],
     },
-    {
-      title: 'Admin',
-      items: ['API keys'],
-    },
+    { title: 'Admin', items: [{ id: 'apikeys', label: 'API keys', count: () => db.keys.length }] },
   ]
-
-  let authed = $state(false)
-  let active = $state('Flags')
 
   onMount(() => {
     authed = !!getToken()
-    return onUnauthorized(() => {
-      authed = false
-    })
+    return onUnauthorized(() => (authed = false))
   })
+
+  $effect(() => {
+    if (authed) refresh()
+  })
+
+  function go(page: Page) {
+    ui.page = page
+    ui.project = 'all'
+  }
 
   function signOut() {
     clearToken()
@@ -39,45 +47,41 @@
 {:else}
   <div class="app">
     <aside>
-      <div class="brand"><img src="/logo-full.svg" alt="Bullship" /></div>
+      <div class="brand">
+        <div class="mark"><img src="/bullship-mark.png" alt="" /></div>
+        <div><b>Bullship</b><small>Flags &amp; deployment</small></div>
+      </div>
       <nav>
         {#each menu as section}
           <h2>{section.title}</h2>
           {#each section.items as item}
-            <button aria-current={active === item ? 'page' : undefined} onclick={() => (active = item)}>{item}</button>
+            <button aria-current={ui.page === item.id ? 'page' : undefined} onclick={() => go(item.id)}>
+              <span>{item.label}</span><small>{item.count()}</small>
+            </button>
           {/each}
         {/each}
       </nav>
+      <div class="user">
+        <div class="avatar">AD</div>
+        <span>admin</span>
+        <button type="button" onclick={signOut}>Sign out</button>
+      </div>
     </aside>
 
-    <div class="main">
-      <header>
-        <h1>{active}</h1>
-        <button class="sign-out" type="button" onclick={signOut}>Sign out</button>
-      </header>
-      <main>
-        {#if active === 'Flags'}
-          <Flags />
-        {:else if active === 'Projects'}
-          <Projects />
-        {:else if active === 'Environments'}
-          <Environments />
-        {:else if active === 'API keys'}
-          <ApiKeys />
-        {/if}
-      </main>
-    </div>
+    <main>
+      {#if ui.page === 'flags'}
+        <Flags />
+      {:else if ui.page === 'projects'}
+        <Projects />
+      {:else if ui.page === 'environments'}
+        <Environments />
+      {:else}
+        <ApiKeys />
+      {/if}
+    </main>
   </div>
-{/if}
 
-<style>
-  header {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-  }
-  .sign-out {
-    font-size: 0.875rem;
-    padding: 0.35rem 0.75rem;
-  }
-</style>
+  {#if toast.msg}
+    <div class="toast {toast.tone}" role="status">{toast.msg}</div>
+  {/if}
+{/if}

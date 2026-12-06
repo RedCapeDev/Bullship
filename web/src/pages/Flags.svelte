@@ -1,126 +1,165 @@
 <script lang="ts">
-  import { onMount } from 'svelte'
-  import { deleteFlag, listEnvs, listFlags, listProjects, putFlag, putState, type Env, type FlagView, type Project } from '../api'
+  import { deleteFlag, listFlags, putFlag, putState, type Env, type FlagView } from '../api'
+  import { db, errMsg, notify, PROD, run, slug, ui, focus } from '../store.svelte'
+  import RowDelete from '../RowDelete.svelte'
 
-  let flags: FlagView[] = $state([])
-  let envs: Env[] = $state([])
-  let projects: Project[] = $state([])
-  let filter = $state('')
-  let project = $state('default')
-  let error = $state('')
-  let key = $state('')
-  let description = $state('')
+  let q = $state('')
+  let creating = $state(false)
+  let form = $state({ key: '', description: '', project: 'default' })
+  let formError = $state('')
+  let pending: { flag: FlagView; env: Env; on: boolean } | null = $state(null)
+  let dialog: HTMLDialogElement | undefined = $state()
 
-  const msg = (e: unknown) => String(e instanceof Error ? e.message : e)
+  const visible = $derived(
+    db.flags.filter(
+      (f) =>
+        (ui.project === 'all' || f.project === ui.project) &&
+        (!q || f.key.includes(q.trim().toLowerCase()) || f.description.toLowerCase().includes(q.trim().toLowerCase())),
+    ),
+  )
+  const hasProd = $derived(db.envs.some((e) => e.key === PROD))
+  const prodOn = $derived(db.flags.filter((f) => f.environments[PROD]?.enabled).length)
+  const cols = $derived(`minmax(0,2.4fr) minmax(0,1fr) repeat(${db.envs.length}, minmax(${db.envs.length > 1 ? '110px' : '130px'},0.8fr)) 120px`)
+  // Each environment column needs room; below this width the table scrolls instead of squeezing the flag column.
+  const minWidth = $derived(Math.max(720, 520 + db.envs.length * 126))
 
-  async function load() {
-    try {
-      ;[flags, envs, projects] = await Promise.all([listFlags(filter || undefined), listEnvs(), listProjects()])
-    } catch (e) {
-      error = msg(e)
-    }
-  }
-  onMount(load)
+  $effect(() => {
+    if (pending) dialog?.showModal()
+    else dialog?.close()
+  })
 
-  function changeFilter() {
-    error = ''
-    project = filter || 'default'
-    load()
+  function toggleCreate() {
+    creating = !creating
+    form = { key: '', description: '', project: ui.project === 'all' ? 'default' : ui.project }
+    formError = ''
   }
 
   async function create(ev: SubmitEvent) {
     ev.preventDefault()
-    error = ''
-    try {
-      await putFlag(key, description, project)
-      key = ''
-      description = ''
-    } catch (e) {
-      error = msg(e)
-    }
-    await load()
+    const key = form.key.replace(/-+$/, '')
+    if (!key) return (formError = 'Key is required')
+    // PUT is an upsert: without this check it would overwrite the existing flag.
+    if (db.flags.some((f) => f.key === key)) return (formError = `"${key}" already exists`)
+    creating = false
+    await run(() => putFlag(key, form.description, form.project), `${key} created`)
   }
 
-  async function remove(k: string) {
-    error = ''
-    try {
-      await deleteFlag(k)
-    } catch (e) {
-      error = msg(e)
-    }
-    await load()
+  function toggle(flag: FlagView, env: Env) {
+    const on = !flag.environments[env.key]?.enabled
+    if (env.key === PROD) pending = { flag, env, on }
+    else apply(flag, env, on)
   }
 
-  // Only place that builds a state body: spread keeps default and rules set through the API.
-  // The spread uses state fetched right before the PUT, not the page snapshot, which may be stale.
+  // The spread uses state fetched right before the PUT, so default and rules set through the API are kept.
   // ponytail: still a read-modify-write window between the fetch and the PUT; closing it needs a server-side partial update.
-  async function setEnabled(flag: FlagView, env: string, enabled: boolean) {
-    error = ''
+  async function apply(flag: FlagView, env: Env, on: boolean) {
+    pending = null
     try {
-      const current = (await listFlags(filter || undefined)).find((f) => f.key === flag.key)?.environments[env]
-      if (!current) {
-        await load()
-        return
-      }
-      const st = await putState(env, flag.key, { ...current, enabled })
-      flag.environments[env] = st
+      const current = (await listFlags()).find((f) => f.key === flag.key)?.environments[env.key]
+      if (!current) throw new Error(`${flag.key} no longer exists in ${env.name}`)
+      flag.environments[env.key] = await putState(env.key, flag.key, { ...current, enabled: on })
+      notify(`${flag.key} turned ${on ? 'on' : 'off'} in ${env.name}`, on ? 'on' : 'off')
     } catch (e) {
-      error = msg(e)
+      notify(errMsg(e), 'err')
     }
   }
 </script>
 
-<form class="inline" onsubmit={create}>
-  <input placeholder="key" aria-label="Flag key" bind:value={key} required pattern="[a-z0-9._\-]{'{1,64}'}" />
-  <input placeholder="description" aria-label="Flag description" bind:value={description} />
-  <select aria-label="Flag project" bind:value={project}>
-    {#each projects as p (p.key)}<option value={p.key}>{p.key}</option>{/each}
-  </select>
-  <button type="submit">Create</button>
-</form>
+<div class="page">
+  <header class="head">
+    <div>
+      <h1>Flags</h1>
+      <p>{db.flags.length} flags{hasProd ? ` · ${prodOn} on in production` : ''}</p>
+    </div>
+    <button class="primary new" type="button" onclick={toggleCreate}>New flag</button>
+  </header>
 
-<label class="inline">
-  Project
-  <select aria-label="Project filter" bind:value={filter} onchange={changeFilter}>
-    <option value="">All projects</option>
-    {#each projects as p (p.key)}<option value={p.key}>{p.key}</option>{/each}
-  </select>
-</label>
+  {#if creating}
+    <form class="panel" onsubmit={create}>
+      <div class="panel-head"><b>New flag</b><small>Created off in every environment</small></div>
+      <div class="fields">
+        <label
+          >Key
+          <input
+            class="mono"
+            placeholder="checkout-v2"
+            {@attach focus}
+            value={form.key}
+            oninput={(e) => (e.currentTarget.value = form.key = slug(e.currentTarget.value))}
+          /></label
+        >
+        <label>Description <input placeholder="What does this flag control?" bind:value={form.description} /></label>
+        <label
+          >Project
+          <select bind:value={form.project}>
+            {#each db.projects as p (p.key)}<option value={p.key}>{p.key}</option>{/each}
+          </select></label
+        >
+      </div>
+      <div class="panel-foot">
+        <span class="error" role="alert">{formError}</span>
+        <div>
+          <button class="secondary" type="button" onclick={toggleCreate}>Cancel</button>
+          <button class="primary" type="submit">Create flag</button>
+        </div>
+      </div>
+    </form>
+  {/if}
 
-{#if error}<p role="alert">{error}</p>{/if}
-
-<div class="scroll">
-  <table>
-    <thead>
-      <tr>
-        <th>Name</th>
-        <th>Project</th>
-        {#each envs as e (e.key)}<th>{e.name}</th>{/each}
-        <th></th>
-      </tr>
-    </thead>
-    <tbody>
-      {#each flags as f (f.key)}
-        <tr>
-          <td title={f.description}>{f.key}</td>
-          <td>{f.project}</td>
-          {#each envs as e (e.key)}
-            {@const st = f.environments[e.key]}
-            <td>
-              <button
-                role="switch"
-                aria-checked={st?.enabled ?? false}
-                aria-label="{f.key} in {e.name}"
-                class="badge {st?.enabled ? 'on' : 'off'}"
-                onclick={() => setEnabled(f, e.key, !st?.enabled)}>{st?.enabled ? 'ON' : 'OFF'}</button
-              >
-            </td>
-          {/each}
-          <td><button onclick={() => remove(f.key)}>Delete</button></td>
-        </tr>
-      {:else}
-        <tr><td colspan={envs.length + 3}>No flags yet</td></tr>
+  <div class="toolbar">
+    <div class="search"><input placeholder="Search flags" aria-label="Search flags" bind:value={q} /></div>
+    <div class="tabs">
+      {#each ['all', ...db.projects.map((p) => p.key)] as p (p)}
+        <button type="button" aria-pressed={ui.project === p} onclick={() => (ui.project = p)}
+          >{p === 'all' ? 'All projects' : p}</button
+        >
       {/each}
-    </tbody>
-  </table>
+    </div>
+  </div>
+
+  <div class="table">
+    <div class="grid" style="--cols: {cols}; --min: {minWidth}px">
+      <div class="tr th">
+        <span>Flag</span><span>Project</span>
+        {#each db.envs as e (e.key)}<span>{e.name || e.key}</span>{/each}
+        <span></span>
+      </div>
+      {#each visible as f (f.key)}
+        <div class="tr">
+          <div class="cell"><b class="mono">{f.key}</b><small>{f.description || 'No description'}</small></div>
+          <div><span class="pill">{f.project}</span></div>
+          {#each db.envs as e (e.key)}
+            {@const on = !!f.environments[e.key]?.enabled}
+            <button
+              class="switch"
+              type="button"
+              role="switch"
+              aria-checked={on}
+              aria-label="{f.key} in {e.name || e.key}"
+              onclick={() => toggle(f, e)}><i></i>{on ? 'On' : 'Off'}</button
+            >
+          {/each}
+          <RowDelete onconfirm={() => run(() => deleteFlag(f.key), `${f.key} deleted`, 'off')} />
+        </div>
+      {:else}
+        <div class="empty">
+          {#if db.flags.length}<b>No flags match</b>Try another search or project.{:else}<b>No flags yet</b>Create one to get started.{/if}
+        </div>
+      {/each}
+    </div>
+  </div>
 </div>
+
+<dialog bind:this={dialog} onclose={() => (pending = null)}>
+  {#if pending}
+    {@const name = pending.env.name || pending.env.key}
+    <b>Turn {pending.on ? 'on' : 'off'} {pending.flag.key} in {name}?</b>
+    <p>{name} is protected. This change takes effect for all users immediately.</p>
+    <div>
+      <button class="secondary" type="button" onclick={() => (pending = null)}>Cancel</button>
+      <button class="primary" type="button" onclick={() => pending && apply(pending.flag, pending.env, pending.on)}
+        >{pending.on ? 'Turn on' : 'Turn off'}</button
+      >
+    </div>
+  {/if}
+</dialog>

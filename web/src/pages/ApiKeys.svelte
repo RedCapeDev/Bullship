@@ -1,184 +1,142 @@
 <script lang="ts">
-  import { onMount } from 'svelte'
-  import { createKey, listEnvs, listKeys, revokeKey, type ApiKey, type Env, type KeyType } from '../api'
+  import { createKey, revokeKey, type KeyType } from '../api'
+  import { db, errMsg, notify, PROD, refresh, run, focus } from '../store.svelte'
+  import RowDelete from '../RowDelete.svelte'
 
-  let keys: ApiKey[] = $state([])
-  let envs: Env[] = $state([])
-  let error = $state('')
-  let newKeyToken = $state<string | null>(null)
+  let creating = $state(false)
+  let form = $state({ name: '', type: 'server' as KeyType, env: PROD, projects: '*' })
+  let formError = $state('')
+  let secret = $state<{ name: string; token: string } | null>(null)
   let copied = $state(false)
 
-  let formName = $state('')
-  let formType = $state<KeyType>('server')
-  let formEnv = $state('production')
-  let formProjects = $state('*')
+  const envName = (key: string) => db.envs.find((e) => e.key === key)?.name || key
 
-  async function load() {
-    try {
-      const [k, e] = await Promise.all([listKeys(), listEnvs()])
-      keys = k
-      envs = e
-      if (envs.length > 0 && !envs.some((env) => env.key === formEnv)) {
-        formEnv = envs[0].key
-      }
-    } catch (e) {
-      error = String(e instanceof Error ? e.message : e)
-    }
+  function toggleCreate() {
+    creating = !creating
+    const env = db.envs.some((e) => e.key === PROD) ? PROD : (db.envs[0]?.key ?? '')
+    form = { name: '', type: 'server', env, projects: '*' }
+    formError = ''
   }
 
-  onMount(load)
-
-  async function submit(ev: SubmitEvent) {
+  async function create(ev: SubmitEvent) {
     ev.preventDefault()
-    error = ''
+    const name = form.name.trim()
+    if (!name) return (formError = 'Name is required')
+    const projects = form.projects
+      .split(',')
+      .map((p) => p.trim())
+      .filter(Boolean)
     try {
-      const proj = formProjects
-        .split(',')
-        .map((p) => p.trim())
-        .filter(Boolean)
       const res = await createKey({
-        name: formName.trim(),
-        type: formType,
-        env: formType === 'admin' ? undefined : formEnv,
-        projects: proj.length > 0 ? proj : ['*'],
+        name,
+        type: form.type,
+        env: form.type === 'admin' ? undefined : form.env,
+        projects: projects.length ? projects : ['*'],
       })
-      newKeyToken = res.token
+      secret = { name, token: res.token }
       copied = false
-      formName = ''
-      formProjects = '*'
-      await load()
+      creating = false
     } catch (e) {
-      error = String(e instanceof Error ? e.message : e)
+      notify(errMsg(e), 'err')
     }
+    await refresh()
   }
 
-  async function revoke(id: string) {
-    error = ''
+  async function copy() {
     try {
-      await revokeKey(id)
-      await load()
-    } catch (e) {
-      error = String(e instanceof Error ? e.message : e)
-    }
-  }
-
-  async function copyToken() {
-    if (!newKeyToken) return
-    try {
-      await navigator.clipboard.writeText(newKeyToken)
+      await navigator.clipboard.writeText(secret?.token ?? '')
       copied = true
     } catch {
-      // Ignore clipboard write failures.
+      notify('Copy failed. Select the key and copy it by hand.', 'err')
     }
   }
 
-  function formatDate(d: string | null): string {
-    if (!d) return '—'
-    const date = new Date(d)
-    return Number.isNaN(date.getTime()) ? d : date.toLocaleString()
+  function date(d: string) {
+    return new Date(d).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
+  }
+
+  function ago(d: string | null) {
+    if (!d) return 'Never'
+    const m = Math.round((Date.now() - new Date(d).getTime()) / 60000)
+    if (m < 1) return 'Just now'
+    if (m < 60) return `${m}m ago`
+    if (m < 1440) return `${Math.round(m / 60)}h ago`
+    if (m < 2880) return 'Yesterday'
+    return date(d)
   }
 </script>
 
-{#if newKeyToken}
-  <div class="banner">
+<div class="page">
+  <header class="head">
     <div>
-      <strong>Shown once. Store it now.</strong>
-      <code class="token-display">{newKeyToken}</code>
+      <h1>API keys</h1>
+      <p>{db.keys.length} active keys · SDKs use these to read flags</p>
     </div>
-    <div class="banner-actions">
-      <button type="button" onclick={copyToken}>{copied ? 'Copied' : 'Copy'}</button>
-      <button type="button" onclick={() => (newKeyToken = null)}>Dismiss</button>
+    <button class="primary new" type="button" onclick={toggleCreate}>New API key</button>
+  </header>
+
+  {#if secret}
+    <div class="secret">
+      <p><b>Key for {secret.name} created</b><small>Copy it now. It won't be shown again.</small></p>
+      <div>
+        <code>{secret.token}</code>
+        <button class="primary" type="button" onclick={copy}>{copied ? 'Copied' : 'Copy'}</button>
+        <button class="secondary" type="button" onclick={() => (secret = null)}>Done</button>
+      </div>
+    </div>
+  {/if}
+
+  {#if creating}
+    <form class="panel" onsubmit={create}>
+      <div class="panel-head"><b>New API key</b><small>Server and client keys read flags for one environment</small></div>
+      <div class="fields">
+        <label>Name <input placeholder="checkout-service" {@attach focus} bind:value={form.name} /></label>
+        <label
+          >Type
+          <select bind:value={form.type}>
+            <option value="server">Server</option>
+            <option value="client">Client</option>
+            <option value="admin">Admin</option>
+          </select></label
+        >
+        <label
+          >Environment
+          <select bind:value={form.env} disabled={form.type === 'admin'}>
+            {#each db.envs as e (e.key)}<option value={e.key}>{e.name || e.key}</option>{/each}
+          </select></label
+        >
+        <label>Projects <input class="mono" placeholder="* or web, checkout" bind:value={form.projects} /></label>
+      </div>
+      <div class="panel-foot">
+        <span class="error" role="alert">{formError}</span>
+        <div>
+          <button class="secondary" type="button" onclick={toggleCreate}>Cancel</button>
+          <button class="primary" type="submit">Create key</button>
+        </div>
+      </div>
+    </form>
+  {/if}
+
+  <div class="table">
+    <div class="grid" style="--cols: minmax(0,1.6fr) minmax(0,1.4fr) 130px 110px 120px; --min: 720px">
+      <div class="tr th"><span>Name</span><span>Key</span><span>Environment</span><span>Last used</span><span></span></div>
+      {#each db.keys as k (k.id)}
+        <div class="tr">
+          <div class="cell">
+            <b>{k.name}</b><small>{k.type} · {k.static ? 'Static, from BULLSHIP_KEYS' : `Created ${date(k.created_at)}`}</small>
+          </div>
+          <span class="mono clip masked">{k.prefix}••••••••</span>
+          <div><span class="pill">{k.type === 'admin' ? 'All' : envName(k.env)}</span></div>
+          <span class="dim">{ago(k.last_used_at)}</span>
+          <RowDelete
+            label="Revoke"
+            locked={k.static ? 'From BULLSHIP_KEYS. Remove it there and restart the server to revoke it.' : ''}
+            onconfirm={() => run(() => revokeKey(k.id), `${k.name} revoked`, 'off')}
+          />
+        </div>
+      {:else}
+        <div class="empty"><b>No API keys yet</b>Create one to connect an SDK.</div>
+      {/each}
     </div>
   </div>
-{/if}
-
-<form class="inline" onsubmit={submit}>
-  <input placeholder="Name" aria-label="Key name" bind:value={formName} required />
-  <select aria-label="Key type" bind:value={formType}>
-    <option value="server">Server</option>
-    <option value="client">Client</option>
-    <option value="admin">Admin</option>
-  </select>
-  <select aria-label="Environment" bind:value={formEnv} disabled={formType === 'admin'}>
-    {#each envs as e}
-      <option value={e.key}>{e.name || e.key}</option>
-    {/each}
-  </select>
-  <input placeholder="Projects (comma-separated, default *)" aria-label="Projects" bind:value={formProjects} />
-  <button type="submit">Create key</button>
-</form>
-
-{#if error}<p role="alert" class="error">{error}</p>{/if}
-
-<div class="scroll">
-  <table>
-    <thead>
-      <tr>
-        <th>Name</th>
-        <th>Type</th>
-        <th>Env</th>
-        <th>Projects</th>
-        <th>Prefix</th>
-        <th>Created</th>
-        <th>Last used</th>
-        <th>Status</th>
-        <th></th>
-      </tr>
-    </thead>
-    <tbody>
-      {#each keys as k (k.id)}
-        <tr>
-          <td>{k.name}</td>
-          <td><span class="badge">{k.type}</span></td>
-          <td>{k.env || '—'}</td>
-          <td>{k.projects?.join(', ') || '*'}</td>
-          <td><code>{k.prefix}</code></td>
-          <td>{formatDate(k.created_at)}</td>
-          <td>{formatDate(k.last_used_at)}</td>
-          <td>
-            {#if k.revoked_at}
-              <span class="badge off">Revoked</span>
-            {:else}
-              <span class="badge on">Active</span>
-            {/if}
-            {#if k.static}
-              <span class="badge" title="From BULLSHIP_KEYS. Remove it there and restart the server to revoke it.">Static</span>
-            {/if}
-          </td>
-          <td>
-            {#if !k.revoked_at && !k.static}
-              <button onclick={() => revoke(k.id)}>Revoke</button>
-            {/if}
-          </td>
-        </tr>
-      {/each}
-    </tbody>
-  </table>
 </div>
-
-<style>
-  .banner {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    gap: 1rem;
-    padding: 1rem;
-    margin-bottom: 1rem;
-    border: 1px solid var(--accent, #3b82f6);
-    border-radius: 6px;
-    background: color-mix(in srgb, var(--accent, #3b82f6) 15%, transparent);
-  }
-  .banner-actions {
-    display: flex;
-    gap: 0.5rem;
-  }
-  .token-display {
-    display: block;
-    margin-top: 0.25rem;
-    font-size: 0.95rem;
-    word-break: break-all;
-  }
-  .error {
-    color: var(--danger, #f87171);
-  }
-</style>

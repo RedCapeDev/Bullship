@@ -1,0 +1,49 @@
+import { listEnvs, listFlags, listKeys, listProjects, type ApiKey, type Env, type FlagView, type Project } from './api'
+
+export type Page = 'flags' | 'projects' | 'environments' | 'apikeys'
+
+// Seeded by migration0. Toggles here ask for confirmation and the environment cannot be deleted from the UI.
+// ponytail: client-side guard only; move to a server-side `protected` column when more environments need it.
+export const PROD = 'production'
+
+export const ui = $state({ page: 'flags' as Page, project: 'all' })
+export const db = $state({ flags: [] as FlagView[], projects: [] as Project[], envs: [] as Env[], keys: [] as ApiKey[] })
+export const toast = $state({ msg: '', tone: 'on' as 'on' | 'off' | 'err' })
+
+export const errMsg = (e: unknown) => String(e instanceof Error ? e.message : e)
+export const slug = (v: string) => v.toLowerCase().replace(/[^a-z0-9._-]+/g, '-').replace(/^-/, '')
+export const pct = (n: number, d: number) => (d ? Math.round((n / d) * 100) : 0) + '%'
+
+let timer: ReturnType<typeof setTimeout>
+export function notify(msg: string, tone: typeof toast.tone = 'on') {
+  clearTimeout(timer)
+  toast.msg = msg
+  toast.tone = tone
+  timer = setTimeout(() => (toast.msg = ''), 2600)
+}
+
+export async function refresh() {
+  try {
+    const [f, p, e, k] = await Promise.all([listFlags(), listProjects(), listEnvs(), listKeys()])
+    db.flags = f
+    db.projects = p
+    db.envs = e
+    db.keys = k.filter((x) => !x.revoked_at)
+  } catch (e) {
+    notify(errMsg(e), 'err')
+  }
+}
+
+// run performs one API change, reports it in a toast and reloads the data.
+export async function run(action: () => Promise<unknown>, ok: string, tone: typeof toast.tone = 'on') {
+  try {
+    await action()
+    notify(ok, tone)
+  } catch (e) {
+    notify(errMsg(e), 'err')
+  }
+  await refresh()
+}
+
+// The autofocus attribute only works on page load; forms opened later focus their first field with this attachment.
+export const focus = (el: HTMLElement) => el.focus()
