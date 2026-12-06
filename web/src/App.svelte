@@ -1,22 +1,35 @@
 <script lang="ts">
   import { onMount } from 'svelte'
   import { clearToken, getToken, onUnauthorized } from './api'
-  import { db, refresh, toast, ui, type Page } from './store.svelte'
+  import { db, leave, refresh, toast, ui, type Page } from './store.svelte'
   import Flags from './pages/Flags.svelte'
   import Environments from './pages/Environments.svelte'
   import Projects from './pages/Projects.svelte'
   import ApiKeys from './pages/ApiKeys.svelte'
   import Login from './pages/Login.svelte'
+  import Pipelines from './pages/Pipelines.svelte'
+  import Runs from './pages/Runs.svelte'
+  import Releases from './pages/Releases.svelte'
+  import Audit from './pages/Audit.svelte'
 
   let authed = $state(false)
 
-  const menu: { title: string; items: { id: Page; label: string; count: () => number }[] }[] = [
+  const menu: { title: string; items: { id: Page; label: string; count?: () => number }[] }[] = [
     {
       title: 'Feature flags',
       items: [
         { id: 'flags', label: 'Flags', count: () => db.flags.length },
         { id: 'projects', label: 'Projects', count: () => db.projects.length },
         { id: 'environments', label: 'Environments', count: () => db.envs.length },
+      ],
+    },
+    {
+      title: 'Pipelines',
+      items: [
+        { id: 'pipelines', label: 'Pipelines' },
+        { id: 'runs', label: 'Runs' },
+        { id: 'releases', label: 'Releases' },
+        { id: 'audit', label: 'Audit' },
       ],
     },
     { title: 'Admin', items: [{ id: 'apikeys', label: 'API keys', count: () => db.keys.length }] },
@@ -32,8 +45,12 @@
   })
 
   function go(page: Page) {
+    if (!leave()) return
+    ui.dirty = false
     ui.page = page
     ui.project = 'all'
+    ui.pipeline = ''
+    ui.run = ''
   }
 
   function signOut() {
@@ -56,7 +73,7 @@
           <h2>{section.title}</h2>
           {#each section.items as item}
             <button aria-current={ui.page === item.id ? 'page' : undefined} onclick={() => go(item.id)}>
-              <span>{item.label}</span><small>{item.count()}</small>
+              <span>{item.label}</span><small>{item.count?.() ?? ''}</small>
             </button>
           {/each}
         {/each}
@@ -75,7 +92,15 @@
         <Projects />
       {:else if ui.page === 'environments'}
         <Environments />
-      {:else}
+      {:else if ui.page === 'pipelines'}
+        <Pipelines />
+      {:else if ui.page === 'runs'}
+        <Runs />
+      {:else if ui.page === 'releases'}
+        <Releases />
+      {:else if ui.page === 'audit'}
+        <Audit />
+      {:else if ui.page === 'apikeys'}
         <ApiKeys />
       {/if}
     </main>
