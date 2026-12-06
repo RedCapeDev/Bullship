@@ -24,9 +24,29 @@ commits of a branch:
 git rebase --signoff main
 ```
 
+## Repository layout
+
+| Path | What is in it |
+|---|---|
+| `cmd/bullship/` | The command: `main()` and the operator subcommands. |
+| `internal/config/` | The `BULLSHIP_*` settings. |
+| `internal/database/` | The SQLite file: lock, migrations, backup and restore. |
+| `internal/store/` | The flag data in memory, and the broker that wakes the streams. |
+| `internal/auth/` | The admin token and the API keys. |
+| `internal/server/` | The HTTP routes, streams, probes and metrics. |
+| `eval/` | The evaluation engine. The server and the Go SDK use it. |
+| `sdk/go/`, `sdk/js/` | The SDKs. |
+| `web/` | The admin UI (Svelte). `web/embed.go` puts the built UI into the binary. |
+| `charts/bullship/` | The Helm chart. |
+| `hack/` | Scripts for CI. |
+
+The packages in `internal/` import in one direction: `server` uses `auth`,
+`store`, `database` and `config`; `auth` uses `store` and `config`; the others
+use none of them.
+
 ## Build and test
 
-You need Go (the version in `go.mod`), Node 24, Docker and Helm. The chart
+You need Go (the version in `go.mod`), Node 26, Docker and Helm. The chart
 checks also need [kubeconform](https://github.com/yannh/kubeconform), and the
 end-to-end test needs [kind](https://kind.sigs.k8s.io).
 

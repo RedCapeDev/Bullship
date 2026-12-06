@@ -15,7 +15,7 @@ web:
 
 # build makes ./bullship with the UI inside.
 build: web
-	CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.stamped=$(VERSION)" -o bullship .
+	CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.stamped=$(VERSION)" -o bullship ./cmd/bullship
 
 test:
 	go vet ./...

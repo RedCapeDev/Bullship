@@ -71,7 +71,7 @@ Convention: simplifications with a known ceiling are marked in code with a `pony
 | Management + evaluation API | HTTP/JSON under `/api/`; bearer-key authentication (`Authorization: Bearer <token>`); admin keys manage, server/client evaluate | Server and client keys are environment- and project-scoped |
 | Config and config stream | HTTP/JSON (`GET /api/environments/{env}/config`) & SSE (`.../config/stream`) | Server keys only; pushes `eval.Config` snapshot once on connect and after every change |
 | Live flag stream | SSE: `GET /api/environments/{env}/stream`; the context is base64 JSON in the `Bullship-Context` header, or `?context=<JSON>` for `EventSource` | `event: flags` with the evaluated map on connect and after each change; `: ping` every 25 s; server/client keys; `?key=` takes client keys only |
-| Web UI | Static files served from `/` | Embedded in the binary (`go:embed all:web/dist`); login with admin token |
+| Web UI | Static files served from `/` | Embedded in the binary (`go:embed all:dist` in `web/embed.go`); login with admin token |
 | CORS | HTTP preflight (`OPTIONS`) & headers | Configured via `BULLSHIP_CORS_ORIGINS`; evaluate and stream routes only; allows `Authorization` and `Bullship-Context`, exposes `Retry-After` |
 | Storage | Local SQLite file | Path from `BULLSHIP_DB` (default `bullship.db`; `/data/bullship.db` in the image) |
 | Listen | TCP | `BULLSHIP_ADDR` (default `:8080`) for UI, API and the probes `/livez`, `/readyz`; `BULLSHIP_METRICS_ADDR` (off by default) for Prometheus `/metrics`, no authentication |
@@ -108,19 +108,22 @@ Convention: simplifications with a known ceiling are marked in code with a `pony
 ### 5.2 Level 2 — building blocks
 | Block | Location | Responsibility |
 |---|---|---|
-| Entry point | `main.go` | `main()`: subcommands, JSON logs, Go memory limit from the cgroup, `serve` with graceful shutdown on SIGTERM |
-| Config | `config.go` | `Config`, `configFromEnv`: every `BULLSHIP_*` variable, checked at start |
-| Operations | `ops.go` | Probes, the hand-written Prometheus endpoint, the access log |
-| Backup and restore | `backup.go` | `backup` (`VACUUM INTO`), `stageRestore`, and `applyRestore` at the next start |
-| App | `app.go` | `App` wires DB, Store and Auth; `Handler()` registers routes and serves the embedded UI; `Close()` |
-| Database | `db.go` | `openDB`: pragmas, single connection, then `migrate` |
-| Migrations | `migrate.go` | `migrations` (step 0 = M1 schema + seed, step 1 = projects, step 2 = api_keys), `runMigrations` (`PRAGMA user_version`) |
-| Projects | `projects.go` | `Project`, Store methods (`Projects`, `PutProject`, `DeleteProject`) and `/api/projects` routes |
-| Errors and JSON helpers | `errors.go` | Sentinel errors (`ErrInvalid`, `ErrNotFound`, `ErrConflict`, `ErrUnauthorized`, `ErrForbidden`), `reply`, `decode`, `validKey` |
-| Store | `store.go` | In-memory definitions, environments, per-environment state and immutable `eval.Config` snapshots. Writers take `wmu` across the SQLite write; the `RWMutex` is held only for the in-memory swap, so a slow disk never blocks a read |
-| Flag and state routes | `api_flags.go`, `api_envs.go` | Flag definition, environment, per-environment state, evaluate and config routes |
-| Auth & API keys | `auth.go`, `apikeys.go` | `Auth`, in-memory hash lookup, `Require` middleware, bootstrap admin key, CORS middleware |
-| Live streams | `stream.go` | `Broker` (wake-up channels), `serveSSE`, `streamHandler` (flags stream) and `configStreamHandler` (config stream) |
+| Entry point | `cmd/bullship/main.go` | `main()`: subcommands (`version`, `healthcheck`, `backup`, `restore`), JSON logs, Go memory limit from the cgroup, the build version |
+| Config | `internal/config/` | `Config`, `FromEnv`: every `BULLSHIP_*` variable, checked at start |
+| Database | `internal/database/db.go` | `Lock` (one server per file) and `Open`: pragmas, single connection, then the migrations |
+| Migrations | `internal/database/migrate.go` | `migrations` (step 0 = M1 schema + seed, step 1 = projects, step 2 = api_keys), `runMigrations` (`PRAGMA user_version`) |
+| Backup and restore | `internal/database/backup.go` | `Backup` (`VACUUM INTO`), `StageRestore`, and `ApplyRestore` at the next start |
+| Store | `internal/store/store.go` | In-memory definitions, environments, per-environment state and immutable `eval.Config` snapshots. Writers take `wmu` across the SQLite write; the `RWMutex` is held only for the in-memory swap, so reads never wait on the disk |
+| Projects | `internal/store/projects.go` | `Project` and the Store methods `Projects`, `PutProject`, `DeleteProject` |
+| Broker | `internal/store/broker.go` | `Broker`: wake-up channels per environment, the stream cap |
+| Domain errors | `internal/store/errors.go` | `ErrInvalid`, `ErrNotFound`, `ErrConflict`, `ValidKey` |
+| Auth & API keys | `internal/auth/` | `Auth`: in-memory hash lookup, `Authenticate`, the admin token, database keys and static keys; `ErrUnauthorized`, `ErrForbidden` |
+| App and serve | `internal/server/server.go`, `serve.go` | `App` wires the database, Store and Auth; `Handler()` registers the routes and serves the embedded UI; `Serve` runs it with graceful shutdown on SIGTERM |
+| Routes | `internal/server/flags.go`, `envs.go`, `projects.go` | Flag definition, environment, per-environment state, evaluate, config and project routes; the API key routes are in `server.go` |
+| Middleware and JSON helpers | `internal/server/middleware.go`, `respond.go` | `require` (key type and environment binding), CORS, `reply` (maps the errors to status codes), `decode` |
+| Operations | `internal/server/ops.go` | Probes, the hand-written Prometheus endpoint, the access log |
+| Live streams | `internal/server/stream.go` | `serveSSE`, `streamHandler` (flags stream) and `configStreamHandler` (config stream) |
+| Embedded UI | `web/embed.go` | `web.Dist`: the built UI (`go:embed all:dist`) |
 | Evaluation engine | `eval/` | `eval.Config`, `Flag`, `Rule`, `Condition` types and evaluation logic shared between server and SDKs |
 | Go SDK | `sdk/go/` | Package `bullship` (`github.com/bullship-industries/bullship/sdk/go`): local evaluation via config stream and polling fallback |
 | TypeScript SDK | `sdk/js/` | Package `@bullship/sdk`: remote evaluation over the flags stream |
@@ -161,9 +164,9 @@ Definitions (`PUT /api/flags/{key}`) and environments (`PUT /api/environments/{e
 ### 6.3 Startup
 1. Read and check the configuration; a bad value stops the process with a message.
 2. Take an exclusive lock on `<db>.lock`, so a second server on the same file refuses to start.
-3. `applyRestore`: if `bullship restore` staged a file, swap it in; the old database stays as `<db>.before-restore`.
-4. `openDB`: open SQLite (WAL, `synchronous(FULL)`, `busy_timeout`, single connection), run pending migrations in one transaction (a database written by a newer binary is refused; an M1 database at `user_version` 0 is stamped as step 0 without re-running it).
-5. `newStore` loads flag definitions, projects, environments and state into memory; the static keys from `BULLSHIP_KEYS` load into the key map.
+3. `database.ApplyRestore`: if `bullship restore` staged a file, swap it in; the old database stays as `<db>.before-restore`.
+4. `database.Open`: open SQLite (WAL, `synchronous(FULL)`, `busy_timeout`, single connection), run pending migrations in one transaction (a database written by a newer binary is refused; an M1 database at `user_version` 0 is stamped as step 0 without re-running it).
+5. `store.New` loads flag definitions, projects, environments and state into memory; the static keys from `BULLSHIP_KEYS` load into the key map.
 6. The server listens. On SIGTERM it ends the streams, lets in-flight requests finish, and closes the database.
 
 ### 6.4 Live flag stream
@@ -309,7 +312,7 @@ Targets marked TBD need load testing once SDKs exist.
 | Environment | Isolated set of flag state, e.g. production, staging; created and deleted through the API, at least one always exists |
 | Flag definition | Global part of a flag: key, description and project; one per flag |
 | Project | Named group of flags (`key`, `name`, `description`); `default` always exists and cannot be deleted; a project with flags cannot be deleted |
-| Migration step | One element of the ordered `migrations` list in `migrate.go`; `PRAGMA user_version` counts the applied steps |
+| Migration step | One element of the ordered `migrations` list in `internal/database/migrate.go`; `PRAGMA user_version` counts the applied steps |
 | Flag state | Per-environment part of a flag: `enabled`, `default`, `rules`; a flag without stored state in an environment is disabled with default `false` |
 | Rule | Ordered list of conditions (AND) plus the value returned when all match |
 | Condition | Test on a context attribute using an operator (`eq`, `in`, ...) |

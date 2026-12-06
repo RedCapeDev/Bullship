@@ -1,0 +1,135 @@
+// Package server is the HTTP layer: the routes, the streams, the probes and the
+// metrics. Serve runs it.
+package server
+
+import (
+	"database/sql"
+	"io/fs"
+	"net/http"
+	"os"
+	"time"
+
+	"github.com/bullship-industries/bullship/internal/auth"
+	"github.com/bullship-industries/bullship/internal/config"
+	"github.com/bullship-industries/bullship/internal/database"
+	"github.com/bullship-industries/bullship/internal/store"
+	"github.com/bullship-industries/bullship/web"
+)
+
+// App is one running server: the open database and the state loaded from it.
+type App struct {
+	cfg   config.Config
+	db    *sql.DB
+	lock  *os.File
+	store *store.Store
+	auth  *auth.Auth
+	ops   ops
+}
+
+// New takes the database lock, applies a staged restore, and loads the data.
+// Close the App to release the database.
+func New(cfg config.Config) (*App, error) {
+	lock, err := database.Lock(cfg.DBPath)
+	if err != nil {
+		return nil, err
+	}
+	// Under the lock and before the open: a staged restore replaces the file.
+	if err := database.ApplyRestore(cfg.DBPath); err != nil {
+		lock.Close()
+		return nil, err
+	}
+	db, err := database.Open(cfg.DBPath)
+	if err != nil {
+		lock.Close()
+		return nil, err
+	}
+	st, err := store.New(db)
+	if err != nil {
+		db.Close()
+		lock.Close()
+		return nil, err
+	}
+	st.Broker.Max = cfg.MaxStreams
+	au, err := auth.New(db, cfg.AdminToken)
+	if err != nil {
+		db.Close()
+		lock.Close()
+		return nil, err
+	}
+	if err := au.LoadStatic(cfg.StaticKeys); err != nil {
+		au.Close()
+		db.Close()
+		lock.Close()
+		return nil, err
+	}
+	a := &App{cfg: cfg, db: db, lock: lock, store: st, auth: au}
+	a.ops.started = time.Now()
+	return a, nil
+}
+
+// Handler is the HTTP API and the embedded UI.
+func (a *App) Handler() http.Handler {
+	mux := http.NewServeMux()
+	a.flagRoutes(mux)
+	a.envRoutes(mux)
+	a.projectRoutes(mux)
+	a.apiKeyRoutes(mux)
+	sdk := a.require(auth.KeyServer, auth.KeyClient)
+	server := a.require(auth.KeyServer)
+	mux.Handle("GET /api/environments/{env}/stream", sdk(streamHandler(a.store, streamHeartbeat)))
+	mux.Handle("GET /api/environments/{env}/config/stream", server(configStreamHandler(a.store, streamHeartbeat)))
+	dist, _ := fs.Sub(web.Dist, "dist")
+	mux.Handle("/", http.FileServerFS(dist))
+	// Probes sit outside observe: kubelet calls would drown the request counters and the log.
+	root := http.NewServeMux()
+	a.probeRoutes(root)
+	root.Handle("/", a.observe(corsMiddleware(a.cfg.CORSOrigins, mux)))
+	return root
+}
+
+func (a *App) apiKeyRoutes(mux *http.ServeMux) {
+	admin := a.require()
+	mux.Handle("GET /api/api-keys", admin(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		reply(w, a.auth.Keys(), nil)
+	})))
+	mux.Handle("POST /api/api-keys", admin(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Name     string       `json:"name"`
+			Type     auth.KeyType `json:"type"`
+			Env      string       `json:"env"`
+			Projects []string     `json:"projects"`
+		}
+		if err := decode(w, r, &body); err != nil {
+			reply(w, nil, err)
+			return
+		}
+		k, token, err := a.auth.CreateKey(r.Context(), body.Name, body.Type, body.Env, body.Projects)
+		if err != nil {
+			reply(w, nil, err)
+			return
+		}
+		reply(w, struct {
+			Key   auth.APIKey `json:"key"`
+			Token string      `json:"token"`
+		}{k, token}, nil)
+	})))
+	mux.Handle("DELETE /api/api-keys/{id}", admin(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		err := a.auth.RevokeKey(r.Context(), r.PathValue("id"))
+		if err == nil {
+			// A stream is authenticated only when it opens. End them all, so the
+			// revoked key cannot keep one; the others reconnect.
+			a.store.Broker.Kick()
+		}
+		reply(w, map[string]bool{"ok": true}, err)
+	})))
+}
+
+// Close stops the background work and closes the database.
+func (a *App) Close() error {
+	if a.auth != nil {
+		a.auth.Close()
+	}
+	err := a.db.Close() // the last connection closing checkpoints the WAL
+	a.lock.Close()
+	return err
+}
