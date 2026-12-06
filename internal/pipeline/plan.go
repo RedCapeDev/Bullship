@@ -1,6 +1,12 @@
 package pipeline
 
-import "fmt"
+import (
+	"fmt"
+	"maps"
+	"strings"
+
+	"github.com/bullship-industries/bullship/internal/kube"
+)
 
 type StepState string
 
@@ -13,6 +19,16 @@ type PlanNode struct {
 	Reason  string         `json:"reason"`
 	Error   string         `json:"error"`
 	Parent  string         `json:"parent"`
+	Job     *PlanJob       `json:"job,omitempty"`
+}
+
+type PlanJob struct {
+	Image          string            `json:"image"`
+	Command        []string          `json:"command"`
+	Args           []string          `json:"args"`
+	Env            map[string]string `json:"env"`
+	Namespace      string            `json:"namespace"`
+	ServiceAccount string            `json:"service_account"`
 }
 
 func final(s StepState) bool {
@@ -69,7 +85,8 @@ func Next(g Graph, params map[string]string, states map[string]StepState) (ready
 			if ed.taken(src, params) {
 				taken = true
 			} else if src != "skipped" && !ed.whenHolds(params) {
-				reason = fmt.Sprintf("edge %s: %s %s %q", ed.ID, ed.When.Param, ed.When.Op, ed.When.Value)
+				w := ed.When
+				reason = fmt.Sprintf("edge %s: %s %s %q is false (%s = %q)", ed.ID, w.Param, w.Op, w.Value, w.Param, params[w.Param])
 			} else if reason == "" {
 				reason = fmt.Sprintf("no taken edge: %s %s", ed.Source, src)
 			}
@@ -119,7 +136,7 @@ func Params(g Graph, given map[string]string) (map[string]string, error) {
 	return out, nil
 }
 
-func Plan(g Graph, params map[string]string, lookup Lookup) ([]PlanNode, error) {
+func Plan(g Graph, params map[string]string, lookup Lookup, d kube.JobDefaults) ([]PlanNode, error) {
 	states := map[string]StepState{}
 	reasons := map[string]string{}
 	for {
@@ -148,8 +165,12 @@ func Plan(g Graph, params map[string]string, lookup Lookup) ([]PlanNode, error) 
 			if pn.Params, err = expandNode(nd, vars); err != nil {
 				pn.Params, pn.Error = nd.Params, err.Error()
 			} else if nd.Type == "subflow" {
-				children, err = planSubflow(pn.Params, lookup)
+				children, err = planSubflow(pn.Params, lookup, d)
 				if err != nil {
+					pn.Error = err.Error()
+				}
+			} else if Blocks[nd.Type].Kind == Container {
+				if pn.Job, pn.Reason, err = planJob(nd, pn.Params, params, d); err != nil {
 					pn.Error = err.Error()
 				}
 			}
@@ -168,7 +189,28 @@ func Plan(g Graph, params map[string]string, lookup Lookup) ([]PlanNode, error) 
 	return plan, nil
 }
 
-func planSubflow(p map[string]any, lookup Lookup) ([]PlanNode, error) {
+func planJob(nd Node, p map[string]any, params map[string]string, d kube.JobDefaults) (*PlanJob, string, error) {
+	j, err := kube.Spec(nd.Type, p, "${run.id}", nd.ID, d)
+	note := ""
+	if t, ok := p["timeout"].(string); err != nil && ok && strings.Contains(t, "${steps.") {
+		known := maps.Clone(p)
+		delete(known, "timeout")
+		if j, err = kube.Spec(nd.Type, known, "${run.id}", nd.ID, d); err == nil {
+			note = "resolved at run time: timeout"
+		}
+	}
+	if err != nil {
+		return nil, "", err
+	}
+	if nd.Type == "script" {
+		if err := paramEnv(j.Env, params); err != nil {
+			return nil, "", err
+		}
+	}
+	return &PlanJob{Image: j.Image, Command: j.Command, Args: j.Args, Env: j.Env, Namespace: j.Namespace, ServiceAccount: j.ServiceAccount}, note, nil
+}
+
+func planSubflow(p map[string]any, lookup Lookup, d kube.JobDefaults) ([]PlanNode, error) {
 	pipe, _ := p["pipeline"].(string)
 	ver, ok := positiveInt(p["version"])
 	if !ok || lookup == nil {
@@ -181,13 +223,13 @@ func planSubflow(p map[string]any, lookup Lookup) ([]PlanNode, error) {
 	given := map[string]string{}
 	raw, _ := p["params"].(map[string]any)
 	for k, v := range raw {
-		given[k], _ = v.(string)
+		given[k] = str(v)
 	}
 	resolved, err := Params(child, given)
 	if err != nil {
 		return nil, err
 	}
-	return Plan(child, resolved, lookup)
+	return Plan(child, resolved, lookup, d)
 }
 
 func topoOrder(g Graph) []Node {

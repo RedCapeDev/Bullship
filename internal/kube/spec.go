@@ -245,6 +245,9 @@ func specBuild(p params, j *JobSpec) error {
 	if err != nil {
 		return err
 	}
+	if strings.ContainsAny(r["image"], ", \t\n") {
+		return invalid("parameter \"image\" must not contain a comma or whitespace")
+	}
 	dockerfile, err := p.str("dockerfile")
 	if err != nil {
 		return err

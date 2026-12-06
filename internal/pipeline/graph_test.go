@@ -46,6 +46,8 @@ func TestValidateRejects(t *testing.T) {
 		{"bad op", func(g *Graph) { g.Edges[0].When = &Cond{Param: "a", Op: "<", Value: "1"} }, `edge "e1": op "<"`},
 		{"duplicate id", func(g *Graph) { g.Nodes = append(g.Nodes, n("h", "wait", map[string]any{"seconds": 1})) }, `duplicate node id "h"`},
 		{"invalid id", func(g *Graph) { g.Nodes = append(g.Nodes, n("Bad Id", "approval", nil)) }, "invalid node id"},
+		{"empty edge id", func(g *Graph) { g.Edges[1].ID = "" }, "edge without an id"},
+		{"duplicate edge id", func(g *Graph) { g.Edges[1].ID = "e1" }, `duplicate edge id "e1"`},
 		{"start incoming", func(g *Graph) { g.Edges = append(g.Edges, e("e3", "h", "s")) }, "start"},
 	}
 	for _, c := range cases {
