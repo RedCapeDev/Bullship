@@ -1,0 +1,169 @@
+package database
+
+import (
+	"database/sql"
+	"errors"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+)
+
+func rawDB(t *testing.T) *sql.DB {
+	t.Helper()
+	db, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "raw.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	db.SetMaxOpenConns(1)
+	t.Cleanup(func() { db.Close() })
+	return db
+}
+
+func version(t *testing.T, db *sql.DB) int {
+	t.Helper()
+	var v int
+	if err := db.QueryRow(`PRAGMA user_version`).Scan(&v); err != nil {
+		t.Fatal(err)
+	}
+	return v
+}
+
+func TestMigrateAppliesAllOnFreshDB(t *testing.T) {
+	db := rawDB(t)
+	var ran []int
+	steps := []migration{
+		func(tx *sql.Tx) error { ran = append(ran, 0); return nil },
+		func(tx *sql.Tx) error { ran = append(ran, 1); return nil },
+	}
+	if err := runMigrations(db, steps); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(ran, []int{0, 1}) || version(t, db) != 2 {
+		t.Fatalf("ran=%v version=%d", ran, version(t, db))
+	}
+	if err := runMigrations(db, steps); err != nil || len(ran) != 2 {
+		t.Fatalf("second run re-applied: ran=%v err=%v", ran, err)
+	}
+}
+
+func TestMigrateStampsExistingM1Database(t *testing.T) {
+	db := rawDB(t)
+	// M1-era layout: user_version 0, tables present, data inside.
+	if _, err := db.Exec(`CREATE TABLE flags(key TEXT PRIMARY KEY, description TEXT, enabled INTEGER, def TEXT, rules TEXT);
+		CREATE TABLE environments(key TEXT PRIMARY KEY, name TEXT);
+		INSERT INTO flags(key, description) VALUES('keep-me','x');
+		INSERT INTO environments VALUES('production','Production')`); err != nil {
+		t.Fatal(err)
+	}
+	step0Ran, step1Ran := false, false
+	steps := []migration{
+		func(tx *sql.Tx) error { step0Ran = true; _, err := tx.Exec(`DROP TABLE flags`); return err }, // destructive stand-in
+		func(tx *sql.Tx) error { step1Ran = true; return nil },
+	}
+	if err := runMigrations(db, steps); err != nil {
+		t.Fatal(err)
+	}
+	if step0Ran || !step1Ran || version(t, db) != 2 {
+		t.Fatalf("step0=%v step1=%v version=%d", step0Ran, step1Ran, version(t, db))
+	}
+	var n int
+	if err := db.QueryRow(`SELECT count(*) FROM flags`).Scan(&n); err != nil || n != 1 {
+		t.Fatalf("flags rows = %d, err %v", n, err)
+	}
+}
+
+func TestMigrateRollsBackOnFailure(t *testing.T) {
+	db := rawDB(t)
+	steps := []migration{
+		func(tx *sql.Tx) error { _, err := tx.Exec(`CREATE TABLE a(x)`); return err },
+		func(tx *sql.Tx) error { return errors.New("boom") },
+	}
+	if err := runMigrations(db, steps); err == nil {
+		t.Fatal("want error")
+	}
+	var n int
+	db.QueryRow(`SELECT count(*) FROM sqlite_master WHERE name='a'`).Scan(&n)
+	if n != 0 || version(t, db) != 0 {
+		t.Fatalf("table a exists=%d version=%d, want 0/0", n, version(t, db))
+	}
+}
+
+func TestMigrateRejectsNewerDatabase(t *testing.T) {
+	db := rawDB(t)
+	db.Exec(`PRAGMA user_version = 5`)
+	err := runMigrations(db, []migration{func(tx *sql.Tx) error { return nil }})
+	if err == nil || !strings.Contains(err.Error(), "newer") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestOpenDBFreshAndReopen(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "t.db")
+	for range 2 { // second pass: reopen is a no-op
+		db, err := Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if v := version(t, db); v != len(migrations) {
+			t.Fatalf("version = %d, want %d", v, len(migrations))
+		}
+		var n int
+		db.QueryRow(`SELECT count(*) FROM environments WHERE key='production'`).Scan(&n)
+		if n != 1 {
+			t.Fatalf("production env rows = %d, want 1", n)
+		}
+		db.Close()
+	}
+}
+
+func TestOpenDBUpgradesPreM1Database(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "old.db")
+	old, _ := sql.Open("sqlite", path)
+	old.Exec(`CREATE TABLE flags(key TEXT PRIMARY KEY, description TEXT, enabled INTEGER, def TEXT, rules TEXT) WITHOUT ROWID;
+		INSERT INTO flags VALUES('f','d',1,'true','[]')`)
+	old.Close()
+	db, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var enabled int
+	if err := db.QueryRow(`SELECT enabled FROM flag_env WHERE flag_key='f' AND env_key='production'`).Scan(&enabled); err != nil || enabled != 1 {
+		t.Fatalf("seed copy: enabled=%d err=%v", enabled, err)
+	}
+}
+
+func TestMigration1UpgradesM1Database(t *testing.T) {
+	db := rawDB(t)
+	if err := runMigrations(db, migrations[:1]); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO flags(key, description) VALUES('old','')`); err != nil {
+		t.Fatal(err)
+	}
+	if err := runMigrations(db, migrations); err != nil {
+		t.Fatal(err)
+	}
+	if v := version(t, db); v != 3 {
+		t.Fatalf("version = %d, want 3", v)
+	}
+	var p string
+	if err := db.QueryRow(`SELECT project FROM flags WHERE key='old'`).Scan(&p); err != nil || p != "default" {
+		t.Fatalf("project = %q err %v", p, err)
+	}
+	var keys []string
+	rows, err := db.Query(`SELECT key FROM projects`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var k string
+		rows.Scan(&k)
+		keys = append(keys, k)
+	}
+	if !reflect.DeepEqual(keys, []string{"default"}) {
+		t.Fatalf("projects = %v", keys)
+	}
+}

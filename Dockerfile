@@ -20,7 +20,7 @@ ARG TARGETOS TARGETARCH
 ARG VERSION=dev
 RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
     CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
-    go build -trimpath -ldflags="-s -w -X main.stamped=$VERSION" -o /out/bullship . \
+    go build -trimpath -ldflags="-s -w -X main.stamped=$VERSION" -o /out/bullship ./cmd/bullship \
     && mkdir /out/data
 
 # static:nonroot has no shell and no package manager; the user is 65532.
