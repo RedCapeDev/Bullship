@@ -26,7 +26,7 @@
   {#if data.type !== 'start'}<Handle type="target" position={Position.Top} />{/if}
   <div class="block-head">
     <span class="block-icon" aria-hidden="true">
-      <svg viewBox="0 0 16 16" width="14" height="14"><path d={look.icon} /></svg>
+      <look.icon size={15} strokeWidth={1.8} />
     </span>
     <span class="block-title">
       <b title={name}>{name}</b>

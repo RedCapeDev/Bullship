@@ -1,4 +1,6 @@
 <script lang="ts">
+  import ShieldCheck from '@lucide/svelte/icons/shield-check'
+  import Plus from '@lucide/svelte/icons/plus'
   import { deleteEnv, putEnv, type Env } from '../api'
   import { db, pct, PROD, run, slug, focus } from '../store.svelte'
   import RowDelete from '../RowDelete.svelte'
@@ -45,7 +47,7 @@
       <h1>Environments</h1>
       <p>{db.envs.length} environments. Every flag has its own state in each</p>
     </div>
-    <button class="primary new" type="button" onclick={toggleCreate}>New environment</button>
+    <button class="primary new" type="button" onclick={toggleCreate}><Plus size={16} strokeWidth={2.2} />New environment</button>
   </header>
 
   {#if creating}
@@ -85,7 +87,7 @@
           <div class="cell"><b>{e.name || e.key}</b><small class="mono">{e.key}</small></div>
           <span class="bar"><span><i style="width: {pct(on, db.flags.length)}"></i></span>{on} of {db.flags.length}</span>
           <div>
-            {#if e.key === PROD}<span class="pill warm">Protected</span>{:else}<span class="pill">Open</span>{/if}
+            {#if e.key === PROD}<span class="pill warm"><ShieldCheck size={13} />Protected</span>{:else}<span class="pill">Open</span>{/if}
           </div>
           <RowDelete locked={locked(e)} onconfirm={() => run(() => deleteEnv(e.key), `Environment ${e.name || e.key} deleted`, 'off')} />
         </div>

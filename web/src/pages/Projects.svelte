@@ -1,4 +1,6 @@
 <script lang="ts">
+  import Plus from '@lucide/svelte/icons/plus'
+  import Search from '@lucide/svelte/icons/search'
   import { deleteProject, putProject } from '../api'
   import { db, pct, PROD, run, slug, ui, focus } from '../store.svelte'
   import RowDelete from '../RowDelete.svelte'
@@ -47,7 +49,7 @@
       <h1>Projects</h1>
       <p>{db.projects.length} projects</p>
     </div>
-    <button class="primary new" type="button" onclick={toggleCreate}>New project</button>
+    <button class="primary new" type="button" onclick={toggleCreate}><Plus size={16} strokeWidth={2.2} />New project</button>
   </header>
 
   {#if creating}
@@ -77,7 +79,7 @@
   {/if}
 
   <div class="toolbar">
-    <div class="search"><input placeholder="Search projects" aria-label="Search projects" bind:value={q} /></div>
+    <div class="search"><Search size={16} /><input placeholder="Search projects" aria-label="Search projects" bind:value={q} /></div>
   </div>
 
   <div class="table" aria-busy={!db.loaded}>

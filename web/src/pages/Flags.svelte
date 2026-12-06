@@ -1,4 +1,6 @@
 <script lang="ts">
+  import Plus from '@lucide/svelte/icons/plus'
+  import Search from '@lucide/svelte/icons/search'
   import { deleteFlag, listFlags, putFlag, putState, type Env, type FlagView } from '../api'
   import { db, errMsg, notify, PROD, run, slug, ui, focus } from '../store.svelte'
   import RowDelete from '../RowDelete.svelte'
@@ -37,6 +39,11 @@
     creating = !creating
     form = { key: '', description: '', project: ui.project === 'all' ? 'default' : ui.project }
     formError = ''
+  }
+
+  if (ui.create === 'flag') {
+    ui.create = ''
+    toggleCreate()
   }
 
   async function create(ev: SubmitEvent) {
@@ -78,7 +85,7 @@
       <h1>Flags</h1>
       <p>{db.flags.length} flags{hasProd ? `, ${prodOn} on in production` : ''}</p>
     </div>
-    <button class="primary new" type="button" onclick={toggleCreate}>New flag</button>
+    <button class="primary new" type="button" onclick={toggleCreate}><Plus size={16} strokeWidth={2.2} />New flag</button>
   </header>
 
   {#if creating}
@@ -114,7 +121,7 @@
   {/if}
 
   <div class="toolbar">
-    <div class="search"><input placeholder="Search flags" aria-label="Search flags" bind:value={q} /></div>
+    <div class="search"><Search size={16} /><input placeholder="Search flags" aria-label="Search flags" bind:value={q} /></div>
     <div class="tabs">
       {#each ['all', ...db.projects.map((p) => p.key)] as p (p)}
         <button type="button" aria-pressed={ui.project === p} onclick={() => (ui.project = p)}

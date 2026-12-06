@@ -7,6 +7,10 @@
   import Skeleton from '../Skeleton.svelte'
   import Spinner from '../Spinner.svelte'
   import { DUR, fadeIn, fadeOut, ms, pop, rise } from '../motion'
+  import ArrowLeft from '@lucide/svelte/icons/arrow-left'
+  import CircleStop from '@lucide/svelte/icons/circle-stop'
+  import ThumbsUp from '@lucide/svelte/icons/thumbs-up'
+  import ThumbsDown from '@lucide/svelte/icons/thumbs-down'
 
   let runs = $state<Run[]>([])
   let pipes = $state<Pipeline[]>([])
@@ -172,7 +176,7 @@
   <div class="page run-page" in:rise aria-busy={!(open && graph)}>
     <header class="head">
       <div>
-        <button class="link" type="button" onclick={() => (ui.run = '')}>Runs</button>
+        <button class="link" type="button" onclick={() => (ui.run = '')}><ArrowLeft size={14} />Runs</button>
         {#if open}
           <h1>{name(open.pipeline_id)}</h1>
           <p>v{open.version}, {open.actor}, <span class="pill st {open.status}">{open.status}</span>{open.error ? `, ${open.error}` : ''}</p>
@@ -183,7 +187,7 @@
       </div>
       {#if open && live}
         <button class="secondary" type="button" disabled={!!busy} aria-busy={busy === 'cancel'} onclick={() => act('cancel', () => cancelRun(open!.id))}
-          >{#if busy === 'cancel'}<Spinner />{/if}Cancel run</button
+          >{#if busy === 'cancel'}<Spinner />{/if}<CircleStop size={15} />Cancel run</button
         >
       {/if}
     </header>
@@ -213,7 +217,7 @@
                     disabled={!!busy}
                     aria-busy={busy === 'approve'}
                     onclick={() => act('approve', () => decideStep(open!.id, step.node_id, true, comment))}
-                    >{#if busy === 'approve'}<Spinner />{/if}Approve</button
+                    >{#if busy === 'approve'}<Spinner />{/if}<ThumbsUp size={15} />Approve</button
                   >
                   <button
                     class="secondary"
@@ -221,7 +225,7 @@
                     disabled={!!busy}
                     aria-busy={busy === 'reject'}
                     onclick={() => act('reject', () => decideStep(open!.id, step.node_id, false, comment))}
-                    >{#if busy === 'reject'}<Spinner />{/if}Reject</button
+                    >{#if busy === 'reject'}<Spinner />{/if}<ThumbsDown size={15} />Reject</button
                   >
                 </div>
               </div>
@@ -242,9 +246,9 @@
 
 <style>
   .side input {
-    height: 34px;
-    padding: 0 10px;
-    border-radius: 8px;
+    height: 40px;
+    padding: 0 14px;
+    border-radius: var(--r-field);
     border: 1px solid var(--input-line);
     background: var(--bg);
     color: var(--strong);
@@ -262,8 +266,8 @@
   }
   .st.running,
   .st.waiting {
-    background: color-mix(in srgb, var(--accent) 15%, transparent);
-    color: var(--accent-hover);
+    background: var(--accent-wash);
+    color: var(--accent-text);
   }
   .run-page {
     height: 100vh;
@@ -274,12 +278,12 @@
     display: grid;
     grid-template-columns: minmax(0, 1fr) 320px;
     border: 1px solid var(--line);
-    border-radius: 12px;
+    border-radius: var(--r-card);
     overflow: hidden;
     background: var(--surface);
   }
   .side {
-    padding: 14px;
+    padding: 18px;
     overflow-y: auto;
     background: var(--panel);
     border-left: 1px solid var(--line);
@@ -289,9 +293,11 @@
     align-items: flex-start;
   }
   .side h3 {
-    margin: 10px 0 0;
-    font-size: 11px;
-    font-weight: 500;
+    margin: 12px 0 0;
+    font-size: 10.5px;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
     color: var(--faint);
   }
   .side .err {
@@ -314,6 +320,10 @@
   }
   .side pre {
     margin: 0;
+    padding: 12px 14px;
+    border-radius: 14px;
+    background: var(--field);
+    box-sizing: border-box;
     width: 100%;
     max-height: 340px;
     overflow: auto;

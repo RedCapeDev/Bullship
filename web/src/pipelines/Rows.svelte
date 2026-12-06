@@ -1,4 +1,6 @@
 <script lang="ts">
+  import Plus from '@lucide/svelte/icons/plus'
+  import X from '@lucide/svelte/icons/x'
   import { untrack } from 'svelte'
 
   let {
@@ -56,11 +58,11 @@
       onclick={() => {
         rows.splice(i, 1)
         write()
-      }}>×</button
+      }}><X size={14} /></button
     >
   </div>
 {/each}
-<button class="sm add" type="button" onclick={() => rows.push(kind === 'list' ? [''] : ['', ''])}>Add</button>
+<button class="sm add" type="button" onclick={() => rows.push(kind === 'list' ? [''] : ['', ''])}><Plus size={14} />Add</button>
 
 <style>
   .sub {
@@ -74,11 +76,11 @@
   .pair input {
     min-width: 0;
     flex: 1;
-    height: 32px;
-    padding: 0 8px;
-    border-radius: 8px;
+    height: 36px;
+    padding: 0 10px;
+    border-radius: 10px;
     border: 1px solid var(--input-line);
-    background: var(--bg);
+    background: var(--field);
     color: var(--strong);
     font: inherit;
     font-size: 12.5px;

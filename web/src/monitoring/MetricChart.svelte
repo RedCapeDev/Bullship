@@ -133,10 +133,9 @@
   .chart {
     margin: 0;
     min-width: 0;
-    padding: 14px 16px 12px;
-    background: var(--surface);
-    border: 1px solid var(--line);
-    border-radius: 12px;
+    padding: 16px 18px 12px;
+    background: var(--panel);
+    border-radius: var(--r-tile);
     display: flex;
     flex-direction: column;
     gap: 8px;
@@ -147,8 +146,10 @@
     gap: 8px;
   }
   figcaption b {
-    font-size: 13.5px;
+    font-size: 12px;
     font-weight: 600;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
     color: var(--strong);
   }
   figcaption small {
@@ -157,8 +158,8 @@
   }
   .plot {
     height: 200px;
-    --color-surface-100: var(--panel);
-    --color-surface-300: var(--panel);
+    --color-surface-100: var(--surface);
+    --color-surface-300: var(--surface);
     --color-surface-content: var(--text);
     --color-primary: var(--accent);
   }
@@ -182,6 +183,7 @@
   .plot :global(.lc-grid-x-line),
   .plot :global(.lc-grid-y-line) {
     stroke: var(--line-strong);
+    stroke-dasharray: 2 4;
   }
   .plot :global(.lc-annotation-line) {
     stroke: var(--soft);
@@ -199,6 +201,8 @@
   }
   :global(.lc-tooltip-container[data-variant='default']) {
     border: 1px solid var(--line-strong);
+    border-radius: 14px !important;
+    box-shadow: var(--shadow);
     font-size: 12px !important;
   }
   .legend {
@@ -210,10 +214,10 @@
     display: flex;
     align-items: center;
     gap: 6px;
-    height: 26px;
-    padding: 0 8px;
+    height: 28px;
+    padding: 0 10px;
     border: 0;
-    border-radius: 6px;
+    border-radius: 999px;
     background: transparent;
     color: var(--soft);
     font-family: var(--mono);

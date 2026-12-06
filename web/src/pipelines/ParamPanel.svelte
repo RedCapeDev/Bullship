@@ -1,4 +1,7 @@
 <script lang="ts">
+  import Plus from '@lucide/svelte/icons/plus'
+  import Trash2 from '@lucide/svelte/icons/trash-2'
+  import X from '@lucide/svelte/icons/x'
   import type { GEdge, GNode, Graph, Pipeline } from '../api'
   import { db } from '../store.svelte'
   import { blocks } from './blocks'
@@ -77,10 +80,10 @@
               value={p.default ?? ''}
               oninput={(e) => setEntries(node, entries(node).with(i, { ...p, default: e.currentTarget.value }))}
             />
-            <button class="sm" type="button" aria-label="Remove parameter" onclick={() => setEntries(node, entries(node).toSpliced(i, 1))}>×</button>
+            <button class="sm" type="button" aria-label="Remove parameter" onclick={() => setEntries(node, entries(node).toSpliced(i, 1))}><X size={14} /></button>
           </div>
         {/each}
-        <button class="sm add" type="button" onclick={() => setEntries(node, [...entries(node), { name: '' }])}>Add parameter</button>
+        <button class="sm add" type="button" onclick={() => setEntries(node, [...entries(node), { name: '' }])}><Plus size={14} />Add parameter</button>
       {/if}
 
       {#each def?.params ?? [] as d (d.key)}
@@ -126,7 +129,7 @@
         {/if}
       {/each}
 
-      <button class="sm quiet" type="button" onclick={() => removeNode(node)}>Delete block</button>
+      <button class="sm quiet" type="button" onclick={() => removeNode(node)}><Trash2 size={14} />Delete block</button>
     </fieldset>
   {:else if edge}
     <div class="panel-head"><b>Edge</b><small class="mono">{edge.source} → {edge.target}</small></div>
@@ -162,7 +165,7 @@
         </div>
       {/if}
       <button class="sm quiet" type="button" onclick={() => onchange({ ...graph, edges: graph.edges.filter((x) => x.id !== edge.id) })}
-        >Delete edge</button
+        ><Trash2 size={14} />Delete edge</button
       >
     </fieldset>
   {:else}
@@ -201,29 +204,26 @@
     align-self: flex-start;
   }
   textarea {
-    padding: 8px 12px;
-    border-radius: 8px;
+    padding: 10px 14px;
+    border-radius: var(--r-field);
     border: 1px solid var(--input-line);
-    background: var(--bg);
+    background: var(--field);
     color: var(--strong);
     font-size: 12.5px;
     resize: vertical;
     outline: none;
   }
-  textarea:focus {
-    border-color: var(--accent);
-  }
   .pair select {
-    height: 32px;
-    padding-left: 8px;
+    height: 36px;
+    padding-left: 12px;
     font-size: 12.5px;
   }
   .pair input {
-    height: 32px;
-    padding: 0 8px;
-    border-radius: 8px;
+    height: 36px;
+    padding: 0 10px;
+    border-radius: 10px;
     border: 1px solid var(--input-line);
-    background: var(--bg);
+    background: var(--field);
     color: var(--strong);
     font: inherit;
     font-size: 12.5px;

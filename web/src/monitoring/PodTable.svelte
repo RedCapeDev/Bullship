@@ -100,11 +100,13 @@
     white-space: nowrap;
   }
   thead th {
-    height: 38px;
+    height: 40px;
     padding-top: 0;
     padding-bottom: 0;
-    font-size: 11.5px;
-    font-weight: 500;
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.07em;
+    text-transform: uppercase;
     color: var(--faint);
     border-bottom-color: var(--line);
   }
@@ -115,7 +117,7 @@
     background: var(--row-hover);
   }
   tr.sel {
-    background: color-mix(in srgb, var(--accent) 10%, transparent);
+    background: var(--accent-wash);
   }
   tbody tr:last-child > * {
     border-bottom: 0;
@@ -164,15 +166,15 @@
   .track {
     position: relative;
     width: 120px;
-    height: 4px;
-    border-radius: 2px;
-    background: var(--line-strong);
+    height: 8px;
+    border-radius: 999px;
+    background: var(--chip);
   }
   .track i {
     display: block;
     height: 100%;
-    border-radius: 2px;
-    background: var(--info);
+    border-radius: 999px;
+    background: var(--accent);
   }
   .track i.hot {
     background: var(--warn);
@@ -180,8 +182,9 @@
   .track em {
     position: absolute;
     top: -3px;
-    width: 1px;
-    height: 10px;
+    width: 2px;
+    height: 14px;
+    border-radius: 1px;
     background: var(--soft);
   }
   .meter small {

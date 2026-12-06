@@ -1,5 +1,6 @@
 <script lang="ts">
   import Spinner from './Spinner.svelte'
+  import Trash2 from '@lucide/svelte/icons/trash-2'
 
   // Two-step delete: the first click asks, the second confirms. `locked` is the reason the action is blocked.
   let { label = 'Delete', locked = '', onconfirm }: { label?: string; locked?: string; onconfirm: () => unknown } = $props()
@@ -25,7 +26,7 @@
     >
   {:else}
     <button class="sm quiet" type="button" disabled={!!locked} title={locked || undefined} onclick={() => (asking = true)}
-      >{label}</button
+      ><Trash2 size={14} />{label}</button
     >
   {/if}
 </div>

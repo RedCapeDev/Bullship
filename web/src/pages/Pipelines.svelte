@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Plus from '@lucide/svelte/icons/plus'
   import {
     createPipeline,
     deletePipeline,
@@ -20,7 +21,11 @@
   import { DUR, fadeIn, fadeOut, ms, pop, rise } from '../motion'
   import Canvas from '../pipelines/Canvas.svelte'
   import ParamPanel from '../pipelines/ParamPanel.svelte'
-  import { blocks, groups } from '../pipelines/blocks'
+  import { blocks, groupLook, groups } from '../pipelines/blocks'
+  import ArrowLeft from '@lucide/svelte/icons/arrow-left'
+  import Eye from '@lucide/svelte/icons/eye'
+  import Play from '@lucide/svelte/icons/play'
+  import Save from '@lucide/svelte/icons/save'
 
   let list: Pipeline[] = $state([])
   let creating = $state(false)
@@ -88,6 +93,11 @@
     creating = !creating
     form = { project: ui.project === 'all' ? 'default' : ui.project, name: '' }
     formError = ''
+  }
+
+  if (ui.create === 'pipeline') {
+    ui.create = ''
+    toggleCreate()
   }
 
   async function create(ev: SubmitEvent) {
@@ -177,7 +187,7 @@
         <h1>Pipelines</h1>
         <p>{list.length} pipelines</p>
       </div>
-      <button class="primary new" type="button" onclick={toggleCreate}>New pipeline</button>
+      <button class="primary new" type="button" onclick={toggleCreate}><Plus size={16} strokeWidth={2.2} />New pipeline</button>
     </header>
 
     {#if creating}
@@ -228,7 +238,7 @@
   <div class="page editor-page" in:rise aria-busy={!pipe}>
     <header class="head">
       <div>
-        <button class="link" type="button" onclick={() => leave() && (ui.pipeline = '')}>Pipelines</button>
+        <button class="link" type="button" onclick={() => leave() && (ui.pipeline = '')}><ArrowLeft size={14} />Pipelines</button>
         {#if pipe}
         <h1>{pipe.name}</h1>
         <p>
@@ -258,13 +268,13 @@
           <button class="secondary" type="button" onclick={() => (mode = 'edit')}>Back to editor</button>
         {/if}
         <button class="secondary" type="button" disabled={ui.dirty} title={ui.dirty ? 'Save first' : undefined} onclick={() => ask('preview')}
-          >Preview</button
+          ><Eye size={15} />Preview</button
         >
         <button class="secondary" type="button" disabled={ui.dirty} title={ui.dirty ? 'Save first' : undefined} onclick={() => ask('run')}
-          >Run</button
+          ><Play size={15} />Run</button
         >
         <button class="primary" type="button" disabled={readonly || !ui.dirty || busy === 'save'} aria-busy={busy === 'save'} onclick={save}
-          >{#if busy === 'save'}<Spinner />{/if}Save</button
+          >{#if busy === 'save'}<Spinner />{/if}<Save size={15} />Save</button
         >
       </div>
     </header>
@@ -297,7 +307,8 @@
       <div class="editor">
         <div class="palette">
           {#each groups as g (g)}
-            <h2>{g}</h2>
+            {@const look = groupLook[g] ?? groupLook.Flow}
+            <h2 style:--tone={look.tone}><look.icon size={13} strokeWidth={2} />{g}</h2>
             {#each Object.entries(blocks).filter(([, b]) => b.group === g) as [type, b] (type)}
               <button class="sm" type="button" disabled={readonly || mode !== 'edit' || (type === 'start' && graph.nodes.some((n) => n.type === 'start'))} onclick={() => add(type)}
                 >{b.label}</button
@@ -338,9 +349,9 @@
     flex: 1;
     min-height: 480px;
     display: grid;
-    grid-template-columns: 170px minmax(0, 1fr) 300px;
+    grid-template-columns: 190px minmax(0, 1fr) 310px;
     border: 1px solid var(--line);
-    border-radius: 12px;
+    border-radius: var(--r-card);
     overflow: hidden;
     background: var(--surface);
   }
@@ -355,7 +366,7 @@
   }
   .palette,
   .editor :global(.params) {
-    padding: 14px;
+    padding: 18px 14px;
     overflow-y: auto;
     background: var(--panel);
   }
@@ -368,23 +379,34 @@
     border-left: 1px solid var(--line);
   }
   .palette h2 {
-    margin: 10px 0 4px;
-    font-size: 11px;
-    font-weight: 500;
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    margin: 14px 0 4px;
+    padding: 0 10px;
+    font-size: 10.5px;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
     color: var(--faint);
+  }
+  .palette h2 :global(svg) {
+    color: var(--tone);
   }
   .palette h2:first-child {
     margin-top: 0;
   }
   .palette .sm {
+    height: 32px;
     text-align: left;
     color: var(--soft);
+    font-size: 12.5px;
   }
   .palette .sm:hover:not(:disabled) {
     background: var(--hover);
   }
   .palette .sm:disabled {
-    color: #3d4452;
+    color: var(--disabled);
   }
   @media (max-width: 960px) {
     .editor-page {

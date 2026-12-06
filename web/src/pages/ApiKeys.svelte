@@ -1,4 +1,7 @@
 <script lang="ts">
+  import Check from '@lucide/svelte/icons/check'
+  import Copy from '@lucide/svelte/icons/copy'
+  import Plus from '@lucide/svelte/icons/plus'
   import { createKey, revokeKey, type KeyType } from '../api'
   import { db, errMsg, notify, PROD, refresh, run, focus } from '../store.svelte'
   import RowDelete from '../RowDelete.svelte'
@@ -79,7 +82,7 @@
       <h1>API keys</h1>
       <p>{db.keys.length} active keys. SDKs use these to read flags</p>
     </div>
-    <button class="primary new" type="button" onclick={toggleCreate}>New API key</button>
+    <button class="primary new" type="button" onclick={toggleCreate}><Plus size={16} strokeWidth={2.2} />New API key</button>
   </header>
 
   {#if secret}
@@ -87,7 +90,7 @@
       <p><b>Key for {secret.name} created</b><small>Copy it now. It won't be shown again.</small></p>
       <div>
         <code>{secret.token}</code>
-        <button class="primary" type="button" onclick={copy}>{copied ? 'Copied' : 'Copy'}</button>
+        <button class="primary" type="button" onclick={copy}>{#if copied}<Check size={15} />{:else}<Copy size={15} />{/if}{copied ? 'Copied' : 'Copy'}</button>
         <button class="secondary" type="button" onclick={() => (secret = null)}>Done</button>
       </div>
     </div>

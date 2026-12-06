@@ -163,7 +163,7 @@
   }
   .canvas :global(.svelte-flow) {
     --xy-background-color: var(--surface);
-    --xy-background-pattern-color: #1c2330;
+    --xy-background-pattern-color: var(--line-strong);
     --xy-edge-stroke: var(--label);
     --xy-edge-stroke-width: 1.5;
     --xy-edge-stroke-selected: var(--accent);
@@ -176,7 +176,7 @@
     --xy-controls-button-color: var(--soft);
     --xy-controls-button-color-hover: var(--strong);
     --xy-controls-button-border-color: var(--line-strong);
-    --xy-controls-box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
+    --xy-controls-box-shadow: var(--shadow);
     --xy-handle-background-color: var(--panel);
     --xy-handle-border-color: var(--label);
     --xy-attribution-background-color: transparent;
@@ -212,7 +212,7 @@
     padding: 3px 8px;
     border-radius: 999px;
     border: 1px solid var(--line-strong);
-    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.4);
+    box-shadow: var(--shadow-sm);
     font-family: var(--mono);
     font-size: 11px;
     line-height: 1.3;
@@ -224,13 +224,14 @@
   }
 
   .canvas :global(.svelte-flow__controls) {
-    border-radius: 8px;
+    margin: 14px;
+    border-radius: 14px;
     overflow: hidden;
     border: 1px solid var(--line-strong);
   }
   .canvas :global(.svelte-flow__controls-button) {
-    width: 30px;
-    height: 30px;
+    width: 34px;
+    height: 34px;
   }
   .canvas :global(.svelte-flow__controls-button:last-child) {
     border-bottom: 0;
@@ -290,17 +291,17 @@
 
   .canvas :global(.block) {
     --state: transparent;
-    width: 248px;
-    padding: 10px 12px 11px;
-    border-radius: 10px;
+    width: 256px;
+    padding: 12px 14px 13px;
+    border-radius: 18px;
     background: var(--panel);
     border: 1px solid var(--line-strong);
-    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.3);
+    box-shadow: var(--shadow);
     color: var(--text);
     font-size: 12px;
     display: flex;
     flex-direction: column;
-    gap: 6px;
+    gap: 8px;
     transition: border-color var(--dur) var(--ease-out), box-shadow var(--dur) var(--ease-out), opacity var(--dur) var(--ease-out);
   }
   .canvas :global(.svelte-flow__node:hover .block) {
@@ -312,31 +313,24 @@
   .canvas :global(.block.selected),
   .canvas :global(.svelte-flow__node:hover .block.selected) {
     border-color: var(--accent);
-    box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent), 0 6px 18px rgba(0, 0, 0, 0.4);
+    box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 30%, transparent), var(--shadow);
   }
   .canvas :global(.block-head) {
     display: flex;
     align-items: center;
-    gap: 9px;
+    gap: 10px;
     min-width: 0;
   }
   .canvas :global(.block-icon) {
-    width: 28px;
-    height: 28px;
+    width: 34px;
+    height: 34px;
     flex: none;
     display: grid;
     place-items: center;
-    border-radius: 7px;
+    border-radius: 50%;
     background: color-mix(in srgb, var(--tone) 14%, transparent);
     box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--tone) 24%, transparent);
     color: var(--tone);
-  }
-  .canvas :global(.block-icon path) {
-    fill: none;
-    stroke: currentColor;
-    stroke-width: 1.5;
-    stroke-linecap: round;
-    stroke-linejoin: round;
   }
   .canvas :global(.block-title) {
     flex: 1;
@@ -369,8 +363,8 @@
     white-space: nowrap;
   }
   .canvas :global(.block-sum) {
-    padding: 5px 8px;
-    border-radius: 6px;
+    padding: 6px 10px;
+    border-radius: 10px;
     background: var(--field);
     color: var(--soft);
   }
@@ -393,8 +387,8 @@
     display: inline-flex;
     align-items: center;
     gap: 5px;
-    height: 20px;
-    padding: 0 7px;
+    height: 22px;
+    padding: 0 8px;
     border-radius: 999px;
     background: color-mix(in srgb, var(--state) 14%, transparent);
     color: var(--state);

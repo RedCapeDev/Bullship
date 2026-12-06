@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Diff from '@lucide/svelte/icons/diff'
   import { onMount } from 'svelte'
   import { listPipelines, listReleases, type Env, type Pipeline, type Release } from '../api'
   import { errMsg, notify, ui } from '../store.svelte'
@@ -67,7 +68,7 @@
       {:else}
       {#each pipes as p (p.id)}
         <div class="tr" class:diff={differs(p.id)}>
-          <div class="cell"><b>{p.name}{#if differs(p.id)} <span title="Versions differ" aria-label="Versions differ">≠</span>{/if}</b><small class="dim">{p.project}</small></div>
+          <div class="cell"><b>{p.name}{#if differs(p.id)} <span class="neq" title="Versions differ"><Diff size={14} aria-label="Versions differ" /></span>{/if}</b><small class="dim">{p.project}</small></div>
           {#each envs as e (e.key)}
             {@const r = cell(p.id, e.key)}
             <div class="cell">
@@ -98,6 +99,11 @@
     transition: background-color var(--dur) var(--ease-out);
   }
   .diff {
-    background: color-mix(in srgb, var(--accent) 12%, transparent);
+    background: var(--accent-wash);
+  }
+  .neq {
+    display: inline-flex;
+    vertical-align: -2px;
+    color: var(--accent-text);
   }
 </style>

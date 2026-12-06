@@ -1,3 +1,11 @@
+import Flag from '@lucide/svelte/icons/flag'
+import Gauge from '@lucide/svelte/icons/gauge'
+import GitFork from '@lucide/svelte/icons/git-fork'
+import Hammer from '@lucide/svelte/icons/hammer'
+import Rocket from '@lucide/svelte/icons/rocket'
+import Send from '@lucide/svelte/icons/send'
+import ShipWheel from '@lucide/svelte/icons/ship-wheel'
+
 export type ParamKind = 'text' | 'number' | 'bool' | 'textarea' | 'env' | 'flag' | 'pipeline' | 'list' | 'map' | 'select'
 export type ParamDef = { key: string; label: string; kind: ParamKind; required?: boolean; default?: unknown; options?: string[] }
 export type Block = { group: string; label: string; params: ParamDef[]; summary: (p: Record<string, unknown>) => string }
@@ -176,14 +184,14 @@ export const blocks: Record<string, Block> = {
 
 export const groups = [...new Set(Object.values(blocks).map((b) => b.group))]
 
-export const groupLook: Record<string, { tone: string; icon: string }> = {
-  Flow: { tone: '#a3acbb', icon: 'M5 3.5v9l7.5-4.5z' },
-  Gates: { tone: '#b39cf5', icon: 'M3 13.5v-11M13 13.5v-11M3 6h10M3 10h10' },
-  Flags: { tone: '#4fc9c0', icon: 'M4 14V2.5M4 3h8l-1.75 3L12 9H4' },
-  Notify: { tone: '#f08cc0', icon: 'M14 2 7 9M14 2l-4.5 12L7 9 2 6.5z' },
-  Release: { tone: '#e6b85c', icon: 'M8 10V2.5M5 5.5l3-3 3 3M2.5 9.5v4h11v-4' },
-  Kubernetes: { tone: '#8a9cf6', icon: 'M8 1.75 13.5 4.75v6.5L8 14.25 2.5 11.25v-6.5zM2.5 4.75 8 7.75l5.5-3M8 7.75v6.5' },
-  Build: { tone: '#c3d26b', icon: 'M8 2 14 5 8 8 2 5zM2 8l6 3 6-3M2 11l6 3 6-3' },
+export const groupLook: Record<string, { tone: string; icon: typeof Flag }> = {
+  Flow: { tone: 'var(--tone-flow)', icon: GitFork },
+  Gates: { tone: 'var(--tone-gates)', icon: Gauge },
+  Flags: { tone: 'var(--tone-flags)', icon: Flag },
+  Notify: { tone: 'var(--tone-notify)', icon: Send },
+  Release: { tone: 'var(--tone-release)', icon: Rocket },
+  Kubernetes: { tone: 'var(--tone-kube)', icon: ShipWheel },
+  Build: { tone: 'var(--tone-build)', icon: Hammer },
 }
 
 export const missing = (type: string, p: Record<string, unknown>) =>
