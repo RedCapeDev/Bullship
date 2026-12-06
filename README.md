@@ -27,6 +27,14 @@ helm install bullship oci://ghcr.io/bullship-industries/charts/bullship --versio
 
 The output tells you how to open the UI and get the admin token. Every value is
 described in [`charts/bullship/values.yaml`](charts/bullship/values.yaml).
+Pipelines: set `pipelines.enabled=true` and list the namespaces in
+`pipelines.namespaces`. The chart then creates a Role and a RoleBinding for
+Jobs in each namespace. With `pipelines.gitExport.enabled`, a CronJob pushes
+all pipelines to a Git repository. Its Secret needs the keys `api-key` (an
+admin API key) and `git-token`. The repository needs at least one commit on
+the branch. When both `networkPolicy.enabled` and `pipelines.enabled` are set, the chart
+allows egress on TCP 443 and 6443 for the Kubernetes API, and on port 53 for DNS. Pipeline blocks `http` and `metric_gate` that
+call other ports need `networkPolicy.extraEgress`.
 Backups, restores, upgrades and API keys from Secrets are in
 [`docs/operations.md`](docs/operations.md).
 
@@ -61,6 +69,10 @@ start, with a message that says why.
 | `BULLSHIP_MAX_STREAMS` | `1000` | Open streams allowed at one time. Above it, the server answers 503 with `Retry-After`. `0` means no cap. |
 | `BULLSHIP_CORS_ORIGINS` | none | Comma-separated origins that may call the SDK routes from a browser. |
 | `BULLSHIP_KEYS` | none | API keys from files, one per line: `<name> <server\|client> <env> <token file> [projects]`. The chart writes it from `staticKeys`. |
+| `BULLSHIP_KUBE_API` | in-cluster | URL of the Kubernetes API server, for pipeline steps outside a cluster. In a cluster, the server uses the service account. |
+| `BULLSHIP_KUBE_TOKEN_FILE` | in-cluster token | File with the bearer token for `BULLSHIP_KUBE_API`. |
+| `BULLSHIP_STEP_SERVICE_ACCOUNT` | namespace default | Service account that pipeline step pods run under. The chart sets it from `pipelines.stepServiceAccount`. |
+| `BULLSHIP_STEP_NAMESPACE` | `default` | Namespace where pipeline steps run. The chart sets it to the first of `pipelines.namespaces`. |
 
 The Go runtime memory limit is set to 80 % of the container memory limit, unless
 `GOMEMLIMIT` is set.

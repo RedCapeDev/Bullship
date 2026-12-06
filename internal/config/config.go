@@ -26,6 +26,11 @@ type Config struct {
 	LogLevel    slog.Level // zero value is info
 	MaxStreams  int        // open streams allowed at one time; 0: no cap. FromEnv gives DefaultMaxStreams
 	StaticKeys  string     // BULLSHIP_KEYS; loadStatic reads it
+
+	KubeAPI            string
+	KubeTokenFile      string
+	StepServiceAccount string
+	StepNamespace      string
 }
 
 // DBPathFromEnv is BULLSHIP_DB, else bullship.db in the working directory. The
@@ -46,6 +51,17 @@ func FromEnv() (Config, error) {
 		MetricsAddr: os.Getenv("BULLSHIP_METRICS_ADDR"),
 		AdminToken:  os.Getenv("BULLSHIP_ADMIN_TOKEN"),
 		StaticKeys:  os.Getenv("BULLSHIP_KEYS"),
+
+		KubeAPI:            os.Getenv("BULLSHIP_KUBE_API"),
+		KubeTokenFile:      os.Getenv("BULLSHIP_KUBE_TOKEN_FILE"),
+		StepServiceAccount: os.Getenv("BULLSHIP_STEP_SERVICE_ACCOUNT"),
+		StepNamespace:      os.Getenv("BULLSHIP_STEP_NAMESPACE"),
+	}
+	if c.StepNamespace == "" {
+		c.StepNamespace = "default"
+	}
+	if c.KubeAPI != "" && c.KubeTokenFile == "" {
+		return c, errors.New("BULLSHIP_KUBE_API needs BULLSHIP_KUBE_TOKEN_FILE")
 	}
 	if c.Addr == "" {
 		c.Addr = ":8080"

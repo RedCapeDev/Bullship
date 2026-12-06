@@ -253,3 +253,34 @@ func TestKeyMetadataRace(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+func TestAuditRowForAdminChange(t *testing.T) {
+	app, srv := newTestApp(t)
+	count := func() int {
+		var n int
+		if err := app.db.QueryRow(`SELECT count(*) FROM events`).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	do(t, srv, "GET", "/api/projects", "")
+	do(t, srv, "PUT", "/api/projects/BAD KEY", `{}`)
+	if n := count(); n != 0 {
+		t.Fatalf("rows after GET and a refused change = %d, want 0", n)
+	}
+	put(t, srv, "/api/projects/p1", `{"name":"P1"}`)
+	var at int64
+	var typ, target, id, name, data string
+	if err := app.db.QueryRow(`SELECT at, type, target, actor_id, actor_name, data FROM events`).Scan(&at, &typ, &target, &id, &name, &data); err != nil {
+		t.Fatal(err)
+	}
+	if at < 1e12 {
+		t.Fatalf("at = %d, want unix milliseconds", at)
+	}
+	if typ != "http.PUT" || target != "/api/projects/p1" || id != "env-token" || name != "BULLSHIP_ADMIN_TOKEN" {
+		t.Fatalf("row = %q %q %q %q", typ, target, id, name)
+	}
+	if !strings.Contains(data, `"route"`) || !strings.Contains(data, `"status":200`) {
+		t.Fatalf("data = %s", data)
+	}
+}

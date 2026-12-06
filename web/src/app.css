@@ -23,6 +23,8 @@
   --accent-hover: #ff8a4f;
   --on: #34c77b;
   --danger: #ff8c7a;
+  --warn: #f5b94a;
+  --info: #7cc4ff;
   --mono: 'Geist Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 

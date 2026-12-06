@@ -1,12 +1,13 @@
 import { listEnvs, listFlags, listKeys, listProjects, type ApiKey, type Env, type FlagView, type Project } from './api'
 
-export type Page = 'flags' | 'projects' | 'environments' | 'apikeys'
+export type Page = 'flags' | 'projects' | 'environments' | 'apikeys' | 'pipelines' | 'runs' | 'releases' | 'audit'
 
 // Seeded by migration0. Toggles here ask for confirmation and the environment cannot be deleted from the UI.
 // ponytail: client-side guard only; move to a server-side `protected` column when more environments need it.
 export const PROD = 'production'
 
-export const ui = $state({ page: 'flags' as Page, project: 'all' })
+export const ui = $state({ page: 'flags' as Page, project: 'all', pipeline: '', run: '', dirty: false })
+export const leave = () => !ui.dirty || confirm('Discard unsaved pipeline changes?')
 export const db = $state({ flags: [] as FlagView[], projects: [] as Project[], envs: [] as Env[], keys: [] as ApiKey[] })
 export const toast = $state({ msg: '', tone: 'on' as 'on' | 'off' | 'err' })
 

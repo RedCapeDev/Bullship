@@ -51,6 +51,7 @@ func TestConfigRejectsBadValues(t *testing.T) {
 		"missing token file":   {"BULLSHIP_ADMIN_TOKEN_FILE", "/nonexistent/token"},
 		"log level":            {"BULLSHIP_LOG_LEVEL", "loud"},
 		"stream cap":           {"BULLSHIP_MAX_STREAMS", "-1"},
+		"kube api, no token":   {"BULLSHIP_KUBE_API", "https://k8s.example"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Setenv(env[0], env[1])
@@ -75,6 +76,21 @@ func TestConfigStreamCapDefault(t *testing.T) {
 	t.Setenv("BULLSHIP_MAX_STREAMS", "0")
 	if c, err := FromEnv(); err != nil || c.MaxStreams != 0 {
 		t.Fatalf("explicit 0: %d %v", c.MaxStreams, err)
+	}
+}
+
+func TestConfigKube(t *testing.T) {
+	t.Setenv("BULLSHIP_KUBE_API", "")
+	if c, err := FromEnv(); err != nil || c.StepNamespace != "default" || c.KubeAPI != "" {
+		t.Fatalf("defaults: %+v %v", c, err)
+	}
+	t.Setenv("BULLSHIP_KUBE_API", "https://k8s.example")
+	t.Setenv("BULLSHIP_KUBE_TOKEN_FILE", "/var/token")
+	t.Setenv("BULLSHIP_STEP_SERVICE_ACCOUNT", "deployer")
+	t.Setenv("BULLSHIP_STEP_NAMESPACE", "apps")
+	c, err := FromEnv()
+	if err != nil || c.KubeAPI != "https://k8s.example" || c.KubeTokenFile != "/var/token" || c.StepServiceAccount != "deployer" || c.StepNamespace != "apps" {
+		t.Fatalf("%+v %v", c, err)
 	}
 }
 

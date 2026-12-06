@@ -6,6 +6,61 @@ export type Env = { key: string; name: string }
 
 export type KeyType = 'admin' | 'server' | 'client'
 
+export type Graph = { nodes: GNode[]; edges: GEdge[] }
+export type GNode = { id: string; type: string; label: string; params: Record<string, unknown>; position: { x: number; y: number } }
+export type When = { param: string; op: '==' | '!='; value: string }
+export type GEdge = { id: string; source: string; target: string; on: '' | 'success' | 'failure' | 'always'; when?: When | null }
+export type PlanNode = {
+  id: string
+  type: string
+  label: string
+  params: Record<string, unknown>
+  will_run: boolean
+  reason: string
+  error: string
+  parent: string
+}
+export type Pipeline = {
+  id: string
+  project: string
+  name: string
+  version: number
+  graph?: Graph
+  created_at: string
+  updated_at: string
+  versions?: { version: number; author: string; created_at: string }[]
+}
+export type RunStatus = 'pending' | 'running' | 'waiting' | 'succeeded' | 'failed' | 'cancelled'
+export type Step = {
+  run_id: string
+  node_id: string
+  status: RunStatus | 'skipped'
+  job_name: string
+  output: Record<string, string>
+  log?: string
+  started_at: string | null
+  finished_at: string | null
+  error: string
+}
+export type Run = {
+  id: string
+  pipeline_id: string
+  version: number
+  parent_run_id: string
+  parent_node: string
+  params: Record<string, string>
+  status: RunStatus
+  actor: string
+  created_at: string
+  started_at: string | null
+  finished_at: string | null
+  error: string
+  steps?: Step[]
+}
+export type Release = { pipeline_id: string; env: string; version: string; run_id: string; at: string }
+export type AuditEvent = { id: number; at: string; actor_id: string; actor_name: string; type: string; target: string; data: unknown }
+export type RunRequest = { version?: number; params: Record<string, string> }
+
 export interface ApiKey {
   id: string
   name: string
@@ -51,7 +106,7 @@ export function onUnauthorized(fn: () => void): () => void {
   return () => unauthListeners.delete(fn)
 }
 
-async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
+async function send(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<Response> {
   const headers: Record<string, string> = {}
   if (body !== undefined) {
     headers['Content-Type'] = 'application/json'
@@ -64,6 +119,7 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
     method,
     headers: Object.keys(headers).length > 0 ? headers : undefined,
     body: body === undefined ? undefined : JSON.stringify(body),
+    signal,
   })
   if (res.status === 401) {
     clearToken()
@@ -71,7 +127,11 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
     throw new Error(await res.text())
   }
   if (!res.ok) throw new Error(await res.text())
-  return (await res.json()) as T
+  return res
+}
+
+async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
+  return (await (await send(method, path, body)).json()) as T
 }
 
 export const listFlags = (project?: string) =>
@@ -106,4 +166,63 @@ export const createKey = (b: { name: string; type: KeyType; env?: string; projec
   call<{ key: ApiKey; token: string }>('POST', '/api/api-keys', b)
 export const revokeKey = async (id: string) => {
   await call('DELETE', `/api/api-keys/${encodeURIComponent(id)}`)
+}
+
+const pid = (id: string) => `/api/pipelines/${encodeURIComponent(id)}`
+const rid = (id: string) => `/api/runs/${encodeURIComponent(id)}`
+const qs = (q: Record<string, string | number | undefined>) => {
+  const p = new URLSearchParams()
+  for (const [k, v] of Object.entries(q)) if (v !== undefined && v !== '') p.set(k, String(v))
+  const s = p.toString()
+  return s ? `?${s}` : ''
+}
+
+export const listPipelines = () => call<Pipeline[]>('GET', '/api/pipelines')
+export const getPipeline = (id: string) => call<Pipeline>('GET', pid(id))
+export const getPipelineVersion = (id: string, v: number) => call<Graph>('GET', `${pid(id)}/versions/${v}`)
+export const createPipeline = (b: { project: string; name: string; graph: Graph }) => call<Pipeline>('POST', '/api/pipelines', b)
+export const savePipeline = (id: string, graph: Graph) => call<Pipeline>('PUT', pid(id), { graph })
+export const deletePipeline = async (id: string) => {
+  await call('DELETE', pid(id))
+}
+export const planPipeline = (id: string, b: RunRequest) => call<{ nodes: PlanNode[] }>('POST', `${pid(id)}/plan`, b)
+export const startRun = (id: string, b: RunRequest) => call<Run>('POST', `${pid(id)}/runs`, b)
+
+export const listRuns = (pipeline?: string, limit?: number) => call<Run[]>('GET', `/api/runs${qs({ pipeline, limit })}`)
+export const getRun = (id: string) => call<Run>('GET', rid(id))
+export const cancelRun = async (id: string) => {
+  await call('POST', `${rid(id)}/cancel`)
+}
+export const decideStep = async (run: string, node: string, approve: boolean, comment: string) => {
+  await call('POST', `${rid(run)}/steps/${encodeURIComponent(node)}/approve`, { approve, comment })
+}
+export const stepLog = async (run: string, node: string) =>
+  (await call<{ log: string }>('GET', `${rid(run)}/steps/${encodeURIComponent(node)}/log`)).log
+
+export const listReleases = () => call<{ envs: Env[]; releases: Release[] }>('GET', '/api/releases')
+export const listEvents = (q: { type?: string; target?: string; limit?: number } = {}) =>
+  call<AuditEvent[]>('GET', `/api/events${qs(q)}`)
+
+// EventSource cannot send the Authorization header, and the token must never go in a URL, so SSE is read from fetch.
+export function streamRun(id: string, onRun: (r: Run) => void, onerror?: (e: unknown) => void): () => void {
+  const ctl = new AbortController()
+  ;(async () => {
+    const res = await send('GET', `${rid(id)}/stream`, undefined, ctl.signal)
+    const reader = res.body!.pipeThrough(new TextDecoderStream()).getReader()
+    let buf = ''
+    for (;;) {
+      const { value, done } = await reader.read()
+      if (done) return
+      buf += value.replace(/\r\n?/g, '\n')
+      let i
+      while ((i = buf.indexOf('\n\n')) >= 0) {
+        const lines = buf.slice(0, i).split('\n')
+        buf = buf.slice(i + 2)
+        const event = lines.find((l) => l.startsWith('event:'))?.slice(6).trim() || 'message'
+        const data = lines.filter((l) => l.startsWith('data:')).map((l) => l.slice(5).replace(/^ /, '')).join('\n')
+        if (event === 'run' && data) onRun(JSON.parse(data) as Run)
+      }
+    }
+  })().catch((e) => ctl.signal.aborted || onerror?.(e))
+  return () => ctl.abort()
 }

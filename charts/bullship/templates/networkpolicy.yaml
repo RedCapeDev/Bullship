@@ -18,6 +18,13 @@ spec:
       {{- with .Values.networkPolicy.ingressFrom }}
       from:
         {{- toYaml . | nindent 8 }}
+        {{- if and $.Values.pipelines.enabled $.Values.pipelines.gitExport.enabled }}
+        # The Git export pod of this release.
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/component: gitexport
+              app.kubernetes.io/instance: {{ $.Release.Name }}
+        {{- end }}
         # The "helm test" pod of this release.
         - podSelector:
             matchLabels:
@@ -30,7 +37,23 @@ spec:
       from:
         {{- toYaml . | nindent 8 }}
     {{- end }}
-  # The server calls nothing, not even DNS.
+  # Without pipelines the server calls nothing, not even DNS. With pipelines it
+  # calls the Kubernetes API: TCP 443 and 6443 to any address, because the API
+  # server address is different in each cluster. It also resolves host names:
+  # UDP and TCP 53 to any address.
   egress:
+    {{- if .Values.pipelines.enabled }}
+    - ports:
+        - protocol: TCP
+          port: 443
+        - protocol: TCP
+          port: 6443
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    {{- end }}
+    {{- if or .Values.networkPolicy.extraEgress (not .Values.pipelines.enabled) }}
     {{- toYaml .Values.networkPolicy.extraEgress | nindent 4 }}
+    {{- end }}
 {{- end }}

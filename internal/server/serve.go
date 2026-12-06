@@ -33,6 +33,9 @@ func Serve(ctx context.Context, cfg config.Config, ln net.Listener) error {
 			slog.Warn("close", "err", err)
 		}
 	}()
+	if err := app.engine.Start(ctx); err != nil {
+		return err
+	}
 	if ln == nil {
 		if ln, err = net.Listen("tcp", cfg.Addr); err != nil {
 			return err
