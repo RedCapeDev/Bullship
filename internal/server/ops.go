@@ -1,11 +1,14 @@
 package server
 
 import (
+	"context"
 	"fmt"
 	"log/slog"
 	"net/http"
 	"sync/atomic"
 	"time"
+
+	"github.com/bullship-industries/bullship/internal/auth"
 )
 
 // ops is what an operator needs from a running server: probes, metrics, the access log.
@@ -68,14 +71,28 @@ func (w *statusWriter) Write(b []byte) (int, error) {
 
 func (w *statusWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
+// caller is who made the request. observe puts an empty one in the request
+// context; require fills it in once the token is checked.
+type caller struct {
+	auth.Principal
+	adminRoute bool // the route takes admin keys only: a change to the configuration
+}
+
+type callerKey struct{}
+
 // observe counts and logs every finished request. The log line carries the route
 // pattern, never the URL: a stream URL can hold ?key=<token>. Successful requests
 // log at debug, so the default level shows only failures, refused credentials and
 // streams refused at the cap.
+//
+// A change that an admin made gets one more line, "audit", at info: who changed
+// what. It names the key, never the token.
 func (a *App) observe(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
 		sw := &statusWriter{ResponseWriter: w}
+		who := &caller{}
+		r = r.WithContext(context.WithValue(r.Context(), callerKey{}, who))
 		next.ServeHTTP(sw, r)
 		if sw.code == 0 {
 			sw.code = http.StatusOK
@@ -92,6 +109,12 @@ func (a *App) observe(next http.Handler) http.Handler {
 			level = slog.LevelError
 		}
 		slog.Log(r.Context(), level, "request", "method", r.Method, "route", r.Pattern,
-			"status", sw.code, "ms", time.Since(start).Milliseconds())
+			"status", sw.code, "ms", time.Since(start).Milliseconds(), "key_id", who.ID)
+		if who.adminRoute && r.Method != http.MethodGet && sw.code < 400 {
+			// The path has only keys of flags, environments and projects and the ids
+			// of API keys. remote is the proxy when there is one.
+			slog.Info("audit", "key_id", who.ID, "key_name", who.Name, "method", r.Method,
+				"route", r.Pattern, "path", r.URL.Path, "status", sw.code, "remote", r.RemoteAddr)
+		}
 	})
 }

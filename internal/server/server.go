@@ -83,7 +83,7 @@ func (a *App) Handler() http.Handler {
 	// Probes sit outside observe: kubelet calls would drown the request counters and the log.
 	root := http.NewServeMux()
 	a.probeRoutes(root)
-	root.Handle("/", a.observe(corsMiddleware(a.cfg.CORSOrigins, mux)))
+	root.Handle("/", securityHeaders(a.observe(corsMiddleware(a.cfg.CORSOrigins, mux))))
 	return root
 }
 

@@ -22,6 +22,7 @@ jobs:
     timeout-minutes: 30
     permissions:
       contents: read
+      actions: read # read the result of the ci workflow
       packages: write # push the image and the chart to ghcr.io
       id-token: write # keyless cosign signatures
     steps:
@@ -37,6 +38,19 @@ jobs:
             echo "::error::Tag a commit on main."
             exit 1
           fi
+
+      # "On main" is not "tested": a push can cancel the run of the commit before it.
+      - name: the ci and security workflows passed on this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for wf in ci.yml security.yml; do
+            n=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow "$wf" --commit "$GITHUB_SHA" --status success --json databaseId --jq length)
+            if [ "$n" -eq 0 ]; then
+              echo "::error::$wf has no successful run on $GITHUB_SHA. Run it on that commit, then run this job again."
+              exit 1
+            fi
+          done
 
       # The chart and the app move together, and the chart's default image tag is
       # its appVersion: a tag that does not match would ship a chart that pulls

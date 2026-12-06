@@ -420,6 +420,26 @@ func (a *Auth) RevokeKey(ctx context.Context, id string) error {
 	return nil
 }
 
+// RevokeEnv revokes every database key that is bound to env. Static keys stay:
+// they have no row to revoke, and the start log warns about a static key whose
+// environment does not exist.
+func (a *Auth) RevokeEnv(ctx context.Context, env string) error {
+	now := time.Now().Unix()
+	if _, err := a.db.ExecContext(ctx, `UPDATE api_keys SET revoked_at=? WHERE env=? AND revoked_at IS NULL`, now, env); err != nil {
+		return err
+	}
+	t := time.Unix(now, 0)
+	a.mu.Lock()
+	for _, e := range a.byID {
+		if e.Env == env && !e.Static && e.RevokedAt == nil {
+			e.RevokedAt = &t
+			delete(a.byHash, e.hash)
+		}
+	}
+	a.mu.Unlock()
+	return nil
+}
+
 // Keys returns every API key, revoked included, newest first.
 func (a *Auth) Keys() []APIKey {
 	a.mu.RLock()

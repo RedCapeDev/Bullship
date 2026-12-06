@@ -13,8 +13,18 @@ import (
 	"github.com/bullship-industries/bullship/internal/store"
 )
 
+const replyWriteTimeout = 30 * time.Second
+
 // reply writes v as JSON, or err as plain text with the status its sentinel maps to.
 func reply(w http.ResponseWriter, v any, err error) {
+	// An answer can hold a new API key or the flag configuration: no cache keeps it.
+	w.Header().Set("Cache-Control", "no-store")
+	// The server has no WriteTimeout, because that would cut a stream. Without a
+	// deadline here a client that stops reading holds the goroutine and the answer.
+	// It is cleared afterwards: the connection can carry a stream next.
+	rc := http.NewResponseController(w)
+	rc.SetWriteDeadline(time.Now().Add(replyWriteTimeout))
+	defer rc.SetWriteDeadline(time.Time{})
 	if err != nil {
 		code := http.StatusInternalServerError
 		switch {
