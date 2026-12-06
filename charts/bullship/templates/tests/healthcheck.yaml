@@ -1,0 +1,47 @@
+apiVersion: v1
+kind: Pod
+metadata:
+  name: {{ include "bullship.fullname" . }}-test
+  # Not the common labels: the Service and the NetworkPolicy select the server by
+  # name and instance, and this pod must be a client of the server, not a part
+  # of it. So it has no name label. The NetworkPolicy lets it in by these two.
+  labels:
+    app.kubernetes.io/component: test
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/managed-by: {{ .Release.Service }}
+  annotations:
+    helm.sh/hook: test
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+spec:
+  restartPolicy: Never
+  automountServiceAccountToken: false
+  {{- with .Values.imagePullSecrets }}
+  imagePullSecrets:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  securityContext:
+    {{- toYaml .Values.podSecurityContext | nindent 4 }}
+  containers:
+    - name: healthcheck
+      image: {{ include "bullship.image" . }}
+      imagePullPolicy: {{ .Values.image.pullPolicy }}
+      # The image has no shell and no curl; the binary is its own HTTP client.
+      args:
+        - healthcheck
+        - http://{{ include "bullship.fullname" . }}:{{ .Values.service.port }}/readyz
+      securityContext:
+        {{- toYaml .Values.securityContext | nindent 8 }}
+      resources:
+        requests:
+          cpu: 10m
+          memory: 16Mi
+        limits:
+          memory: 32Mi
+  {{- with .Values.nodeSelector }}
+  nodeSelector:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  {{- with .Values.tolerations }}
+  tolerations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}

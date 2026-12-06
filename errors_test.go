@@ -25,6 +25,10 @@ func TestReplyStatus(t *testing.T) {
 		if w.Code != c.want {
 			t.Errorf("%v: got %d, want %d", c.err, w.Code, c.want)
 		}
+		// A 500 must not carry the cause to the client: it can hold SQLite text.
+		if c.want == 500 && strings.Contains(w.Body.String(), "disk on fire") {
+			t.Errorf("500 body leaks the cause: %q", w.Body.String())
+		}
 	}
 }
 

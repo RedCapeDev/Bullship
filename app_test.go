@@ -6,7 +6,7 @@ import (
 )
 
 func TestNewAppReopensSameDB(t *testing.T) {
-	cfg := Config{DBPath: filepath.Join(t.TempDir(), "a.db")}
+	cfg := Config{DBPath: filepath.Join(t.TempDir(), "a.db"), AdminToken: testAdminToken}
 	for i := 0; i < 2; i++ {
 		a, err := newApp(cfg)
 		if err != nil {

@@ -1,17 +1,14 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -118,12 +115,17 @@ func TestRevokedKeyRejectedImmediately(t *testing.T) {
 }
 
 func TestQueryKeyOnlyOnStreamRoutes(t *testing.T) {
-	a, _ := newTestApp(t)
+	a, srv := newTestApp(t)
+	client := mkKey(t, srv, `{"name":"c","type":"client","env":"production"}`)
+	server := mkKey(t, srv, `{"name":"s","type":"server","env":"production"}`)
+	// A URL lands in proxy and ingress logs, so only the public key type may ride in it.
 	for path, ok := range map[string]bool{
-		"/api/flags?key=" + testAdminToken:                         false,
-		"/api/environments/production/evaluate?key=" + testAdminToken: false,
-		"/api/environments/production/stream?key=" + testAdminToken:   true,
-		"/api/environments/production/config/stream?key=" + testAdminToken: true,
+		"/api/flags?key=" + testAdminToken:                                 false,
+		"/api/environments/production/evaluate?key=" + client:              false,
+		"/api/environments/production/stream?key=" + client:                true,
+		"/api/environments/production/stream?key=" + server:                false,
+		"/api/environments/production/stream?key=" + testAdminToken:        false,
+		"/api/environments/production/config/stream?key=" + testAdminToken: false,
 	} {
 		_, err := a.auth.Authenticate(httptest.NewRequest("GET", "http://x"+path, nil))
 		if (err == nil) != ok || (!ok && !errors.Is(err, ErrUnauthorized)) {
@@ -155,13 +157,9 @@ func TestCreateKeyValidation(t *testing.T) {
 	}
 }
 
-func TestBootstrapAdminKey(t *testing.T) {
+func TestAdminCredentialRequired(t *testing.T) {
 	db, _ := openDB(filepath.Join(t.TempDir(), "b.db"))
 	defer db.Close()
-
-	var logs bytes.Buffer
-	log.SetOutput(&logs)
-	defer log.SetOutput(os.Stderr)
 
 	// 1. env token: no stored keys, auth works.
 	auth1, err := newAuth(db, "envtok")
@@ -182,58 +180,31 @@ func TestBootstrapAdminKey(t *testing.T) {
 	}
 	auth1.Close()
 
-	// 2. no env token: creates one admin key.
-	auth2, err := newAuth(db, "")
+	// 2. no env token and no admin key: refuse to start. Nothing is generated,
+	// so no token can reach the logs.
+	if _, err := newAuth(db, ""); err == nil {
+		t.Fatal("started without an admin credential")
+	}
+
+	// 3. a stored admin key is a credential: start without the env token.
+	// Close stops the flush loop only; CreateKey and RevokeKey still work.
+	k, _, err := auth1.CreateKey(context.Background(), "root", KeyAdmin, "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	keys := auth2.Keys()
-	if len(keys) != 1 || keys[0].Type != KeyAdmin {
-		t.Fatalf("%+v", keys)
-	}
-	m := regexp.MustCompile(`bs_admin_[a-z2-7]{26}`).FindString(logs.String())
-	if m == "" {
-		t.Fatalf("no token in logs: %q", logs.String())
-	}
-	req := httptest.NewRequest("GET", "http://x/api/flags", nil)
-	req.Header.Set("Authorization", "Bearer "+m)
-	if _, err := auth2.Authenticate(req); err != nil {
-		t.Fatal(err)
-	}
-	auth2.Close()
-
-	// 3. restart: still one key, no new log.
-	before := logs.String()
 	auth3, err := newAuth(db, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(auth3.Keys()) != 1 {
-		t.Fatalf("keys %d", len(auth3.Keys()))
-	}
-	if logs.String() != before {
-		t.Fatal("new log line emitted")
-	}
 	auth3.Close()
 
-	// 4. revoke the only admin key and restart: a new key is created.
-	id := auth3.Keys()[0].ID
-	// use auth3 even though closed? Close stops flush only; RevokeKey still works.
-	if err := auth3.RevokeKey(context.Background(), id); err != nil {
+	// 4. revoke the only admin key: no credential again.
+	if err := auth3.RevokeKey(context.Background(), k.ID); err != nil {
 		t.Fatal(err)
 	}
-	after := logs.String()
-	auth4, err := newAuth(db, "")
-	if err != nil {
-		t.Fatal(err)
+	if _, err := newAuth(db, ""); err == nil {
+		t.Fatal("started with only a revoked admin key")
 	}
-	if len(auth4.Keys()) != 2 {
-		t.Fatalf("keys %d", len(auth4.Keys()))
-	}
-	if logs.String() == after {
-		t.Fatal("no new bootstrap token logged")
-	}
-	auth4.Close()
 }
 
 func TestLastUsedFlushed(t *testing.T) {
@@ -360,7 +331,7 @@ func TestCORS(t *testing.T) {
 		t.Fatalf("options status %d", res.StatusCode)
 	}
 	checkHeaders(res, true)
-	if h := res.Header.Get("Access-Control-Allow-Headers"); !strings.Contains(h, "Authorization") {
+	if h := res.Header.Get("Access-Control-Allow-Headers"); !strings.Contains(h, "Authorization") || !strings.Contains(h, "Bullship-Context") {
 		t.Fatalf("allow-headers %q", h)
 	}
 	if h := res.Header.Get("Access-Control-Allow-Methods"); !strings.Contains(h, "POST") {
@@ -378,6 +349,9 @@ func TestCORS(t *testing.T) {
 
 	res = rawReq(t, srv, "GET", "/api/environments/production/stream?key="+tk+"&context=%7B%7D", "", o)
 	checkHeaders(res, true)
+	if h := res.Header.Get("Access-Control-Expose-Headers"); h != "Retry-After" {
+		t.Fatalf("expose-headers %q: a browser SDK cannot read Retry-After", h)
+	}
 	res.Body.Close()
 
 	res = rawReq(t, srv, "GET", "/api/flags", testAdminToken, o)

@@ -1,0 +1,16 @@
+apiVersion: v2
+name: bullship
+description: A light, self-hosted feature-flag service. One pod, one SQLite file, no other dependency.
+type: application
+# The chart version and the app version move together.
+version: 0.1.0
+appVersion: "0.1.0"
+kubeVersion: ">=1.25.0-0"
+home: https://github.com/Bullship-Industries/Bullship
+sources:
+  - https://github.com/Bullship-Industries/Bullship
+keywords:
+  - feature-flags
+  - feature-toggles
+annotations:
+  artifacthub.io/license: Apache-2.0

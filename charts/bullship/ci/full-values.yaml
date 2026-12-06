@@ -1,0 +1,109 @@
+# Every optional object and every escape hatch, so lint and render cover each template branch.
+auth:
+  existingSecret: bullship-admin
+  secretKey: token
+image:
+  digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+imagePullSecrets:
+  - name: registry
+staticKeys:
+  - name: shop
+    type: server
+    env: production
+    secret:
+      name: shop-flags
+      key: token
+  - name: shop-web
+    type: client
+    env: production
+    projects:
+      - shop
+      - checkout
+    secret:
+      name: shop-flags
+      key: client-token
+corsOrigins:
+  - https://app.example.com
+  - https://admin.example.com
+persistence:
+  storageClass: fast
+  accessMode: ReadWriteOncePod
+service:
+  port: 8080
+  annotations:
+    example.com/owner: platform
+serviceAccount:
+  annotations:
+    example.com/role: backup
+ingress:
+  enabled: true
+  className: nginx
+  annotations:
+    example.com/note: test
+  hosts:
+    - flags.example.com
+  tls:
+    - secretName: flags-tls
+      hosts:
+        - flags.example.com
+httpRoute:
+  enabled: true
+  parentRefs:
+    - name: gateway
+      namespace: gateway-system
+  hostnames:
+    - flags.example.com
+networkPolicy:
+  enabled: true
+  ingressFrom:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: shop
+  metricsFrom:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: monitoring
+  extraEgress:
+    - ports:
+        - port: 443
+serviceMonitor:
+  enabled: true
+  labels:
+    release: prometheus
+podAnnotations:
+  example.com/a: b
+podLabels:
+  team: platform
+extraEnv:
+  - name: GOMEMLIMIT
+    value: 200MiB
+extraVolumes:
+  - name: scratch
+    emptyDir: {}
+extraVolumeMounts:
+  - name: scratch
+    mountPath: /scratch
+sidecars:
+  - name: sidecar
+    image: example.com/sidecar:1
+    securityContext:
+      allowPrivilegeEscalation: false
+      capabilities:
+        drop:
+          - ALL
+initContainers:
+  - name: init
+    image: example.com/init:1
+    securityContext:
+      allowPrivilegeEscalation: false
+      capabilities:
+        drop:
+          - ALL
+nodeSelector:
+  kubernetes.io/os: linux
+tolerations:
+  - key: dedicated
+    operator: Exists
+affinity:
+  nodeAffinity: {}
+priorityClassName: high

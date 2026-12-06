@@ -5,12 +5,19 @@ export interface Options {
   key: string
   env: string
   context?: Context
-  /** Delay before reconnecting after a dropped stream, default 1000 ms. */
+  /**
+   * Longest wait between two attempts to reach the server, default 30 000 ms. The first
+   * wait is random between 0 and 1000 ms (or this value, if lower), and the limit doubles
+   * after each failed attempt, so clients that lost the same server come back at different times.
+   */
   reconnectMs?: number
+  /** Reconnect when the stream sends nothing for this long, default 50 000 ms: two server heartbeats. */
+  idleMs?: number
 }
 
 type Values = Record<string, unknown>
 type Listener = (values: Values) => void
+type Timer = ReturnType<typeof setTimeout> | undefined
 
 if (typeof Promise.withResolvers !== 'function') {
   Object.defineProperty(Promise, 'withResolvers', {
@@ -33,19 +40,22 @@ class PermanentError extends Error {}
 /**
  * Remote-evaluation client: subscribes to the evaluated flag map of one environment.
  * Works in browsers and Node 20+ (fetch + streams, no EventSource).
- * ponytail: fixed reconnect delay, no jitter or backoff.
+ * The last values stay in use while the server cannot be reached.
  */
 export class BullshipClient {
   readonly #url: string
   readonly #key: string
   readonly #env: string
   readonly #reconnectMs: number
+  readonly #idleMs: number
   #context: Context
   #values: Values = {}
   #received = false
   #closed = false
+  #attempt = 0
+  #retryAfterMs = 0
   #abort: AbortController | null = null
-  #retry: NodeJS.Timeout | number | undefined = undefined
+  #retry: Timer = undefined
   #listeners = new Set<Listener>()
   #ready: Promise<void>
   #resolveReady!: () => void
@@ -56,7 +66,9 @@ export class BullshipClient {
     this.#key = o.key
     this.#env = o.env
     this.#context = o.context ?? {}
-    this.#reconnectMs = o.reconnectMs ?? 1000
+    // 0, a negative number or NaN (a bad env variable) would retry in a tight loop.
+    this.#reconnectMs = o.reconnectMs! > 0 ? o.reconnectMs! : 30_000
+    this.#idleMs = o.idleMs! > 0 ? o.idleMs! : 50_000
     const { promise, resolve, reject } = Promise.withResolvers<void>()
     this.#ready = promise
     this.#resolveReady = resolve
@@ -66,9 +78,17 @@ export class BullshipClient {
     this.#connect()
   }
 
-  /** Resolves after the first snapshot; rejects on 401/403/404. */
-  ready(): Promise<void> {
-    return this.#ready
+  /**
+   * Resolves after the first snapshot. Rejects on 401 or 403, and the client stops.
+   * With timeoutMs, also rejects when that time passes first, and the client keeps trying.
+   */
+  ready(o: { timeoutMs?: number } = {}): Promise<void> {
+    if (o.timeoutMs === undefined) return this.#ready
+    let timer: Timer
+    const late = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error(`bullship: not ready after ${o.timeoutMs} ms`)), o.timeoutMs)
+    })
+    return Promise.race([this.#ready, late]).finally(() => clearTimeout(timer))
   }
 
   isEnabled(key: string): boolean {
@@ -76,7 +96,7 @@ export class BullshipClient {
   }
 
   getValue<T>(key: string, fallback: T): T {
-    return key in this.#values ? (this.#values[key] as T) : fallback
+    return Object.hasOwn(this.#values, key) ? (this.#values[key] as T) : fallback
   }
 
   /** Reconnects with the new context; old values stay until the new snapshot arrives. */
@@ -120,32 +140,65 @@ export class BullshipClient {
         return
       }
     }
-    // Stream ended or failed transiently; a newer connection (setContext) owns the client.
+    // Stream ended or failed; a newer connection (setContext) owns the client.
     if (abort.signal.aborted || this.#closed || this.#abort !== abort) return
-    this.#retry = setTimeout(() => this.#connect(), this.#reconnectMs)
+    // Full jitter, after the wait the server asked for.
+    const limit = Math.min(this.#reconnectMs, Math.min(1000, this.#reconnectMs) * 2 ** Math.min(this.#attempt++, 16))
+    this.#retry = setTimeout(() => this.#connect(), this.#retryAfterMs + Math.random() * limit)
+    this.#retryAfterMs = 0
   }
 
   async #consume(signal: AbortSignal): Promise<void> {
-    const q = new URLSearchParams({ key: this.#key, context: JSON.stringify(this.#context) })
+    // The key and the context go in headers, never in the URL: a URL ends up in proxy
+    // and ingress logs. The context is UTF-8 JSON in base64, because a header is ASCII.
+    let ctx = ''
+    for (const b of new TextEncoder().encode(JSON.stringify(this.#context))) ctx += String.fromCharCode(b)
     const path = `/api/environments/${encodeURIComponent(this.#env)}/stream`
-    const res = await fetch(`${this.#url}${path}?${q}`, { signal, headers: { Accept: 'text/event-stream' } })
-    if (res.status === 401 || res.status === 403 || res.status === 404) {
-      throw new PermanentError(`bullship: ${path} returned ${res.status}`)
+    // One controller ends the request: on close or setContext (signal), from the watchdog,
+    // and in finally. Not AbortSignal.any, which older browsers do not have.
+    // The watchdog starts before the request, so it also ends a connection that never answers.
+    const ac = new AbortController()
+    const stop = () => ac.abort()
+    signal.addEventListener('abort', stop)
+    let timer: Timer
+    const kick = () => {
+      clearTimeout(timer)
+      timer = setTimeout(stop, this.#idleMs)
     }
-    if (!res.ok || !res.body) throw new Error(`bullship: ${path} returned ${res.status}`)
-
-    const reader = res.body.pipeThrough(new TextDecoderStream()).getReader()
-    let buf = ''
-    for (;;) {
-      const { done, value } = await reader.read()
-      if (done) return
-      buf += value
-      let i: number
-      while ((i = buf.search(/\r?\n\r?\n/)) >= 0) {
-        const block = buf.slice(0, i)
-        buf = buf.slice(i).replace(/^\r?\n\r?\n/, '')
-        this.#handle(block)
+    kick()
+    try {
+      const res = await fetch(`${this.#url}${path}`, {
+        signal: ac.signal,
+        headers: { Accept: 'text/event-stream', Authorization: `Bearer ${this.#key}`, 'Bullship-Context': btoa(ctx) },
+      })
+      if (!res.ok || !res.body) {
+        const msg = `bullship: ${path} returned ${res.status}`
+        if (res.status === 401 || res.status === 403) throw new PermanentError(msg)
+        // Anything else can pass: an environment created later (404), a restart (502),
+        // a full server (503, with Retry-After in seconds). A proxy may send a much
+        // longer Retry-After, so it is capped like any other wait.
+        this.#retryAfterMs = Math.min((Number(res.headers.get('Retry-After')) || 0) * 1000, this.#reconnectMs)
+        throw new Error(msg)
       }
+
+      const reader = res.body.pipeThrough(new TextDecoderStream()).getReader()
+      let buf = ''
+      for (;;) {
+        const { done, value } = await reader.read()
+        if (done) return
+        kick() // a heartbeat comment counts
+        buf += value
+        let i: number
+        while ((i = buf.search(/\r?\n\r?\n/)) >= 0) {
+          const block = buf.slice(0, i)
+          buf = buf.slice(i).replace(/^\r?\n\r?\n/, '')
+          this.#handle(block)
+        }
+      }
+    } finally {
+      clearTimeout(timer)
+      signal.removeEventListener('abort', stop)
+      stop() // closes the connection also when the body was not read to the end
     }
   }
 
@@ -163,6 +216,7 @@ export class BullshipClient {
     const changed = first || JSON.stringify(next) !== JSON.stringify(this.#values)
     this.#values = next
     this.#received = true
+    this.#attempt = 0
     this.#resolveReady()
     if (changed) for (const fn of this.#listeners) fn(next)
   }

@@ -1,0 +1,39 @@
+# syntax=docker/dockerfile:1
+
+# Both build stages run on the build machine's own architecture ($BUILDPLATFORM).
+# Go cross-compiles to the target, so a multi-arch build needs no emulation.
+
+FROM --platform=$BUILDPLATFORM node:24-alpine AS web
+WORKDIR /web
+COPY web/package.json web/package-lock.json ./
+RUN --mount=type=cache,target=/root/.npm npm ci
+COPY web/ ./
+RUN npm run build
+
+FROM --platform=$BUILDPLATFORM golang:1.27-alpine AS build
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN --mount=type=cache,target=/go/pkg/mod go mod download
+COPY . .
+COPY --from=web /web/dist ./web/dist
+ARG TARGETOS TARGETARCH
+ARG VERSION=dev
+RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
+    CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
+    go build -trimpath -ldflags="-s -w -X main.stamped=$VERSION" -o /out/bullship . \
+    && mkdir /out/data
+
+# static:nonroot has no shell and no package manager; the user is 65532.
+# Pinned by digest: update the tag and the digest together.
+FROM gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
+COPY --from=build /out/bullship /bullship
+# /data is the only path the server writes to. It is owned by the runtime user,
+# so a fresh volume mounted here is writable without an init step.
+COPY --from=build --chown=65532:65532 /out/data /data
+ENV BULLSHIP_DB=/data/bullship.db
+VOLUME /data
+EXPOSE 8080
+USER 65532:65532
+# For docker and compose. Kubernetes ignores this and uses its own probes.
+HEALTHCHECK --interval=10s --timeout=3s CMD ["/bullship", "healthcheck"]
+ENTRYPOINT ["/bullship"]

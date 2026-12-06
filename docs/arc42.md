@@ -2,7 +2,7 @@
 
 > Living document. Sections describe what **exists today** unless marked *(planned)*. Update a section in the same change that alters it. `TBD` means not decided yet — do not invent content.
 
-Requirements source: [`.claude/prds/bullship.prd.md`](../.claude/prds/bullship.prd.md). Implementation plans: `.claude/plans/`.
+Kubernetes rebuild, its decisions and its test results: [k8s-rebuild-plan.md](k8s-rebuild-plan.md). Operations: [operations.md](operations.md). The original PRD and plans are not in this repository.
 
 ---
 
@@ -43,8 +43,8 @@ Capabilities in scope for the MVP (see PRD for status):
 |---|---|
 | Stack | Go (backend), Svelte 5 + Vite + TypeScript (UI), SQLite (storage) |
 | SQLite driver | `modernc.org/sqlite` — pure Go, no CGO, easy cross-compilation |
-| Licensing | Fully open source; licence TBD (permissive vs copyleft) |
-| Deployment | Single self-hosted binary with the UI embedded |
+| Licensing | Apache-2.0 for the server, the chart and the SDKs (ADR 7) |
+| Deployment | Single self-hosted binary with the UI embedded; the supported install is the Helm chart, one pod |
 | Budget / team | Small project, minimal dependencies preferred |
 
 Convention: simplifications with a known ceiling are marked in code with a `ponytail:` comment naming the limit and the upgrade path.
@@ -70,11 +70,14 @@ Convention: simplifications with a known ceiling are marked in code with a `pony
 |---|---|---|
 | Management + evaluation API | HTTP/JSON under `/api/`; bearer-key authentication (`Authorization: Bearer <token>`); admin keys manage, server/client evaluate | Server and client keys are environment- and project-scoped |
 | Config and config stream | HTTP/JSON (`GET /api/environments/{env}/config`) & SSE (`.../config/stream`) | Server keys only; pushes `eval.Config` snapshot once on connect and after every change |
-| Live flag stream | SSE: `GET /api/environments/{env}/stream?context=<JSON>` (also accepts `?key=<token>`) | `event: flags` with the evaluated map on connect and after each change; `: ping` every 25 s; server/client keys |
-| Web UI | Static files served from `/` | Embedded in the binary (`go:embed web/dist`); login with admin token |
-| CORS | HTTP preflight (`OPTIONS`) & headers | Configured via `BULLSHIP_CORS_ORIGINS`; evaluate and stream routes only |
-| Storage | Local SQLite file | Path from `BULLSHIP_DB` (default `bullship.db`) |
-| Bootstrap / listen | TCP | `BULLSHIP_ADDR` (default `:8080`); bootstrap admin token from `BULLSHIP_ADMIN_TOKEN` or generated at startup |
+| Live flag stream | SSE: `GET /api/environments/{env}/stream`; the context is base64 JSON in the `Bullship-Context` header, or `?context=<JSON>` for `EventSource` | `event: flags` with the evaluated map on connect and after each change; `: ping` every 25 s; server/client keys; `?key=` takes client keys only |
+| Web UI | Static files served from `/` | Embedded in the binary (`go:embed all:web/dist`); login with admin token |
+| CORS | HTTP preflight (`OPTIONS`) & headers | Configured via `BULLSHIP_CORS_ORIGINS`; evaluate and stream routes only; allows `Authorization` and `Bullship-Context`, exposes `Retry-After` |
+| Storage | Local SQLite file | Path from `BULLSHIP_DB` (default `bullship.db`; `/data/bullship.db` in the image) |
+| Listen | TCP | `BULLSHIP_ADDR` (default `:8080`) for UI, API and the probes `/livez`, `/readyz`; `BULLSHIP_METRICS_ADDR` (off by default) for Prometheus `/metrics`, no authentication |
+| Admin credential | File or environment | `BULLSHIP_ADMIN_TOKEN_FILE` (a mounted Secret) or `BULLSHIP_ADMIN_TOKEN`; the server refuses to start without one, unless the database already has an active admin API key |
+| Static API keys | Files | `BULLSHIP_KEYS`: one key per line with the path of its token file; the chart builds it from `staticKeys` |
+| CLI | Subcommands of the binary | `version`, `healthcheck`, `backup`, `restore`; they work through `kubectl exec` on an image with no shell |
 ---
 
 ## 4. Solution Strategy
@@ -105,20 +108,23 @@ Convention: simplifications with a known ceiling are marked in code with a `pony
 ### 5.2 Level 2 — building blocks
 | Block | Location | Responsibility |
 |---|---|---|
-| Entry point | `main.go` | `main()`: read config, build the `App`, listen |
-| Config | `config.go` | `Config`, `configFromEnv` (`BULLSHIP_DB`, `BULLSHIP_ADDR`, `BULLSHIP_ADMIN_TOKEN`, `BULLSHIP_CORS_ORIGINS`) |
+| Entry point | `main.go` | `main()`: subcommands, JSON logs, Go memory limit from the cgroup, `serve` with graceful shutdown on SIGTERM |
+| Config | `config.go` | `Config`, `configFromEnv`: every `BULLSHIP_*` variable, checked at start |
+| Operations | `ops.go` | Probes, the hand-written Prometheus endpoint, the access log |
+| Backup and restore | `backup.go` | `backup` (`VACUUM INTO`), `stageRestore`, and `applyRestore` at the next start |
 | App | `app.go` | `App` wires DB, Store and Auth; `Handler()` registers routes and serves the embedded UI; `Close()` |
 | Database | `db.go` | `openDB`: pragmas, single connection, then `migrate` |
 | Migrations | `migrate.go` | `migrations` (step 0 = M1 schema + seed, step 1 = projects, step 2 = api_keys), `runMigrations` (`PRAGMA user_version`) |
 | Projects | `projects.go` | `Project`, Store methods (`Projects`, `PutProject`, `DeleteProject`) and `/api/projects` routes |
 | Errors and JSON helpers | `errors.go` | Sentinel errors (`ErrInvalid`, `ErrNotFound`, `ErrConflict`, `ErrUnauthorized`, `ErrForbidden`), `reply`, `decode`, `validKey` |
-| Store | `store.go` | In-memory definitions, environments, per-environment state and immutable `eval.Config` snapshots under `sync.RWMutex`; write-through to SQLite |
+| Store | `store.go` | In-memory definitions, environments, per-environment state and immutable `eval.Config` snapshots. Writers take `wmu` across the SQLite write; the `RWMutex` is held only for the in-memory swap, so a slow disk never blocks a read |
 | Flag and state routes | `api_flags.go`, `api_envs.go` | Flag definition, environment, per-environment state, evaluate and config routes |
 | Auth & API keys | `auth.go`, `apikeys.go` | `Auth`, in-memory hash lookup, `Require` middleware, bootstrap admin key, CORS middleware |
 | Live streams | `stream.go` | `Broker` (wake-up channels), `serveSSE`, `streamHandler` (flags stream) and `configStreamHandler` (config stream) |
 | Evaluation engine | `eval/` | `eval.Config`, `Flag`, `Rule`, `Condition` types and evaluation logic shared between server and SDKs |
-| Go SDK | `sdk/go/` | Package `bullship`: local evaluation via config stream and polling fallback |
+| Go SDK | `sdk/go/` | Package `bullship` (`github.com/bullship-industries/bullship/sdk/go`): local evaluation via config stream and polling fallback |
 | TypeScript SDK | `sdk/js/` | Package `@bullship/sdk`: remote evaluation over the flags stream |
+| Helm chart | `charts/bullship/` | StatefulSet with one replica and a PVC, Pod Security "restricted", optional Ingress, HTTPRoute, NetworkPolicy, ServiceMonitor |
 | Web UI | `web/src/` | Svelte 5 app: Flags, Projects, Environments and API keys pages are live; Login with admin token; Settings and Segments on mock data (`web/src/mock.ts`) |
 
 ### 5.3 Evaluation model
@@ -153,10 +159,15 @@ Roadmap beyond Unleash OSS (features Unleash reserves for Enterprise: streaming,
 Definitions (`PUT /api/flags/{key}`) and environments (`PUT /api/environments/{env}`) follow the same write order; redefining a flag or renaming an environment never touches state.
 
 ### 6.3 Startup
-`openDB`: open SQLite (WAL, `busy_timeout`, single connection), run pending migrations in one transaction (a database written by a newer binary is refused; an M1 database at `user_version` 0 is stamped as step 0 without re-running it). `newStore` loads flag definitions, projects, environments and state into memory, then the server starts listening.
+1. Read and check the configuration; a bad value stops the process with a message.
+2. Take an exclusive lock on `<db>.lock`, so a second server on the same file refuses to start.
+3. `applyRestore`: if `bullship restore` staged a file, swap it in; the old database stays as `<db>.before-restore`.
+4. `openDB`: open SQLite (WAL, `synchronous(FULL)`, `busy_timeout`, single connection), run pending migrations in one transaction (a database written by a newer binary is refused; an M1 database at `user_version` 0 is stamped as step 0 without re-running it).
+5. `newStore` loads flag definitions, projects, environments and state into memory; the static keys from `BULLSHIP_KEYS` load into the key map.
+6. The server listens. On SIGTERM it ends the streams, lets in-flight requests finish, and closes the database.
 
 ### 6.4 Live flag stream
-1. Client connects to `GET /api/environments/{env}/stream?context=<JSON object>`. A malformed or non-object context gives 400.
+1. Client connects to `GET /api/environments/{env}/stream` with the context as base64 JSON in the `Bullship-Context` header (the SDK; a URL ends up in proxy logs) or as `?context=<JSON object>` (`EventSource`). The header wins. A malformed or non-object context, or one over 8 KiB, gives 400. Above `BULLSHIP_MAX_STREAMS` open streams the server answers 503 with `Retry-After`.
 2. The handler subscribes to the environment on the `Broker` **before** taking the first snapshot, so a change landing in between is not lost; an unknown environment gives 404.
 3. It evaluates all flags from memory (read lock only, no SQLite) and sends `event: flags` / `data: {key: value, ...}`.
 4. Every successful Store write publishes after the in-memory update: state writes signal their environment; flag definition writes and deletes signal all environments; deleting an environment closes its subscriptions, which ends those streams.
@@ -164,8 +175,8 @@ Definitions (`PUT /api/flags/{key}`) and environments (`PUT /api/environments/{e
 6. A `: ping` comment is sent every 25 s to keep proxies from closing idle connections; `X-Accel-Buffering: no` disables nginx buffering. Disconnecting cancels the subscription.
 
 ### 6.5 Authenticating a request
-1. Token is extracted from `Authorization: Bearer <token>`, or `?key=<token>` for stream routes only. Missing token gives 401 (`ErrUnauthorized`).
-2. Hash token with SHA-256. If `BULLSHIP_ADMIN_TOKEN` is set, compare against its hash in constant time; on match, produce an admin principal.
+1. Token is extracted from `Authorization: Bearer <token>`, or `?key=<token>` on stream routes, which takes client keys only. Missing token gives 401 (`ErrUnauthorized`).
+2. Hash token with SHA-256 and compare against the admin token's hash in constant time; on match, produce an admin principal.
 3. Otherwise look up the hash in the in-memory active key map. Missing or revoked key gives 401. Active key updates `last_used_at` in memory.
 4. Route middleware `Require(types...)`: admin keys pass everything; server/client keys must match allowed types and their bound environment (otherwise 403 `ErrForbidden`).
 5. Principal is stored in the request context (`principalFrom`).
@@ -174,21 +185,31 @@ Definitions (`PUT /api/flags/{key}`) and environments (`PUT /api/environments/{e
 1. Backend Go SDK connects to `GET /api/environments/{env}/config/stream` with a server key.
 2. First snapshot arrives immediately as `event: config` with the full `eval.Config`, closing `Ready()`.
 3. Subsequent changes to flags in the environment push a new `config` event, evaluated locally without network latency.
-4. If the stream disconnects, the SDK falls back to polling `GET .../config` every 30 s while attempting to re-establish the stream.
+4. If the stream ends, the SDK keeps the last config and reconnects after a random wait (full jitter: 0 to 1 s, doubling to at most 30 s). An attempt that gets no config falls back to `GET .../config`. A stream that sends nothing for 50 s (two heartbeats) is replaced. The TypeScript SDK reconnects the same way.
 
 ---
 
 ## 7. Deployment View
 
+```
+                    ┌──────────── StatefulSet, 1 replica ────────────┐
+ UI / API  ──────▶  │ bullship  ──▶ /data/bullship.db (PVC, RWO)      │
+ apps (SDK) ─SSE─▶  │ in-memory snapshot serves every read           │
+                    └────────────────────────────────────────────────┘
+ apps keep the last config in memory while the pod restarts
+```
+
 | Aspect | Today |
 |---|---|
-| Artifact | One executable with the UI embedded; the UI must be built first (`cd web && npm run build`) because `web/dist` is embedded |
-| Runtime | One process, one SQLite file (+ WAL files) |
-| Config | Environment variables `BULLSHIP_DB`, `BULLSHIP_ADDR`, `BULLSHIP_ADMIN_TOKEN`, `BULLSHIP_CORS_ORIGINS` |
-| Scaling | Vertical only; a single instance owns the database |
-| Backup | Copy the SQLite file (use SQLite backup / checkpoint for consistency) |
+| Artifact | Image `ghcr.io/bullship-industries/bullship` (distroless `static:nonroot`, user 65532, linux/amd64 and linux/arm64) and chart `oci://ghcr.io/bullship-industries/charts/bullship`. `make build` builds the UI and the binary for local use |
+| Runtime | One pod, one SQLite file (+ WAL files) on a PVC at `/data`; read-only root filesystem, no capabilities |
+| Config | `BULLSHIP_*` environment variables (README); secrets arrive as files from Secrets |
+| Scaling | Vertical only; one pod owns the database. The chart has no replica count |
+| Backup | `bullship backup` through `kubectl exec`, or Litestream as a sidecar ([operations.md](operations.md)) |
+| Release | A `v*` tag runs `.github/workflows/release.yml`: two-platform image with SBOM and provenance attestations, chart pushed as an OCI artifact, both signed with keyless cosign |
+| CI | `.github/workflows/ci.yml` on each pull request: gofmt, vet, race tests, govulncheck, UI check, SDK tests, chart lint and kubeconform, the kind end-to-end test, DCO sign-off |
 
-TBD: container image, release pipeline, TLS termination guidance, high availability.
+TBD: TLS termination guidance (the chart leaves it to the Ingress or Gateway).
 
 ---
 
@@ -197,15 +218,18 @@ TBD: container image, release pipeline, TLS termination guidance, high availabil
 | Concept | Current approach |
 |---|---|
 | Persistence | SQLite; tables `flags` (definition), `projects`, `environments`, `flag_env` (per-environment state); rules stored as JSON text. `projects(key, name, description)` and `flags.project` (`NOT NULL DEFAULT 'default'`). Schema changes are appended steps of `migrations` (`migrate.go`); `PRAGMA user_version` records how many ran. Step 0 creates the M1 tables and seeds `production` once (while `environments` is empty), copying pre-environment flag state into it; step 1 adds projects; step 2 adds `api_keys` (`id`, `name`, `type`, `env`, `projects`, `prefix`, `hash` unique, `created_at`, `last_used_at`, `revoked_at`). Legacy `flags.enabled/def/rules` columns stay but are never read after the seed |
-| Concurrency | Many readers, writes serialised: `RWMutex` plus a single DB connection |
+| Concurrency | Many readers, writes serialised: writer mutex `wmu` across the SQLite write, `RWMutex` only for the in-memory swap, single DB connection |
+| Durability | WAL with `synchronous(FULL)`: an acknowledged write survives a power loss of the node |
 | Error handling | Sentinel errors (`ErrInvalid`, `ErrNotFound`, `ErrConflict`) wrapped with detail; `reply` maps them to 400/404/409, everything else to 500, as plain text |
-| Security | Bearer tokens for API keys (`bs_<type>_<26 base32>`); only SHA-256 hash is stored. Management routes require admin key; server/client keys are environment- and project-scoped. `?key=` only on stream routes. CORS allow-list via `BULLSHIP_CORS_ORIGINS`. Request bodies capped at 1 MiB. |
-| Logging | Standard `log` package; startup message only |
+| Security | Bearer tokens for API keys (`bs_<type>_<26 base32>`); only SHA-256 hash is stored. Management routes require admin key; server/client keys are environment- and project-scoped. `?key=` only on stream routes and only for client keys. Static keys come from Secret files and cannot be revoked in the UI. CORS allow-list via `BULLSHIP_CORS_ORIGINS`. Request bodies capped at 1 MiB, request headers at 32 KiB, stream context at 8 KiB, open streams at `BULLSHIP_MAX_STREAMS`. The admin token is never generated or logged. |
+| Logging | `log/slog` JSON on stdout; one access-log line per request (probes excluded) |
+| Observability | `/livez`, `/readyz`; Prometheus text on `BULLSHIP_METRICS_ADDR`: `bullship_build_info`, `bullship_http_requests_total`, `bullship_stream_clients`, `bullship_stream_clients_max` |
+| Configuration | Environment variables only, checked at start; `_FILE` variant for the admin token |
 | Testing | Plain `testing`; table-driven tests for evaluation (`eval_test.go`); store and API tests use `helpers_test.go` (`newTestApp`, `do`, `put`) against a temp-dir SQLite and `httptest` |
 | Simplifications | Marked in code with `ponytail:` comments (ceiling plus upgrade path) |
 | UI | Svelte 5 runes; generic table renderer; static assets embedded |
 
-TBD: configuration management, observability (metrics/health), API versioning, audit event format.
+TBD: API versioning, audit event format.
 
 ---
 
@@ -221,7 +245,7 @@ Lightweight ADR log. Add a row (or split into `docs/adr/`) when a decision is ma
 | 4 | Flag values are arbitrary JSON | Accepted | Covers toggles, config and variants uniformly |
 | 5 | Flag definitions global, state per environment | Accepted | Same flag, independent rollout per environment |
 | 6 | Environment in the URL path | Accepted | Explicit, cache-friendly, easy for SDKs |
-| 7 | Licence | Open | Permissive vs copyleft TBD |
+| 7 | Licence: Apache-2.0 for server, chart and SDKs | Accepted | Companies that ban AGPL can adopt it, and a chart meant to be embedded in other charts lives on adoption |
 | 8 | OpenFeature compatibility for SDKs | Open | TBD |
 | 9 | Sentinel errors map to HTTP status in one place (`reply`) | Accepted | `ErrInvalid`/`ErrNotFound`/`ErrConflict` give 400/404/409, anything else 500; handlers stay thin |
 | 10 | Schema changes via ordered migrations + `PRAGMA user_version` | Accepted | All pending steps run in one transaction at startup; a database newer than the binary is refused; existing steps are never edited |
@@ -229,7 +253,17 @@ Lightweight ADR log. Add a row (or split into `docs/adr/`) when a decision is ma
 | 12 | Shared `eval` package with immutable `eval.Config` snapshots | Accepted | Server evaluation, config distribution and Go SDK evaluate through identical code and produce identical results |
 | 13 | In-memory SHA-256 hash lookup for active API keys | Accepted | Evaluate and stream paths never touch disk for authentication |
 | 14 | TypeScript SDK uses standard `fetch` with ReadableStream rather than `EventSource` | Accepted | Runs uniformly in browser and Node 20+ environments without third-party EventSource polyfills |
-| 15 | Go SDK lives in same Go module (`sdk/go`) initially | Accepted | Simplifies mono-repo development during early milestones; ADR 8 (OpenFeature) remains open |
+| 15 | Go SDK lives in same Go module (`sdk/go`) initially | Accepted | Simplifies mono-repo development during early milestones; ADR 8 (OpenFeature) remains open. The module path is `github.com/bullship-industries/bullship` |
+| 16 | One replica, on purpose; a StatefulSet, not a Deployment | Accepted | SQLite has one writer and each process keeps its own copy in memory. A StatefulSet never runs two pods with one identity, and its PVC survives `helm uninstall` |
+| 17 | Keep SQLite on Kubernetes | Accepted | A PVC with `ReadWriteOnce`, `synchronous(FULL)` and a file lock are enough for one pod; an external database would break "one binary, one file" |
+| 18 | Reliability comes from the clients, not from server replicas | Accepted | SDKs keep the last flags, reconnect with jittered backoff, and applications gate readiness on the first config. An outage means "no changes", never "wrong values" |
+| 19 | Evaluation never waits on disk | Accepted | A separate writer mutex holds SQLite writes; the read lock covers only the in-memory swap |
+| 20 | Secrets arrive as files; the chart never generates one | Accepted | A file does not show in `/proc/<pid>/environ`; `auth.existingSecret` keeps the token out of Helm values and history |
+| 21 | Standard library only for operations | Accepted | `log/slog`, `signal.NotifyContext`, `http.ResponseController`, a hand-written Prometheus endpoint: no new dependency |
+| 22 | Migrations run at start, no Helm hook Jobs | Accepted | One pod and one transaction per start; a hook would need the volume the pod holds |
+| 23 | Backup and restore are subcommands; restore is staged and applied at the next start | Accepted | The image has no shell, and the server holds the data in memory, so the file cannot change under it |
+| 24 | API keys can come from Secrets (`staticKeys`) | Accepted | An application chart and Bullship share one Secret, so an install needs no click in the UI |
+| 25 | The stream context travels in the `Bullship-Context` header | Accepted | A URL, with the user attributes in it, ends up in proxy and ingress logs |
 
 ---
 
@@ -260,7 +294,7 @@ Targets marked TBD need load testing once SDKs exist.
 |---|---|---|
 | Open write API | Resolved (M2) | All `/api/` endpoints require API keys; server/client keys scoped to environments/projects |
 | Dataset must fit in RAM | Debt | Fine for thousands of flags; add paging/LRU if needed |
-| Single instance, single writer | Risk | No HA; revisit if demanded (e.g. replication, litestream) |
+| Single instance, single writer | Risk | No HA by design (ADR 16, 18). Writes stop while the pod restarts; SDKs keep their flags. Litestream gives continuous backup ([operations.md](operations.md)) |
 | UI on mock data | Debt | Replaced page by page as milestones land |
 | MVP scope very broad | Risk | Order milestones, define out-of-scope list (see PRD open questions) |
 | Problem validation | Risk | PRD evidence is an assumption so far |

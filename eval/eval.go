@@ -2,6 +2,7 @@ package eval
 
 import (
 	"encoding/json"
+	"reflect"
 	"strconv"
 	"strings"
 )
@@ -30,15 +31,16 @@ func (c Condition) match(ctx map[string]any) bool {
 	if !ok {
 		return false
 	}
+	// reflect.DeepEqual, not ==: comparing two JSON arrays or objects with == panics.
 	switch c.Op {
 	case "eq":
-		return got == c.Value
+		return reflect.DeepEqual(got, c.Value)
 	case "neq":
-		return got != c.Value
+		return !reflect.DeepEqual(got, c.Value)
 	case "in":
 		list, _ := c.Value.([]any)
 		for _, v := range list {
-			if v == got {
+			if reflect.DeepEqual(v, got) {
 				return true
 			}
 		}

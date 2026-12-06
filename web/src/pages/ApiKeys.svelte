@@ -141,9 +141,12 @@
             {:else}
               <span class="badge on">Active</span>
             {/if}
+            {#if k.static}
+              <span class="badge" title="From BULLSHIP_KEYS. Remove it there and restart the server to revoke it.">Static</span>
+            {/if}
           </td>
           <td>
-            {#if !k.revoked_at}
+            {#if !k.revoked_at && !k.static}
               <button onclick={() => revoke(k.id)}>Revoke</button>
             {/if}
           </td>

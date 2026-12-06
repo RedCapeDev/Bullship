@@ -57,8 +57,8 @@ func (s *Store) PutProject(ctx context.Context, p Project) error {
 	if p.Name == "" {
 		p.Name = p.Key
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.wmu.Lock()
+	defer s.wmu.Unlock()
 	err := s.tx(ctx, func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(ctx, `INSERT INTO projects(key,name,description) VALUES(?,?,?)
 			ON CONFLICT(key) DO UPDATE SET name=excluded.name, description=excluded.description`, p.Key, p.Name, p.Description)
@@ -67,7 +67,9 @@ func (s *Store) PutProject(ctx context.Context, p Project) error {
 	if err != nil {
 		return err
 	}
+	s.mu.Lock()
 	s.projects[p.Key] = p
+	s.mu.Unlock()
 	return nil
 }
 
@@ -76,8 +78,8 @@ func (s *Store) DeleteProject(ctx context.Context, key string) error {
 	if !validKey(key) {
 		return fmt.Errorf("%w: project key %q", ErrInvalid, key)
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.wmu.Lock()
+	defer s.wmu.Unlock()
 	if _, ok := s.projects[key]; !ok {
 		return fmt.Errorf("%w: project %s", ErrNotFound, key)
 	}
@@ -96,7 +98,9 @@ func (s *Store) DeleteProject(ctx context.Context, key string) error {
 	if err != nil {
 		return err
 	}
+	s.mu.Lock()
 	delete(s.projects, key)
+	s.mu.Unlock()
 	return nil
 }
 

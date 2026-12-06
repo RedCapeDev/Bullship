@@ -46,12 +46,17 @@ func rawReq(t *testing.T, srv *httptest.Server, method, path, token string, hdr 
 	return res
 }
 
-func openSSE(t *testing.T, srv *httptest.Server, path string) (*bufio.Reader, context.CancelFunc) {
+// openSSE opens a stream. bearer is an optional token for the Authorization header;
+// without it the token must be a client key in ?key=.
+func openSSE(t *testing.T, srv *httptest.Server, path string, bearer ...string) (*bufio.Reader, context.CancelFunc) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	req, err := http.NewRequestWithContext(ctx, "GET", srv.URL+path, nil)
 	if err != nil {
 		t.Fatal(err)
+	}
+	for _, tk := range bearer {
+		req.Header.Set("Authorization", "Bearer "+tk)
 	}
 	res, err := srv.Client().Do(req)
 	if err != nil {

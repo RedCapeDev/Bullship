@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -12,12 +13,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bullship/bullship/eval"
+	"github.com/bullship-industries/bullship/eval"
 )
 
 func TestBrokerCoalesces(t *testing.T) {
 	b := newBroker()
-	ch, cancel := b.Subscribe("production")
+	ch, cancel, _ := b.Subscribe("production")
 	defer cancel()
 	b.Publish("production")
 	b.Publish("production")
@@ -29,9 +30,9 @@ func TestBrokerCoalesces(t *testing.T) {
 
 func TestBrokerIsolatesEnvs(t *testing.T) {
 	b := newBroker()
-	prod, c1 := b.Subscribe("production")
+	prod, c1, _ := b.Subscribe("production")
 	defer c1()
-	stg, c2 := b.Subscribe("staging")
+	stg, c2, _ := b.Subscribe("staging")
 	defer c2()
 	b.Publish("staging")
 	if len(prod) != 0 || len(stg) != 1 {
@@ -45,7 +46,7 @@ func TestBrokerIsolatesEnvs(t *testing.T) {
 
 func TestBrokerCancelAndClose(t *testing.T) {
 	b := newBroker()
-	ch, cancel := b.Subscribe("staging")
+	ch, cancel, _ := b.Subscribe("staging")
 	b.CloseEnv("staging")
 	if _, ok := <-ch; ok {
 		t.Fatal("channel not closed by CloseEnv")
@@ -55,7 +56,7 @@ func TestBrokerCancelAndClose(t *testing.T) {
 	if n := b.Len("staging"); n != 0 {
 		t.Fatalf("Len = %d, want 0", n)
 	}
-	_, cancel2 := b.Subscribe("staging")
+	_, cancel2, _ := b.Subscribe("staging")
 	cancel2()
 	b.Publish("staging") // no subscribers: must not panic
 	if n := b.Len("staging"); n != 0 {
@@ -66,10 +67,10 @@ func TestBrokerCancelAndClose(t *testing.T) {
 func TestStorePublishesOnWrites(t *testing.T) {
 	app, srv := newTestApp(t)
 	st := app.store
-	prod, c1 := st.broker.Subscribe("production")
+	prod, c1, _ := st.broker.Subscribe("production")
 	defer c1()
 	put(t, srv, "/api/environments/staging", `{"name":"Staging"}`)
-	stg, c2 := st.broker.Subscribe("staging")
+	stg, c2, _ := st.broker.Subscribe("staging")
 	defer c2()
 	if len(prod) != 0 || len(stg) != 0 {
 		t.Fatal("PutEnv must not publish")
@@ -110,7 +111,7 @@ func TestStorePublishesOnWrites(t *testing.T) {
 
 func TestStoreFailedWritePublishesNothing(t *testing.T) {
 	app, srv := newTestApp(t)
-	ch, cancel := app.store.broker.Subscribe("production")
+	ch, cancel, _ := app.store.broker.Subscribe("production")
 	defer cancel()
 	if code, _ := do(t, srv, "PUT", "/api/environments/production/flags/missing", `{"enabled":true,"default":true}`); code/100 == 2 {
 		t.Fatalf("state write for unknown flag succeeded: %d", code)
@@ -209,6 +210,40 @@ func TestStreamSendsSnapshotThenUpdate(t *testing.T) {
 		`{"enabled":true,"default":false,"rules":[{"conditions":[{"attr":"country","op":"in","value":["PL"]}],"value":true}]}`)
 	if _, data, _ := readEvent(t, r); data != `{"f":true}` {
 		t.Fatalf("update %q", data)
+	}
+}
+
+// The SDKs send the context in a header, so user attributes stay out of URL logs.
+func TestStreamContextFromHeader(t *testing.T) {
+	_, srv := newTestApp(t)
+	put(t, srv, "/api/flags/f", `{"description":"x"}`)
+	put(t, srv, "/api/environments/production/flags/f",
+		`{"enabled":true,"default":false,"rules":[{"conditions":[{"attr":"country","op":"in","value":["PL"]}],"value":true}]}`)
+	hdr := map[string]string{"Bullship-Context": base64.StdEncoding.EncodeToString([]byte(`{"country":"PL"}`))}
+	// The header wins over a context in the query.
+	res := rawReq(t, srv, "GET", "/api/environments/production/stream?context="+url.QueryEscape(`{"country":"DE"}`), testAdminToken, hdr)
+	defer res.Body.Close()
+	if ev, data, _ := readEvent(t, bufio.NewReader(res.Body)); ev != "flags" || data != `{"f":true}` {
+		t.Fatalf("%q %q", ev, data)
+	}
+	bad := rawReq(t, srv, "GET", "/api/environments/production/stream", testAdminToken, map[string]string{"Bullship-Context": "{not base64}"})
+	bad.Body.Close()
+	if bad.StatusCode != 400 {
+		t.Fatalf("a header that is not base64: %d", bad.StatusCode)
+	}
+	// The size limit applies to the decoded context.
+	big := base64.StdEncoding.EncodeToString([]byte(`{"a":"` + strings.Repeat("x", maxStreamContext) + `"}`))
+	tooBig := rawReq(t, srv, "GET", "/api/environments/production/stream", testAdminToken, map[string]string{"Bullship-Context": big})
+	tooBig.Body.Close()
+	if tooBig.StatusCode != 400 {
+		t.Fatalf("a context over the limit: %d", tooBig.StatusCode)
+	}
+	// A header over the limit is fine when its decoded context is not.
+	fits := base64.StdEncoding.EncodeToString([]byte(`{"a":"` + strings.Repeat("x", maxStreamContext*7/8) + `"}`))
+	ok := rawReq(t, srv, "GET", "/api/environments/production/stream", testAdminToken, map[string]string{"Bullship-Context": fits})
+	ok.Body.Close()
+	if len(fits) <= maxStreamContext || ok.StatusCode != 200 {
+		t.Fatalf("a context under the limit, header %d bytes: %d", len(fits), ok.StatusCode)
 	}
 }
 
@@ -383,7 +418,7 @@ func TestConfigStreamSnapshotThenUpdate(t *testing.T) {
 	_, srv := newTestApp(t)
 	put(t, srv, "/api/flags/f", `{"description":"x"}`)
 	server := mkKey(t, srv, `{"name":"s","type":"server","env":"production"}`)
-	r, cancel := openSSE(t, srv, "/api/environments/production/config/stream?key="+server)
+	r, cancel := openSSE(t, srv, "/api/environments/production/config/stream", server)
 	defer cancel()
 	ev, data, err := readEvent(t, r)
 	if err != nil || ev != "config" {

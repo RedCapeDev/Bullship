@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bullship/bullship/eval"
+	"github.com/bullship-industries/bullship/eval"
 )
 
 func cfgWith(version int64, enabled bool) *eval.Config {
@@ -50,16 +50,17 @@ func cfgAgeRule(version int64) *eval.Config {
 }
 
 type fakeServer struct {
-	t           *testing.T
-	srv         *httptest.Server
-	mu          sync.Mutex
-	cfg         *eval.Config
-	dropStream  bool
-	holdStream  chan struct{}
-	configHits  atomic.Int64
-	updates     chan struct{}
-	streamDone  chan struct{}
-	key         string
+	t          *testing.T
+	srv        *httptest.Server
+	mu         sync.Mutex
+	cfg        *eval.Config
+	dropStream bool
+	holdStream chan struct{}
+	configHits atomic.Int64
+	streamHits atomic.Int64
+	updates    chan struct{}
+	streamDone chan struct{}
+	key        string
 }
 
 func newFakeServer(t *testing.T, cfg *eval.Config) *fakeServer {
@@ -101,6 +102,7 @@ func (f *fakeServer) handle(w http.ResponseWriter, r *http.Request) {
 	}
 	switch {
 	case r.URL.Path == "/api/environments/production/config/stream":
+		f.streamHits.Add(1)
 		if f.dropStream {
 			http.Error(w, "stream unavailable", http.StatusInternalServerError)
 			return
@@ -157,7 +159,12 @@ func TestBeforeReadyReturnsNotReady(t *testing.T) {
 	f := newFakeServer(t, cfgWith(1, true))
 	f.holdStream = make(chan struct{})
 	errs := make(chan error, 16)
-	c, err := New(context.Background(), Options{URL: f.srv.URL, Key: "k", Env: "production", PollInterval: 10 * time.Millisecond, OnError: func(e error) { select { case errs <- e: default: } }})
+	c, err := New(context.Background(), Options{URL: f.srv.URL, Key: "k", Env: "production", PollInterval: 10 * time.Millisecond, OnError: func(e error) {
+		select {
+		case errs <- e:
+		default:
+		}
+	}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -219,6 +226,67 @@ func TestFallsBackToPolling(t *testing.T) {
 	t.Fatalf("polling fallback failed after %d hits", f.configHits.Load())
 }
 
+// The fake stream sends one config and then nothing, not even a heartbeat. The
+// client must give up on it and open a new one.
+func TestQuietStreamIsReplaced(t *testing.T) {
+	old := staleAfter
+	staleAfter = 100 * time.Millisecond
+	t.Cleanup(func() { staleAfter = old })
+	f := newFakeServer(t, cfgWith(1, true))
+	errs := make(chan error, 16)
+	c, err := New(context.Background(), Options{URL: f.srv.URL, Key: "k", Env: "production", PollInterval: 10 * time.Millisecond, OnError: func(e error) {
+		select {
+		case errs <- e:
+		default:
+		}
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	waitReady(t, c)
+	select {
+	case e := <-errs:
+		if !strings.Contains(e.Error(), "sent nothing") {
+			t.Fatalf("error = %v", e)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("a quiet stream was kept")
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for f.streamHits.Load() < 2 {
+		if time.Now().After(deadline) {
+			t.Fatal("no new stream after a quiet one")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func TestBackoffIsRandomAndCapped(t *testing.T) {
+	seen := map[time.Duration]bool{}
+	long := false
+	for range 100 {
+		d := backoff(0, 30*time.Second)
+		if d < 0 || d >= time.Second {
+			t.Fatalf("attempt 0 waits %v", d)
+		}
+		seen[d] = true
+		if d := backoff(40, 30*time.Second); d < 0 || d >= 30*time.Second {
+			t.Fatalf("attempt 40 waits %v, over the limit", d)
+		}
+		if d := backoff(3, 10*time.Millisecond); d >= 10*time.Millisecond {
+			t.Fatalf("a limit under 1 s is not kept: %v", d)
+		}
+		long = long || backoff(4, 30*time.Second) > time.Second
+	}
+	if len(seen) < 50 {
+		t.Fatalf("%d different waits in 100: not random", len(seen))
+	}
+	if !long {
+		t.Fatal("the limit does not grow: attempt 4 never waited more than 1 s")
+	}
+}
+
 func TestUnknownFlag(t *testing.T) {
 	f := newFakeServer(t, cfgWith(1, true))
 	c, err := New(context.Background(), Options{URL: f.srv.URL, Key: "k", Env: "production", PollInterval: 10 * time.Millisecond})
@@ -252,7 +320,12 @@ func TestBoolNormalizesContext(t *testing.T) {
 func TestBadKeyReportsError(t *testing.T) {
 	f := newFakeServer(t, cfgWith(1, true))
 	errs := make(chan error, 16)
-	c, err := New(context.Background(), Options{URL: f.srv.URL, Key: "wrong", Env: "production", PollInterval: 10 * time.Millisecond, OnError: func(e error) { select { case errs <- e: default: } }})
+	c, err := New(context.Background(), Options{URL: f.srv.URL, Key: "wrong", Env: "production", PollInterval: 10 * time.Millisecond, OnError: func(e error) {
+		select {
+		case errs <- e:
+		default:
+		}
+	}})
 	if err != nil {
 		t.Fatal(err)
 	}

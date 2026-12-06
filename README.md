@@ -1,0 +1,195 @@
+# Bullship
+
+A light, self-hosted feature flag service, made to run from a Helm chart on
+Kubernetes.
+
+- **Flags, environments, projects and targeting rules**, edited in a web UI or
+  through the API.
+- **Two SDKs.** The Go SDK gets the full config and evaluates flags in your
+  process. The TypeScript SDK (browsers and Node) gets the evaluated flags for
+  one user. Both get each change at once, over a stream (server-sent events).
+- **One binary, one SQLite file.** No database server, no cache, no queue. The
+  image is about 25 MB and runs as a non-root user with a read-only root
+  filesystem.
+- **Kubernetes-native.** The chart passes Pod Security "restricted", needs no
+  CRDs and no cluster-scoped objects, works as a subchart, and takes API keys
+  from Secrets, so an install needs no click in the UI.
+
+## Install on Kubernetes
+
+```bash
+kubectl create secret generic bullship-admin --from-literal=admin-token=$(openssl rand -hex 32)
+```
+
+```bash
+helm install bullship oci://ghcr.io/bullship-industries/charts/bullship --version 0.1.0 --set auth.existingSecret=bullship-admin
+```
+
+The output tells you how to open the UI and get the admin token. Every value is
+described in [`charts/bullship/values.yaml`](charts/bullship/values.yaml).
+Backups, restores, upgrades and API keys from Secrets are in
+[`docs/operations.md`](docs/operations.md).
+
+## Run with Docker
+
+```bash
+openssl rand -hex 32 > admin-token
+```
+
+```bash
+docker run --rm -p 127.0.0.1:8080:8080 -v bullship-data:/data \
+  -v "$PWD/admin-token:/run/secrets/admin-token:ro" \
+  -e BULLSHIP_ADMIN_TOKEN_FILE=/run/secrets/admin-token \
+  ghcr.io/bullship-industries/bullship:0.1.0
+```
+
+Open http://localhost:8080 and sign in with the token in `admin-token`.
+
+## Configuration
+
+The server reads environment variables only. A value it cannot use stops it at
+start, with a message that says why.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `BULLSHIP_ADMIN_TOKEN_FILE` | | File with the admin token, 16 characters or more. Required, or `BULLSHIP_ADMIN_TOKEN`, unless the database already has an active admin API key. |
+| `BULLSHIP_ADMIN_TOKEN` | | The admin token itself. Use the file in production: a variable shows in the process environment. |
+| `BULLSHIP_DB` | `bullship.db` (`/data/bullship.db` in the image) | The SQLite database. |
+| `BULLSHIP_ADDR` | `:8080` | Address for the UI, the API and the probes `/livez` and `/readyz`. |
+| `BULLSHIP_METRICS_ADDR` | off | Address for Prometheus metrics at `/metrics`, for example `:9090`. It has no authentication. |
+| `BULLSHIP_LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error`. Logs are JSON on stdout. |
+| `BULLSHIP_MAX_STREAMS` | no cap (1000 in the chart) | Open streams allowed at one time. Above it, the server answers 503 with `Retry-After`. |
+| `BULLSHIP_CORS_ORIGINS` | none | Comma-separated origins that may call the SDK routes from a browser. |
+| `BULLSHIP_KEYS` | none | API keys from files, one per line: `<name> <server\|client> <env> <token file> [projects]`. The chart writes it from `staticKeys`. |
+
+The Go runtime memory limit is set to 80 % of the container memory limit, unless
+`GOMEMLIMIT` is set.
+
+## Use the SDKs
+
+Go (evaluates in your process from the last config it received):
+
+```go
+import bullship "github.com/bullship-industries/bullship/sdk/go"
+
+client, err := bullship.New(ctx, bullship.Options{
+	URL: "http://bullship.flags.svc",
+	Key: os.Getenv("BULLSHIP_API_KEY"), // a server key
+	Env: "production",
+})
+if err != nil {
+	return err
+}
+defer client.Close()
+
+if client.Bool("new-checkout", map[string]any{"country": "PL"}, false) {
+	// ...
+}
+```
+
+TypeScript (the evaluated flags for one user):
+
+```ts
+import { BullshipClient } from '@bullship/sdk'
+
+const flags = new BullshipClient({ url, key: clientKey, env: 'production', context: { userId: '42' } })
+await flags.ready({ timeoutMs: 3000 })
+if (flags.isEnabled('new-checkout')) {
+  // ...
+}
+```
+
+The TypeScript SDK is in [`sdk/js`](sdk/js). It is not on npm yet.
+
+## How it works
+
+One pod keeps all flags in memory and serves every read from there. A change is
+written to SQLite on the volume first, then goes out to the SDKs over their
+streams. There is one pod on purpose: SQLite has one writer, and two pods would
+each keep their own copy.
+
+So an outage of Bullship means that nobody can change flags. It does not mean
+that flags evaluate wrongly: the SDKs keep the flags they have. The next
+section says how to make sure of that.
+
+## Run it safely
+
+Bullship runs as one pod. An upgrade or a node drain stops it for a few seconds.
+The SDKs make this safe:
+
+- An SDK keeps the last flags it received and uses them while the server is down.
+- It reconnects after a random wait. The first wait is below 1 s, and the limit
+  doubles after each failed attempt, up to 30 s. A restart therefore does not
+  bring all clients back at the same moment. (The TypeScript SDK also waits for
+  a `Retry-After` it gets, up to the same limit.)
+- It replaces a stream that sends nothing for 50 s (two server heartbeats), for
+  example after a NAT or a proxy dropped the connection without a reset.
+
+Follow two rules in your application.
+
+### 1. Gate readiness on the first config
+
+A pod that takes traffic before it has the flags uses the defaults in your code.
+Make the readiness probe wait for the SDK.
+
+Go:
+
+```go
+http.HandleFunc("/readyz", func(w http.ResponseWriter, r *http.Request) {
+	select {
+	case <-client.Ready():
+		w.WriteHeader(http.StatusOK)
+	default:
+		http.Error(w, "flags not loaded", http.StatusServiceUnavailable)
+	}
+})
+```
+
+TypeScript:
+
+```ts
+let flagsLoaded = false
+flags.ready().then(() => (flagsLoaded = true), (e) => console.error(e)) // rejects on 401 or 403
+app.get('/readyz', (_req, res) => res.sendStatus(flagsLoaded ? 200 : 503))
+```
+
+A pod that is already running keeps its flags while Bullship is down. Only new
+pods wait. If Bullship is down during a rollout of your application, the rollout
+waits too, and the old pods keep serving with their flags.
+
+Where nothing can wait, such as a script or a browser page, use
+`await flags.ready({ timeoutMs: 3000 })` and continue with the defaults after a
+timeout. The client keeps trying after the timeout.
+
+### 2. Make both defaults the safe state
+
+A flag has two defaults:
+
+| Default | Where you set it | When it applies |
+|---|---|---|
+| In code | `client.Bool(key, ctx, def)`, `getValue(key, fallback)`; `isEnabled` gives `false` | before the first config, and for a flag that does not exist |
+| On the server | the flag's default value in the UI | when the flag is disabled, and when no rule matches |
+
+Set both to the value that is safe when nobody has decided anything: the old code
+path, the feature off. Then a new pod, a deleted flag and a disabled flag all fall
+back to the same safe behaviour.
+
+### Wrong key or environment
+
+- A 401 or 403 does not go away on its own. The TypeScript SDK stops and
+  `ready()` rejects. The Go SDK keeps trying and reports each failure to
+  `Options.OnError`: log it.
+- A 404 (the environment does not exist yet) and a 5xx are retried.
+- A server that has no free stream answers 503 with `Retry-After`. The TypeScript
+  SDK waits that long before it tries again. The Go SDK reads the config with
+  plain requests until it gets a stream.
+
+## More
+
+- [Operations](docs/operations.md): back up, restore, upgrade, roll back, API keys from Secrets, Litestream.
+- [Architecture](docs/arc42.md).
+- [Contributing](CONTRIBUTING.md) and [security reports](SECURITY.md).
+
+## License
+
+[Apache-2.0](LICENSE).

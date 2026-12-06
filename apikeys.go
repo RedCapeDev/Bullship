@@ -8,8 +8,10 @@ import (
 	"encoding/base32"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
-	"log"
+	"log/slog"
+	"os"
 	"sort"
 	"strings"
 	"sync"
@@ -37,6 +39,7 @@ type APIKey struct {
 	CreatedAt  time.Time  `json:"created_at"`
 	LastUsedAt *time.Time `json:"last_used_at"`
 	RevokedAt  *time.Time `json:"revoked_at"`
+	Static     bool       `json:"static"` // from BULLSHIP_KEYS: no database row, cannot be revoked here
 }
 
 type keyEntry struct {
@@ -48,15 +51,15 @@ type keyEntry struct {
 
 // Auth holds the in-memory API-key map and the optional BULLSHIP_ADMIN_TOKEN hash.
 type Auth struct {
-	db        *sql.DB
-	mu        sync.RWMutex
-	byID      map[string]*keyEntry
-	byHash    map[string]*keyEntry
-	adminHash [32]byte
+	db         *sql.DB
+	mu         sync.RWMutex
+	byID       map[string]*keyEntry
+	byHash     map[string]*keyEntry
+	adminHash  [32]byte
 	adminToken string
-	ticker    *time.Ticker
-	stop      chan struct{}
-	done      chan struct{}
+	ticker     *time.Ticker
+	stop       chan struct{}
+	done       chan struct{}
 }
 
 func newAuth(db *sql.DB, adminToken string) (*Auth, error) {
@@ -109,17 +112,99 @@ func newAuth(db *sql.DB, adminToken string) (*Auth, error) {
 		return nil, err
 	}
 
+	// No generated token: it would have to be printed, and pod logs are not a secret store.
 	if adminToken == "" && !a.hasActiveAdmin() {
-		_, token, err := a.CreateKey(context.Background(), "bootstrap admin", KeyAdmin, "", nil)
-		if err != nil {
-			return nil, err
-		}
-		log.Printf("bootstrap admin token created: %s", token)
+		return nil, errors.New("no admin credential: set BULLSHIP_ADMIN_TOKEN_FILE or BULLSHIP_ADMIN_TOKEN (generate one with: openssl rand -hex 32)")
 	}
 
 	a.ticker = time.NewTicker(60 * time.Second)
 	go a.flushLoop()
 	return a, nil
+}
+
+// loadStatic adds the keys that spec (BULLSHIP_KEYS) lists, one key per line:
+//
+//	<name> <server|client> <environment> <token file> [<project>,<project>...]
+//
+// Blank lines and lines that start with # are skipped. Each token comes from a file,
+// so it can be mounted from a Secret and never shows in the pod spec. The application
+// can read its token from the same Secret, so an install needs no step in the UI.
+// Static keys have no database row. They cannot be revoked through the API, and the
+// server reads them only at start.
+// ponytail: server and client keys only; the admin token covers admin access.
+func (a *Auth) loadStatic(spec string) error {
+	now := time.Now()
+	for i, line := range strings.Split(spec, "\n") {
+		f := strings.Fields(line)
+		if len(f) == 0 || strings.HasPrefix(f[0], "#") {
+			continue
+		}
+		bad := func(format string, v ...any) error {
+			return fmt.Errorf("BULLSHIP_KEYS line %d: %s", i+1, fmt.Sprintf(format, v...))
+		}
+		if len(f) != 4 && len(f) != 5 {
+			return bad("want <name> <server|client> <environment> <token file> [<project>,<project>...]")
+		}
+		name, typ, env, file := f[0], KeyType(f[1]), f[2], f[3]
+		if !validKey(name) {
+			return bad("name %q: use a-z, 0-9, '.', '_' and '-'", name)
+		}
+		if typ != KeyServer && typ != KeyClient {
+			return bad("type %q: must be server or client", typ)
+		}
+		if !validKey(env) {
+			return bad("environment %q", env)
+		}
+		projects := []string{"*"}
+		if len(f) == 5 {
+			projects = strings.Split(f[4], ",")
+			for _, p := range projects {
+				if p != "*" && !validKey(p) {
+					return bad("project %q", p)
+				}
+			}
+		}
+		raw, err := os.ReadFile(file)
+		if err != nil {
+			return bad("%v", err)
+		}
+		token := strings.TrimSpace(string(raw))
+		if len(token) < minToken {
+			return bad("the token in %s is shorter than %d characters; generate one with: openssl rand -hex 32", file, minToken)
+		}
+		sum := sha256.Sum256([]byte(token))
+		if a.adminToken != "" && sum == a.adminHash {
+			return bad("the token in %s is the admin token", file)
+		}
+		hash := hex.EncodeToString(sum[:])
+
+		// A missing environment is a warning, not an error: the server must start, so
+		// that someone can create the environment in the UI.
+		var n int
+		if err := a.db.QueryRow(`SELECT count(*) FROM environments WHERE key=?`, env).Scan(&n); err != nil {
+			return err
+		}
+		if n == 0 {
+			slog.Warn("static key for an environment that does not exist; its requests fail until someone creates it", "key", name, "env", env)
+		}
+
+		id := "static:" + name
+		e := &keyEntry{APIKey: APIKey{ID: id, Name: name, Type: typ, Env: env, Projects: projects, Prefix: token[:4], CreatedAt: now, Static: true}, hash: hash}
+		a.mu.Lock()
+		_, dupName := a.byID[id]
+		_, dupToken := a.byHash[hash]
+		if !dupName && !dupToken {
+			a.byID[id], a.byHash[hash] = e, e
+		}
+		a.mu.Unlock()
+		if dupName {
+			return bad("the name %s is used twice", name)
+		}
+		if dupToken {
+			return bad("the token in %s is already used by another key", file)
+		}
+	}
+	return nil
 }
 
 func (a *Auth) hasActiveAdmin() bool {
@@ -136,20 +221,26 @@ func (a *Auth) flushLoop() {
 	for {
 		select {
 		case <-a.ticker.C:
-			_ = a.flushUsed(context.Background())
+			a.flushLogged()
 		case <-a.stop:
-			_ = a.flushUsed(context.Background())
+			a.flushLogged()
 			return
 		}
 	}
 }
 
+func (a *Auth) flushLogged() {
+	if err := a.flushUsed(context.Background()); err != nil {
+		slog.Warn("last_used_at flush failed; it is retried on the next tick", "err", err)
+	}
+}
+
 // flushUsed writes dirty last_used_at values to SQLite.
-func (a *Auth) flushUsed(ctx context.Context) error {
+func (a *Auth) flushUsed(ctx context.Context) (err error) {
 	a.mu.RLock()
 	pending := make([]*keyEntry, 0, len(a.byID))
 	for _, e := range a.byID {
-		if e.dirty.Load() {
+		if e.dirty.Swap(false) {
 			pending = append(pending, e)
 		}
 	}
@@ -157,6 +248,13 @@ func (a *Auth) flushUsed(ctx context.Context) error {
 	if len(pending) == 0 {
 		return nil
 	}
+	defer func() {
+		if err != nil {
+			for _, e := range pending {
+				e.dirty.Store(true)
+			}
+		}
+	}()
 	tx, err := a.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -167,15 +265,26 @@ func (a *Auth) flushUsed(ctx context.Context) error {
 		return err
 	}
 	defer stmt.Close()
-	for _, e := range pending {
-		if _, err := stmt.ExecContext(ctx, e.lastUsed.Load(), e.ID); err != nil {
+	used := make([]int64, len(pending))
+	for i, e := range pending {
+		used[i] = e.lastUsed.Load()
+		if e.Static {
+			continue // no database row; the time is kept in memory only
+		}
+		if _, err := stmt.ExecContext(ctx, used[i], e.ID); err != nil {
 			return err
 		}
-		t := time.Unix(e.lastUsed.Load(), 0)
-		e.LastUsedAt = &t
-		e.dirty.Store(false)
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	a.mu.Lock() // Keys() copies LastUsedAt under this lock
+	for i, e := range pending {
+		t := time.Unix(used[i], 0)
+		e.LastUsedAt = &t
+	}
+	a.mu.Unlock()
+	return nil
 }
 
 // Close stops the flush loop and flushes pending usage times.
@@ -277,6 +386,12 @@ func (a *Auth) CreateKey(ctx context.Context, name string, t KeyType, env string
 
 // RevokeKey marks a key as revoked. Idempotent when already revoked; ErrNotFound for unknown id.
 func (a *Auth) RevokeKey(ctx context.Context, id string) error {
+	a.mu.RLock()
+	e, ok := a.byID[id]
+	a.mu.RUnlock()
+	if ok && e.Static { // Static never changes after the key is added
+		return fmt.Errorf("%w: %s is a static key; remove it from BULLSHIP_KEYS (staticKeys in the chart) and restart", ErrInvalid, e.Name)
+	}
 	now := time.Now().Unix()
 	res, err := a.db.ExecContext(ctx, `UPDATE api_keys SET revoked_at=? WHERE id=? AND revoked_at IS NULL`, now, id)
 	if err != nil {
@@ -287,16 +402,15 @@ func (a *Auth) RevokeKey(ctx context.Context, id string) error {
 		return err
 	}
 	a.mu.Lock()
-	if e, ok := a.byID[id]; ok {
+	e, ok = a.byID[id]
+	if ok && e.RevokedAt == nil {
 		t := time.Unix(now, 0)
 		e.RevokedAt = &t
 		delete(a.byHash, e.hash)
 	}
 	a.mu.Unlock()
-	if n == 0 {
-		if _, ok := a.byID[id]; !ok {
-			return fmt.Errorf("%w: key %s", ErrNotFound, id)
-		}
+	if n == 0 && !ok {
+		return fmt.Errorf("%w: key %s", ErrNotFound, id)
 	}
 	return nil
 }

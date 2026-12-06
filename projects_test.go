@@ -92,7 +92,7 @@ func TestPutFlagMovesBetweenProjects(t *testing.T) {
 func TestProjectsSurviveReopen(t *testing.T) {
 	path := tmpDB(t)
 	ctx := context.Background()
-	app, err := newApp(Config{DBPath: path})
+	app, err := newApp(Config{DBPath: path, AdminToken: testAdminToken})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -103,7 +103,7 @@ func TestProjectsSurviveReopen(t *testing.T) {
 		t.Fatal(err)
 	}
 	app.Close()
-	app, err = newApp(Config{DBPath: path})
+	app, err = newApp(Config{DBPath: path, AdminToken: testAdminToken})
 	if err != nil {
 		t.Fatal(err)
 	}

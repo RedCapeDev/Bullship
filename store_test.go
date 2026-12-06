@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/bullship/bullship/eval"
+	"github.com/bullship-industries/bullship/eval"
 )
 
 func testStore(t *testing.T) (*Store, string) {
@@ -221,7 +221,10 @@ func TestStoreConfigProjectFilter(t *testing.T) {
 	put(t, srv, "/api/projects/b", `{"name":"B"}`)
 	put(t, srv, "/api/flags/fa", `{"project":"a"}`)
 	put(t, srv, "/api/flags/fb", `{"project":"b"}`)
-	for _, tc := range []struct{ projects []string; want int }{
+	for _, tc := range []struct {
+		projects []string
+		want     int
+	}{
 		{nil, 2}, {[]string{"*"}, 2}, {[]string{"a"}, 1}, {[]string{"a", "b"}, 2}, {[]string{"zzz"}, 0},
 	} {
 		c, _ := a.store.Config("production", tc.projects)

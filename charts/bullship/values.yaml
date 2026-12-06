@@ -1,0 +1,167 @@
+# Bullship runs as ONE pod on purpose. SQLite has one writer, and each process keeps
+# its own copy of the flags in memory, so the chart has no replica count.
+# While the pod restarts, nobody can change flags. Applications that use an SDK
+# keep the last flags they received.
+
+# Set the two names before the first install and never change them after it.
+# The volume is found by name: a new name gives a new, empty volume, and the
+# server starts with no flags and no error. The old volume is not deleted.
+# -- Replaces the chart name in resource names.
+nameOverride: ""
+# -- Replaces the full resource name.
+fullnameOverride: ""
+
+image:
+  repository: ghcr.io/bullship-industries/bullship
+  # -- Empty means the chart's appVersion.
+  tag: ""
+  # -- For example sha256:abc... When set, it is used instead of the tag.
+  digest: ""
+  pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+
+auth:
+  # -- REQUIRED. The name of a Secret that holds the admin token (16 characters
+  # or more). The chart never creates one. Create it like this:
+  #   kubectl create secret generic bullship-admin --from-literal=admin-token=$(openssl rand -hex 32)
+  # The server reads the token at start. Restart the pod after you change the Secret.
+  existingSecret: ""
+  # -- The key in that Secret.
+  secretKey: admin-token
+
+# -- API keys that come from Secrets instead of the UI, so an install of an
+# application and Bullship together needs no manual step. The application reads
+# its token from the same Secret key, for example with env.valueFrom.secretKeyRef.
+# Tokens: 16 characters or more, for example: openssl rand -hex 32
+# The server reads them at start: restart the pod after you change a Secret.
+# They cannot be revoked in the UI; remove them here instead.
+# For example:
+#   - name: shop          # a-z, 0-9, '.', '_' and '-'
+#     type: server        # server or client
+#     env: production
+#     projects: []        # empty: all projects
+#     secret:
+#       name: shop-flags
+#       key: token
+staticKeys: []
+
+# -- debug, info, warn or error. "info" logs failures and refused credentials only.
+logLevel: info
+
+# -- Origins that browsers may call the API from, for example https://app.example.com.
+corsOrigins: []
+
+streams:
+  # -- Open streams allowed at one time; the server answers 503 above it. 0 means no cap.
+  # A stream costs about 40 KiB of memory. A client that sends the largest
+  # request the server accepts makes its stream cost about 190 KiB, and a client
+  # key is public. So size this for the worst case: keep max x 190 KiB under the
+  # memory limit. Change the two values together.
+  max: 1000
+
+# Kubernetes does not let these three values change after the first install.
+persistence:
+  # -- To grow the volume later, resize the PVC by hand.
+  size: 1Gi
+  # -- Empty means the cluster's default StorageClass.
+  storageClass: ""
+  # -- ReadWriteOnce, or ReadWriteOncePod where the storage driver supports it.
+  accessMode: ReadWriteOnce
+
+service:
+  # -- Applications and the UI use this port.
+  port: 80
+  # -- Prometheus metrics, without authentication. The Service is ClusterIP, so
+  # this port is never published by an Ingress or an HTTPRoute.
+  metricsPort: 9090
+  annotations: {}
+
+resources:
+  requests:
+    cpu: 25m
+    memory: 64Mi
+  limits:
+    # No CPU limit: a throttled server delays flag changes for every client.
+    memory: 256Mi
+
+serviceAccount:
+  create: true
+  # -- Empty means the full resource name (or "default" when create is false).
+  name: ""
+  annotations: {}
+
+# The defaults pass the Pod Security Standard "restricted".
+# On OpenShift, remove runAsUser, runAsGroup and fsGroup: the platform assigns them.
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 65532
+  runAsGroup: 65532
+  fsGroup: 65532
+  fsGroupChangePolicy: OnRootMismatch
+  seccompProfile:
+    type: RuntimeDefault
+
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop:
+      - ALL
+
+ingress:
+  enabled: false
+  className: ""
+  annotations: {}
+  # -- Host names. The UI must be at the root path of a host.
+  hosts: []
+  # -- For example: [{secretName: flags-tls, hosts: [flags.example.com]}]
+  tls: []
+
+# Gateway API. The cluster must have the HTTPRoute resource (gateway.networking.k8s.io/v1).
+httpRoute:
+  enabled: false
+  # -- For example: [{name: my-gateway, namespace: gateway-system}]
+  parentRefs: []
+  hostnames: []
+
+networkPolicy:
+  enabled: false
+  # -- Who may call the API and the UI. Empty means everyone.
+  # For example: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: shop}}}]
+  ingressFrom: []
+  # -- Who may read the metrics port. Empty means nobody.
+  # For example: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: monitoring}}}]
+  metricsFrom: []
+  # -- The server calls nothing, so all egress is denied. Add rules here for a sidecar.
+  extraEgress: []
+
+# Prometheus Operator. The cluster must have the ServiceMonitor resource.
+serviceMonitor:
+  enabled: false
+  interval: 30s
+  # -- Labels your Prometheus selects ServiceMonitors by.
+  labels: {}
+
+podAnnotations: {}
+podLabels: {}
+
+# -- More environment variables for the server container.
+extraEnv: []
+extraVolumes: []
+extraVolumeMounts: []
+# -- More containers in the pod, for example a backup sidecar that reads /data.
+# They are used as written. In a namespace that enforces "restricted", each one
+# needs its own securityContext with allowPrivilegeEscalation: false and
+# capabilities.drop: [ALL], or the pod is not created.
+sidecars: []
+# -- Containers that run to the end before the server starts, for example a
+# restore from a replica. The same securityContext rule as for sidecars applies.
+initContainers: []
+
+nodeSelector: {}
+tolerations: []
+affinity: {}
+priorityClassName: ""
+# -- The server needs at most 10 s to shut down.
+terminationGracePeriodSeconds: 30
