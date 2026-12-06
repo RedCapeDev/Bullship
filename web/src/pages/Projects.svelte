@@ -1,84 +1,102 @@
 <script lang="ts">
-  import { onMount } from 'svelte'
-  import { deleteProject, listFlags, listProjects, putProject, type Project } from '../api'
+  import { deleteProject, putProject } from '../api'
+  import { db, pct, PROD, run, slug, ui, focus } from '../store.svelte'
+  import RowDelete from '../RowDelete.svelte'
 
-  let projects: Project[] = $state([])
-  let counts: Record<string, number> = $state({})
-  let error = $state('')
-  let key = $state('')
-  let name = $state('')
-  let description = $state('')
+  let q = $state('')
+  let creating = $state(false)
+  let form = $state({ key: '', description: '' })
+  let formError = $state('')
 
-  const msg = (e: unknown) => String(e instanceof Error ? e.message : e)
+  const ql = $derived(q.trim().toLowerCase())
+  const visible = $derived(
+    db.projects.filter((p) => !ql || p.key.includes(ql) || (p.description || p.name).toLowerCase().includes(ql)),
+  )
 
-  async function load() {
-    try {
-      const [ps, flags] = await Promise.all([listProjects(), listFlags()])
-      const c: Record<string, number> = {}
-      for (const f of flags) c[f.project] = (c[f.project] ?? 0) + 1
-      projects = ps
-      counts = c
-    } catch (e) {
-      error = msg(e)
-    }
+  function toggleCreate() {
+    creating = !creating
+    form = { key: '', description: '' }
+    formError = ''
   }
-  onMount(load)
 
   async function create(ev: SubmitEvent) {
     ev.preventDefault()
-    error = ''
-    try {
-      await putProject({ key, name, description })
-      key = ''
-      name = ''
-      description = ''
-    } catch (e) {
-      error = msg(e)
-    }
-    await load()
+    const key = form.key.replace(/-+$/, '')
+    if (!key) return (formError = 'Key is required')
+    if (db.projects.some((p) => p.key === key)) return (formError = `"${key}" already exists`)
+    creating = false
+    await run(() => putProject({ key, name: key, description: form.description }), `Project ${key} created`)
   }
 
-  async function remove(k: string) {
-    error = ''
-    try {
-      await deleteProject(k)
-    } catch (e) {
-      error = msg(e)
-    }
-    await load()
+  function open(key: string) {
+    ui.project = key
+    ui.page = 'flags'
   }
 </script>
 
-<form class="inline" onsubmit={create}>
-  <input placeholder="key" aria-label="Project key" bind:value={key} required pattern="[a-z0-9._\-]{'{1,64}'}" />
-  <input placeholder="name" aria-label="Project name" bind:value={name} />
-  <input placeholder="description" aria-label="Project description" bind:value={description} />
-  <button type="submit">Create</button>
-</form>
+<div class="page">
+  <header class="head">
+    <div>
+      <h1>Projects</h1>
+      <p>{db.projects.length} projects</p>
+    </div>
+    <button class="primary new" type="button" onclick={toggleCreate}>New project</button>
+  </header>
 
-{#if error}<p role="alert">{error}</p>{/if}
+  {#if creating}
+    <form class="panel" onsubmit={create}>
+      <div class="panel-head"><b>New project</b><small>Projects group flags by app or team</small></div>
+      <div class="fields">
+        <label
+          >Key
+          <input
+            class="mono"
+            placeholder="mobile-app"
+            {@attach focus}
+            value={form.key}
+            oninput={(e) => (e.currentTarget.value = form.key = slug(e.currentTarget.value))}
+          /></label
+        >
+        <label>Description <input placeholder="Who owns it, what it covers" bind:value={form.description} /></label>
+      </div>
+      <div class="panel-foot">
+        <span class="error" role="alert">{formError}</span>
+        <div>
+          <button class="secondary" type="button" onclick={toggleCreate}>Cancel</button>
+          <button class="primary" type="submit">Create project</button>
+        </div>
+      </div>
+    </form>
+  {/if}
 
-<div class="scroll">
-  <table>
-    <thead>
-      <tr><th>Key</th><th>Name</th><th>Description</th><th>Flags</th><th></th></tr>
-    </thead>
-    <tbody>
-      {#each projects as p (p.key)}
-        <tr>
-          <td>{p.key}</td>
-          <td>{p.name}</td>
-          <td>{p.description}</td>
-          <td>{counts[p.key] ?? 0}</td>
-          <td>
-            <button
-              onclick={() => remove(p.key)}
-              disabled={p.key === 'default'}
-              title={p.key === 'default' ? 'The default project cannot be deleted' : undefined}>Delete</button
-            >
-          </td>
-        </tr>
+  <div class="toolbar">
+    <div class="search"><input placeholder="Search projects" aria-label="Search projects" bind:value={q} /></div>
+  </div>
+
+  <div class="table">
+    <div class="grid" style="--cols: minmax(0,2.4fr) 110px 150px 120px">
+      <div class="tr th"><span>Project</span><span>Flags</span><span>On in production</span><span></span></div>
+      {#each visible as p (p.key)}
+        {@const flags = db.flags.filter((f) => f.project === p.key)}
+        {@const on = flags.filter((f) => f.environments[PROD]?.enabled).length}
+        <div class="tr">
+          <div class="cell"><b class="mono">{p.key}</b><small>{p.description || p.name || 'No description'}</small></div>
+          <button class="link" type="button" onclick={() => open(p.key)}
+            >{flags.length} {flags.length === 1 ? 'flag' : 'flags'}</button
+          >
+          <span class="bar"><span><i style="width: {pct(on, flags.length)}"></i></span>{on} of {flags.length}</span>
+          <RowDelete
+            locked={p.key === 'default'
+              ? 'The default project cannot be deleted'
+              : flags.length
+                ? 'Move or delete its flags first'
+                : ''}
+            onconfirm={() => run(() => deleteProject(p.key), `Project ${p.key} deleted`, 'off')}
+          />
+        </div>
+      {:else}
+        <div class="empty"><b>No projects match</b>Try another search.</div>
       {/each}
-    </tbody>
-  </table>
+    </div>
+  </div>
 </div>

@@ -1,72 +1,85 @@
 <script lang="ts">
-  import { onMount } from 'svelte'
-  import { deleteEnv, listEnvs, putEnv, type Env } from '../api'
+  import { deleteEnv, putEnv, type Env } from '../api'
+  import { db, pct, PROD, run, slug, focus } from '../store.svelte'
+  import RowDelete from '../RowDelete.svelte'
 
-  let envs: Env[] = $state([])
-  let error = $state('')
-  let key = $state('')
-  let name = $state('')
+  let creating = $state(false)
+  let form = $state({ name: '', key: '' })
+  let formError = $state('')
 
-  async function load() {
-    try {
-      envs = await listEnvs()
-    } catch (e) {
-      error = String(e instanceof Error ? e.message : e)
-    }
+  function toggleCreate() {
+    creating = !creating
+    form = { name: '', key: '' }
+    formError = ''
   }
-  onMount(load)
 
   async function create(ev: SubmitEvent) {
     ev.preventDefault()
-    error = ''
-    try {
-      await putEnv(key, name)
-      key = ''
-      name = ''
-    } catch (e) {
-      error = String(e instanceof Error ? e.message : e)
-    }
-    await load()
+    const name = form.name.trim()
+    const key = (form.key || slug(name)).replace(/-+$/, '')
+    if (!name) return (formError = 'Name is required')
+    // PUT is an upsert: without this check it would rename the existing environment.
+    if (db.envs.some((e) => e.key === key)) return (formError = `"${key}" already exists`)
+    creating = false
+    await run(() => putEnv(key, name), `Environment ${name} created`)
   }
 
-  async function remove(k: string) {
-    error = ''
-    try {
-      await deleteEnv(k)
-    } catch (e) {
-      error = String(e instanceof Error ? e.message : e)
-    }
-    await load()
+  function locked(e: Env) {
+    if (e.key === PROD) return 'Protected environments cannot be deleted'
+    if (db.envs.length === 1) return 'The last environment cannot be deleted'
+    if (db.keys.some((k) => k.env === e.key)) return 'Revoke its API keys first'
+    return ''
   }
 </script>
 
-<form class="inline" onsubmit={create}>
-  <input placeholder="key" aria-label="Environment key" bind:value={key} required pattern="[a-z0-9._\-]{'{1,64}'}" />
-  <input placeholder="name" aria-label="Environment name" bind:value={name} />
-  <button type="submit">Create</button>
-</form>
+<div class="page">
+  <header class="head">
+    <div>
+      <h1>Environments</h1>
+      <p>{db.envs.length} environments · every flag has its own state in each</p>
+    </div>
+    <button class="primary new" type="button" onclick={toggleCreate}>New environment</button>
+  </header>
 
-{#if error}<p role="alert">{error}</p>{/if}
+  {#if creating}
+    <form class="panel" onsubmit={create}>
+      <div class="panel-head"><b>New environment</b><small>Every existing flag starts off here</small></div>
+      <div class="fields">
+        <label>Name <input placeholder="QA" {@attach focus} bind:value={form.name} /></label>
+        <label
+          >Key
+          <input
+            class="mono"
+            placeholder={slug(form.name) || 'qa'}
+            value={form.key}
+            oninput={(e) => (e.currentTarget.value = form.key = slug(e.currentTarget.value))}
+          /></label
+        >
+      </div>
+      <div class="panel-foot">
+        <span class="error" role="alert">{formError}</span>
+        <div>
+          <button class="secondary" type="button" onclick={toggleCreate}>Cancel</button>
+          <button class="primary" type="submit">Create environment</button>
+        </div>
+      </div>
+    </form>
+  {/if}
 
-<div class="scroll">
-  <table>
-    <thead>
-      <tr><th>Key</th><th>Name</th><th></th></tr>
-    </thead>
-    <tbody>
-      {#each envs as e (e.key)}
-        <tr>
-          <td>{e.key}</td>
-          <td>{e.name}</td>
-          <td>
-            <button
-              onclick={() => remove(e.key)}
-              disabled={envs.length === 1}
-              title={envs.length === 1 ? 'Last environment cannot be deleted' : undefined}>Delete</button
-            >
-          </td>
-        </tr>
+  <div class="table">
+    <div class="grid" style="--cols: minmax(0,2fr) 160px 120px 120px">
+      <div class="tr th"><span>Environment</span><span>Flags on</span><span>Access</span><span></span></div>
+      {#each db.envs as e (e.key)}
+        {@const on = db.flags.filter((f) => f.environments[e.key]?.enabled).length}
+        <div class="tr">
+          <div class="cell"><b>{e.name || e.key}</b><small class="mono">{e.key}</small></div>
+          <span class="bar"><span><i style="width: {pct(on, db.flags.length)}"></i></span>{on} of {db.flags.length}</span>
+          <div>
+            {#if e.key === PROD}<span class="pill warm">Protected</span>{:else}<span class="pill">Open</span>{/if}
+          </div>
+          <RowDelete locked={locked(e)} onconfirm={() => run(() => deleteEnv(e.key), `Environment ${e.name || e.key} deleted`, 'off')} />
+        </div>
       {/each}
-    </tbody>
-  </table>
+    </div>
+  </div>
 </div>
