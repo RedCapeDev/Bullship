@@ -103,7 +103,7 @@ Known gaps, with the phase that closes them:
 |---|---|
 | No cap on open streams per key or in total. A client key is public, so anyone can open many. The cap needs the memory cost of one stream. | Closed in phase 3: `BULLSHIP_MAX_STREAMS`, one cap in total |
 | The metrics port has no authentication. | Closed in phase 3: `ClusterIP` only, and the `NetworkPolicy` blocks it by default |
-| The TypeScript SDK reconnects every 1 s with no backoff. | Phase 5 |
+| The TypeScript SDK reconnects every 1 s with no backoff. | Done in phase 5 |
 | Every route that reads a body calls `decode`, which sets a deadline. A route that reads no body (GET, DELETE) sets none, so a client can hold one connection with a slow body that nobody reads. | Accept; the cost is one connection per client. An ingress in front limits it. |
 | The admin token is checked for length only, and the value from the environment variable is not trimmed. | Accept; the chart generates the token |
 | 401 and 403 log lines carry no client address or key ID. | Add when someone needs audit logs |
@@ -200,7 +200,7 @@ Known gaps:
 
 | Gap | Where |
 |---|---|
-| The TypeScript SDK retries a 503 every second, does not read `Retry-After`, and `ready()` never settles above the cap. The server does not expose `Retry-After` to browsers through CORS. | Phase 5 |
+| The TypeScript SDK retries a 503 every second, does not read `Retry-After`, and `ready()` never settles above the cap. The server does not expose `Retry-After` to browsers through CORS. | Done in phase 5 |
 | The cap is one number for all keys, so one client key can use it all. | Cap per key, or rate-limit at the ingress, when tenants must be isolated |
 | Connections that are not streams are not capped. An idle keep-alive connection lives for 2 minutes and needs no key. | Limit connections at the ingress |
 | The `HTTPRoute` has no timeout settings. Whether a gateway cuts a long stream depends on the gateway. | Check with the first user of Gateway API |
@@ -250,6 +250,35 @@ Known gaps:
 3. README section "Run it safely": gate readiness on `Ready()`, both defaults are the safe state.
 
 **Done when:** an integration test restarts the server under 50 connected clients; every client reconnects, no value changes during the gap, and reconnect times are spread, not synchronised.
+
+**Status (2026-12-06): implemented.** Results:
+
+| Check | Result |
+|---|---|
+| `TestSDKClientsSurviveARestart`: 50 Go SDK clients, graceful stop, 200 ms down, start on the same address and database | every client opens a new stream (0.2 s to 3 s after the restart); no client reads a changed value during the gap; no 100 ms window holds more than half of them; a change after the restart reaches all 50 |
+| Same test with a fixed 1 s wait in place of the jitter | fails: 50 of 50 clients come back within the same 100 ms |
+| Go SDK: a stream that goes quiet, backoff bounds | replaced after `staleAfter`; waits are random, capped, and grow |
+| TS SDK (vitest): 50 clients lose their streams at once | they come back spread over about 1 s; a fixed wait fails the test |
+| TS SDK: 404 and 502 retried, 403 stops, `ready({ timeoutMs })`, `Retry-After` on 503 and its cap, quiet stream replaced, a bad event closes its connection | 15 pass; each test fails when its fix is removed |
+| Go tests with `-race` | 122 pass |
+
+Differences from the list above:
+
+- No custom `http.Client` in the Go SDK. The watchdog starts before the request, so it also ends a dial or a response that never comes; the config GET has a 10 s timeout. The default transport already limits the dial to 30 s.
+- `PollInterval` (Go) and `reconnectMs` (TS) keep their names and are now the longest wait, default 30 s. In TS, `reconnectMs` was a fixed 1 s wait. The TS watchdog is the new option `idleMs`.
+- The TS SDK waits for `Retry-After` on a 503, capped at `reconnectMs`, and the server now sends `Access-Control-Expose-Headers: Retry-After`, so a browser can read it. The Go SDK ignores `Retry-After`: with no stream it polls the config, which has no cap.
+- From the review: the TS SDK no longer uses `AbortSignal.any` (missing in browsers before 2024), always closes its connection when a stream ends, treats a `reconnectMs` or `idleMs` that is not positive as the default, and `getValue` reads only the flag map's own keys (`getValue('constructor', x)` gave `Object`).
+- The README has only the "Run it safely" section. Phase 6 adds the rest.
+
+Known gaps:
+
+| Gap | Where |
+|---|---|
+| The TS SDK has no error callback. A failed attempt is silent until `ready()` rejects or times out. | Add `onError` when someone needs to log reconnects |
+| The 50-client check for the TS SDK uses a fake server in vitest, not the real server. The Go test covers the real server. | Phase 6 CI can run the TS SDK against the built binary |
+| The TS SDK sends the evaluation context in the stream URL, so user attributes (an email, a user ID) can land in proxy and ingress logs. The key already moved to a header for this reason. | Needs a server change: read the context from a header. Before v0.1.0 |
+| A `change` listener that throws, or a malformed event, ends the stream and the client reconnects once. Older than this phase. | Catch per listener when someone hits it |
+| The Go SDK reports the end of every stream to `OnError`, also a clean end at a restart, and a failed attempt reports twice (stream and config). Older than this phase. | Separate "stream ended" from errors if the logs get noisy |
 
 ### Phase 6 — Open-source release (M)
 

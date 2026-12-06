@@ -1,5 +1,4 @@
 // Package bullship is the Go SDK for a Bullship server.
-//
 package bullship
 
 import (
@@ -7,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math/rand/v2"
 	"net/http"
 	"strings"
 	"sync"
@@ -18,13 +18,25 @@ import (
 
 // Options configures a Client.
 type Options struct {
-	URL          string
-	Key          string
-	Env          string
-	HTTPClient   *http.Client
+	URL        string
+	Key        string
+	Env        string
+	HTTPClient *http.Client
+	// PollInterval is the longest wait between two attempts to reach the server,
+	// default 30 s. The first wait is random between 0 and 1 s (or PollInterval, if
+	// shorter), and the limit doubles after each failed attempt, so clients that
+	// lost the same server come back at different times.
 	PollInterval time.Duration
 	OnError      func(error)
 }
+
+// staleAfter is two server heartbeats (streamHeartbeat in stream.go is 25 s). A
+// stream that sends nothing for this long is dead, for example after a NAT or a
+// proxy dropped it without a reset. A variable so that tests can shorten it.
+var staleAfter = 50 * time.Second
+
+// configTimeout limits one GET of the config, from the dial to the last byte.
+const configTimeout = 10 * time.Second
 
 // Client evaluates flags locally from a config snapshot.
 type Client struct {
@@ -52,7 +64,7 @@ func New(ctx context.Context, o Options) (*Client, error) {
 	if o.HTTPClient == nil {
 		o.HTTPClient = &http.Client{}
 	}
-	if o.PollInterval == 0 {
+	if o.PollInterval <= 0 {
 		o.PollInterval = 30 * time.Second
 	}
 	cctx, cancel := context.WithCancel(ctx)
@@ -107,88 +119,95 @@ func (c *Client) Close() error {
 	return nil
 }
 
+// run keeps the stream open. When the stream gives no config, run polls the
+// config instead: a proxy can block streams and still pass plain requests.
+// The last config stays in use while the server cannot be reached.
 func (c *Client) run() {
 	defer close(c.done)
-	for {
+	for attempt := 0; ; attempt++ {
+		got, err := c.consumeStream()
 		if c.ctx.Err() != nil {
 			return
 		}
-		err := c.consumeStream()
-		if c.ctx.Err() != nil {
-			return
-		}
-		if err != nil {
-			c.report(err)
-		}
-		if cfg, err := c.fetchConfig(); err == nil {
+		c.report(err)
+		if got {
+			attempt = 0
+		} else if cfg, err := c.fetchConfig(); err == nil {
 			c.apply(cfg)
 		} else if c.ctx.Err() == nil {
 			c.report(err)
 		}
-		if c.ctx.Err() != nil {
-			return
-		}
 		select {
 		case <-c.ctx.Done():
 			return
-		case <-time.After(c.opts.PollInterval):
+		case <-time.After(backoff(attempt, c.opts.PollInterval)):
 		}
 	}
 }
 
-func (c *Client) consumeStream() error {
-	url := strings.TrimRight(c.opts.URL, "/") + "/api/environments/" + c.opts.Env + "/config/stream"
-	req, err := http.NewRequestWithContext(c.ctx, "GET", url, nil)
+// backoff is "full jitter": a random wait between 0 and min(limit, 1 s × 2^attempt).
+func backoff(attempt int, limit time.Duration) time.Duration {
+	return rand.N(min(limit, min(time.Second, limit)<<min(attempt, 16)))
+}
+
+// consumeStream reads the config stream until it ends. got reports whether a
+// config arrived on it.
+func (c *Client) consumeStream() (got bool, err error) {
+	path := "/api/environments/" + c.opts.Env + "/config/stream"
+	ctx, cancel := context.WithCancel(c.ctx)
+	defer cancel()
+	// The watchdog starts before the request, so it also ends a dial or a
+	// response that never comes.
+	idle := time.AfterFunc(staleAfter, cancel)
+	defer idle.Stop()
+	defer func() {
+		if err != nil && ctx.Err() != nil && c.ctx.Err() == nil {
+			err = fmt.Errorf("bullship: %s sent nothing for %s", path, staleAfter)
+		}
+	}()
+	req, err := http.NewRequestWithContext(ctx, "GET", strings.TrimRight(c.opts.URL, "/")+path, nil)
 	if err != nil {
-		return err
+		return false, err
 	}
 	req.Header.Set("Authorization", "Bearer "+c.opts.Key)
 	res, err := c.opts.HTTPClient.Do(req)
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer res.Body.Close()
 	if res.StatusCode != 200 {
-		return fmt.Errorf("bullship: %s returned %d", "/api/environments/"+c.opts.Env+"/config/stream", res.StatusCode)
+		return false, fmt.Errorf("bullship: %s returned %d", path, res.StatusCode)
 	}
 	r := bufio.NewReader(res.Body)
 	event := ""
 	for {
 		line, err := r.ReadString('\n')
 		if err != nil {
-			return err
+			return got, err
 		}
+		idle.Reset(staleAfter) // a heartbeat comment counts
 		line = strings.TrimRight(line, "\r\n")
 		switch {
 		case line == "":
-			if event == "config" {
-				// handled below
-			}
 			event = ""
-		case strings.HasPrefix(line, ":"):
 		case strings.HasPrefix(line, "event: "):
 			event = strings.TrimPrefix(line, "event: ")
-		case strings.HasPrefix(line, "data: "):
-			data := strings.TrimPrefix(line, "data: ")
-			if event == "config" {
-				var cfg eval.Config
-				if err := json.Unmarshal([]byte(data), &cfg); err != nil {
-					return fmt.Errorf("bullship: config stream: %w", err)
-				}
-				c.apply(&cfg)
+		case strings.HasPrefix(line, "data: ") && event == "config":
+			var cfg eval.Config
+			if err := json.Unmarshal([]byte(strings.TrimPrefix(line, "data: ")), &cfg); err != nil {
+				return got, fmt.Errorf("bullship: config stream: %w", err)
 			}
-		default:
-		}
-		if c.ctx.Err() != nil {
-			return c.ctx.Err()
+			c.apply(&cfg)
+			got = true
 		}
 	}
 }
 
 func (c *Client) fetchConfig() (*eval.Config, error) {
 	path := "/api/environments/" + c.opts.Env + "/config"
-	url := strings.TrimRight(c.opts.URL, "/") + path
-	req, err := http.NewRequestWithContext(c.ctx, "GET", url, nil)
+	ctx, cancel := context.WithTimeout(c.ctx, configTimeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, "GET", strings.TrimRight(c.opts.URL, "/")+path, nil)
 	if err != nil {
 		return nil, err
 	}

@@ -349,6 +349,9 @@ func TestCORS(t *testing.T) {
 
 	res = rawReq(t, srv, "GET", "/api/environments/production/stream?key="+tk+"&context=%7B%7D", "", o)
 	checkHeaders(res, true)
+	if h := res.Header.Get("Access-Control-Expose-Headers"); h != "Retry-After" {
+		t.Fatalf("expose-headers %q: a browser SDK cannot read Retry-After", h)
+	}
 	res.Body.Close()
 
 	res = rawReq(t, srv, "GET", "/api/flags", testAdminToken, o)

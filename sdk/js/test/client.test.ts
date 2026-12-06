@@ -3,13 +3,22 @@ import http from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { BullshipClient } from '../src/index'
 
-type Conn = { res: http.ServerResponse; url: URL; auth?: string; closed: boolean }
+type Conn = { res: http.ServerResponse; url: URL; auth?: string; closed: boolean; at: number; status: number }
 
 let server: http.Server
 let base: string
 let conns: Conn[]
 let status: number
+let retryAfter: string | undefined
 let clients: BullshipClient[]
+
+function sleep(ms: number) {
+  const { promise, resolve } = Promise.withResolvers<void>()
+  setTimeout(resolve, ms)
+  return promise
+}
+
+const firstOk = () => conns.find((c) => c.status === 200)!
 
 function send(c: Conn, values: unknown) {
   c.res.write(`event: flags\ndata: ${JSON.stringify(values)}\n\n`)
@@ -37,12 +46,13 @@ beforeEach(async () => {
   conns = []
   clients = []
   status = 200
+  retryAfter = undefined
   server = http.createServer((req, res) => {
-    const c: Conn = { res, url: new URL(req.url!, 'http://x'), auth: req.headers.authorization, closed: false }
+    const c: Conn = { res, url: new URL(req.url!, 'http://x'), auth: req.headers.authorization, closed: false, at: Date.now(), status }
     conns.push(c)
     req.on('close', () => (c.closed = true))
     if (status !== 200) {
-      res.writeHead(status)
+      res.writeHead(status, retryAfter ? { 'Retry-After': retryAfter } : {})
       res.end('nope')
       return
     }
@@ -114,6 +124,92 @@ test('ready rejects on 401', async () => {
   status = 401
   const c = mk()
   await expect(c.ready()).rejects.toThrow(/401/)
+})
+
+test('ready rejects on 403 and the client stops', async () => {
+  status = 403
+  const c = mk()
+  await expect(c.ready()).rejects.toThrow(/403/)
+  await sleep(60)
+  expect(conns.length).toBe(1)
+})
+
+test('retries on 404 and 5xx until the stream works', async () => {
+  status = 404
+  const c = mk()
+  await until(() => conns.length >= 2)
+  status = 502
+  await until(() => conns.some((x) => x.status === 502))
+  status = 200
+  await until(() => conns.some((x) => x.status === 200))
+  send(firstOk(), { f: true })
+  await c.ready()
+  expect(c.isEnabled('f')).toBe(true)
+})
+
+test('ready({ timeoutMs }) rejects in time and the client keeps trying', async () => {
+  status = 500
+  const c = mk()
+  await expect(c.ready({ timeoutMs: 50 })).rejects.toThrow(/not ready after 50 ms/)
+  status = 200
+  await until(() => conns.some((x) => x.status === 200))
+  send(firstOk(), { f: true })
+  await c.ready({ timeoutMs: 1000 })
+})
+
+test('a 503 waits for Retry-After', async () => {
+  status = 503
+  retryAfter = '1'
+  mk({ reconnectMs: 1000 })
+  await until(() => conns.length === 2, 3000)
+  expect(conns[1].at - conns[0].at).toBeGreaterThanOrEqual(1000)
+})
+
+test('a Retry-After longer than reconnectMs is capped', async () => {
+  status = 503
+  retryAfter = '86400' // a proxy, not Bullship
+  mk()
+  await until(() => conns.length >= 2)
+})
+
+test('a quiet stream is replaced and the values stay', async () => {
+  const c = mk({ idleMs: 300 })
+  await until(() => conns.length === 1)
+  send(conns[0], { f: true })
+  await c.ready()
+  // The fake server sends nothing more, not even a heartbeat.
+  await until(() => conns.length >= 2 && conns[0].closed)
+  expect(c.isEnabled('f')).toBe(true)
+})
+
+test('a bad event closes the connection before the client reconnects', async () => {
+  const c = mk()
+  await until(() => conns.length === 1)
+  send(conns[0], { f: true })
+  await c.ready()
+  conns[0].res.write('event: flags\ndata: {not json\n\n')
+  await until(() => conns.length >= 2 && conns[0].closed)
+  expect(c.isEnabled('f')).toBe(true)
+  expect(c.getValue('constructor', 'x')).toBe('x') // own keys only, not Object.prototype
+})
+
+test('clients that lose the same server come back at different times', async () => {
+  const n = 50
+  for (let i = 0; i < n; i++) mk({ reconnectMs: 1000 })
+  await until(() => conns.length === n)
+  conns.forEach((x) => send(x, { f: true }))
+  await Promise.all(clients.map((c) => c.ready()))
+  const lost = Date.now()
+  conns.forEach((x) => x.res.destroy())
+  await until(() => conns.length === 2 * n, 3000)
+  expect(clients.every((c) => c.isEnabled('f'))).toBe(true)
+  // A fixed wait brings them all back within a few milliseconds.
+  const back = conns.slice(n).map((x) => x.at - lost).sort((a, b) => a - b)
+  for (let i = 0; i < n; i++) {
+    let j = i
+    while (j < n && back[j] - back[i] < 100) j++
+    expect(j - i).toBeLessThanOrEqual(n / 2)
+  }
 })
 
 test('reconnects after the server drops the stream', async () => {
