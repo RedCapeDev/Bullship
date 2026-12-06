@@ -5,6 +5,7 @@ package server
 import (
 	"database/sql"
 	"io/fs"
+	"log/slog"
 	"net/http"
 	"os"
 	"time"
@@ -12,18 +13,22 @@ import (
 	"github.com/bullship-industries/bullship/internal/auth"
 	"github.com/bullship-industries/bullship/internal/config"
 	"github.com/bullship-industries/bullship/internal/database"
+	"github.com/bullship-industries/bullship/internal/kube"
+	"github.com/bullship-industries/bullship/internal/pipeline"
 	"github.com/bullship-industries/bullship/internal/store"
 	"github.com/bullship-industries/bullship/web"
 )
 
 // App is one running server: the open database and the state loaded from it.
 type App struct {
-	cfg   config.Config
-	db    *sql.DB
-	lock  *os.File
-	store *store.Store
-	auth  *auth.Auth
-	ops   ops
+	cfg    config.Config
+	db     *sql.DB
+	lock   *os.File
+	store  *store.Store
+	auth   *auth.Auth
+	pipes  *pipeline.Repo
+	engine *pipeline.Engine
+	ops    ops
 }
 
 // New takes the database lock, applies a staged restore, and loads the data.
@@ -62,7 +67,10 @@ func New(cfg config.Config) (*App, error) {
 		lock.Close()
 		return nil, err
 	}
-	a := &App{cfg: cfg, db: db, lock: lock, store: st, auth: au}
+	pipes := pipeline.NewRepo(db, time.Now)
+	a := &App{cfg: cfg, db: db, lock: lock, store: st, auth: au, pipes: pipes}
+	a.engine = pipeline.NewEngine(pipes, st, kubeJobs(cfg), time.Now)
+	a.engine.SetJobDefaults(kube.JobDefaults{Namespace: cfg.StepNamespace, ServiceAccount: cfg.StepServiceAccount})
 	a.ops.started = time.Now()
 	return a, nil
 }
@@ -74,6 +82,7 @@ func (a *App) Handler() http.Handler {
 	a.envRoutes(mux)
 	a.projectRoutes(mux)
 	a.apiKeyRoutes(mux)
+	a.pipelineRoutes(mux)
 	sdk := a.require(auth.KeyServer, auth.KeyClient)
 	server := a.require(auth.KeyServer)
 	mux.Handle("GET /api/environments/{env}/stream", sdk(streamHandler(a.store, streamHeartbeat)))
@@ -124,8 +133,29 @@ func (a *App) apiKeyRoutes(mux *http.ServeMux) {
 	})))
 }
 
+func kubeJobs(cfg config.Config) kube.Jobs {
+	var k *kube.Kube
+	var err error
+	switch {
+	case cfg.KubeAPI != "":
+		k, err = kube.NewKube(cfg.KubeAPI, cfg.KubeTokenFile, "")
+	case os.Getenv("KUBERNETES_SERVICE_HOST") != "":
+		k, err = kube.InCluster()
+	default:
+		return nil
+	}
+	if err != nil {
+		slog.Warn("kubernetes unavailable; container steps will fail", "err", err)
+		return nil
+	}
+	return k
+}
+
 // Close stops the background work and closes the database.
 func (a *App) Close() error {
+	if a.engine != nil {
+		a.engine.Stop()
+	}
 	if a.auth != nil {
 		a.auth.Close()
 	}
