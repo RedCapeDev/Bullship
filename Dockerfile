@@ -3,7 +3,7 @@
 # Both build stages run on the build machine's own architecture ($BUILDPLATFORM).
 # Go cross-compiles to the target, so a multi-arch build needs no emulation.
 
-FROM --platform=$BUILDPLATFORM node:24-alpine AS web
+FROM --platform=$BUILDPLATFORM node:25-alpine AS web
 WORKDIR /web
 COPY web/package.json web/package-lock.json ./
 RUN --mount=type=cache,target=/root/.npm npm ci
