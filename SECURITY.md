@@ -30,7 +30,41 @@ These are part of the design and documented:
   cluster: the Service is ClusterIP only, and no Ingress or HTTPRoute sends
   traffic to it. With `networkPolicy.enabled`, only the sources in
   `networkPolicy.metricsFrom` can reach it.
-- The admin token can do everything, including making API keys.
+- The admin token can do everything, including making API keys. There are no
+  users and no roles yet: each admin key has all rights.
+
+## Run it safely
+
+The server is built to sit behind your own proxy. These steps are yours:
+
+- **TLS.** The server speaks plain HTTP. End TLS at the Ingress or the Gateway,
+  and send no token over a network path that is not encrypted.
+- **Sign-in attempts.** The server does not limit them. Generate the admin token
+  (`openssl rand -hex 32`), never choose one, and set a rate limit on `/api/` at
+  the proxy.
+- **Network.** Set `networkPolicy.enabled` and name the sources in
+  `networkPolicy.ingressFrom` and `networkPolicy.metricsFrom`.
+- **Audit.** Each change that an admin makes writes a log line with
+  `"msg":"audit"`: the id and the name of the key, the route, the path and the
+  status. Keep these lines in your log store. Make one admin key for each person
+  in the UI, and use the admin token only to make the first key: then each line
+  names a person.
+- **Keys.** When you delete an environment, the server revokes the keys that are
+  bound to it. A static key stays until you remove it from `staticKeys`.
+
+## What the project checks
+
+The `security` workflow runs on each pull request, on `main` and every week:
+
+- `govulncheck` and `npm audit` for known vulnerabilities in the dependencies,
+- Trivy for secrets in the files, for unsafe settings in the Dockerfile and the
+  chart, and for vulnerabilities in the image,
+- CodeQL, dependency review and OpenSSF Scorecard (these start when the
+  repository is public).
+
+Dependabot opens a pull request for each update and each security fix. A version
+update waits 7 days after its release. The release workflow publishes only a
+commit on `main` on which the `ci` and `security` workflows passed.
 
 ## Verify a release
 

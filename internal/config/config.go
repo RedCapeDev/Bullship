@@ -10,6 +10,10 @@ import (
 	"strings"
 )
 
+// DefaultMaxStreams is the stream cap when BULLSHIP_MAX_STREAMS is not set: about
+// 40 MiB of streams at most.
+const DefaultMaxStreams = 1000
+
 // MinToken is the shortest admin token or static key the server accepts.
 const MinToken = 16
 
@@ -20,7 +24,7 @@ type Config struct {
 	AdminToken  string
 	CORSOrigins []string
 	LogLevel    slog.Level // zero value is info
-	MaxStreams  int        // open streams allowed at one time; 0: no cap
+	MaxStreams  int        // open streams allowed at one time; 0: no cap. FromEnv gives DefaultMaxStreams
 	StaticKeys  string     // BULLSHIP_KEYS; loadStatic reads it
 }
 
@@ -76,7 +80,9 @@ func FromEnv() (Config, error) {
 		}
 	}
 	// A stream costs about 40 KiB, and a client key is public: without a cap, anyone
-	// who holds one can fill the memory limit and get the pod killed.
+	// who holds one can fill the memory limit and get the pod killed. So there is a
+	// cap unless the operator sets 0.
+	c.MaxStreams = DefaultMaxStreams
 	if v := os.Getenv("BULLSHIP_MAX_STREAMS"); v != "" {
 		n, err := strconv.Atoi(v)
 		if err != nil || n < 0 {

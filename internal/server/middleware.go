@@ -18,6 +18,9 @@ func (a *App) require(types ...auth.KeyType) func(http.Handler) http.Handler {
 				reply(w, nil, err)
 				return
 			}
+			if c, ok := r.Context().Value(callerKey{}).(*caller); ok {
+				c.Principal, c.adminRoute = p, len(types) == 0
+			}
 			if p.KeyType == auth.KeyAdmin {
 				next.ServeHTTP(w, r.WithContext(auth.WithPrincipal(r.Context(), p)))
 				return
@@ -37,14 +40,37 @@ func (a *App) require(types ...auth.KeyType) func(http.Handler) http.Handler {
 				reply(w, nil, fmt.Errorf("%w: key type %s not allowed", auth.ErrForbidden, p.KeyType))
 				return
 			}
+			// A server or client key is good for one environment only. A route
+			// without {env} has nothing to check the key against, so it is refused.
 			env := r.PathValue("env")
-			if env != "" && env != p.Env {
+			if env == "" || env != p.Env {
 				reply(w, nil, fmt.Errorf("%w: key bound to environment %s", auth.ErrForbidden, p.Env))
 				return
 			}
 			next.ServeHTTP(w, r.WithContext(auth.WithPrincipal(r.Context(), p)))
 		})
 	}
+}
+
+// contentSecurityPolicy lets the UI load only what the binary serves. The UI sets
+// style attributes, so styles need 'unsafe-inline'; scripts do not get it.
+const contentSecurityPolicy = "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; " +
+	"object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+
+// securityHeaders sets the browser protections on every response. The admin token
+// is in the browser's storage, so a script from another origin must never run in
+// the UI, and no other site may put the UI in a frame.
+// No Strict-Transport-Security: the server speaks plain HTTP, and the proxy that
+// ends TLS is the one that knows the host is HTTPS-only.
+func securityHeaders(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("Content-Security-Policy", contentSecurityPolicy)
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("X-Frame-Options", "DENY")
+		h.Set("Referrer-Policy", "no-referrer")
+		next.ServeHTTP(w, r)
+	})
 }
 
 // corsMiddleware adds CORS headers only to SDK routes: evaluate and stream.

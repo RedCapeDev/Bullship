@@ -3,14 +3,16 @@
 # Both build stages run on the build machine's own architecture ($BUILDPLATFORM).
 # Go cross-compiles to the target, so a multi-arch build needs no emulation.
 
-FROM --platform=$BUILDPLATFORM node:26-alpine AS web
+# The build images are pinned by digest like the runtime image; Dependabot updates
+# the tag and the digest together. Use an even Node line: the odd ones are not LTS.
+FROM --platform=$BUILDPLATFORM node:26-alpine@sha256:454d0b047f8c94058fee4e5c4c05c6ff84eb61989321c334cbb6f343f295a9eb AS web
 WORKDIR /web
 COPY web/package.json web/package-lock.json ./
 RUN --mount=type=cache,target=/root/.npm npm ci
 COPY web/ ./
 RUN npm run build
 
-FROM --platform=$BUILDPLATFORM golang:1.27-alpine AS build
+FROM --platform=$BUILDPLATFORM golang:1.27-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280 AS build
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN --mount=type=cache,target=/go/pkg/mod go mod download

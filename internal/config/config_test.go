@@ -66,4 +66,16 @@ func TestConfigRejectsBadValues(t *testing.T) {
 	}
 }
 
+// A client key is public, so the stream cap is on unless the operator turns it off.
+func TestConfigStreamCapDefault(t *testing.T) {
+	t.Setenv("BULLSHIP_ADMIN_TOKEN", testAdminToken)
+	if c, err := FromEnv(); err != nil || c.MaxStreams != DefaultMaxStreams {
+		t.Fatalf("default: %d %v", c.MaxStreams, err)
+	}
+	t.Setenv("BULLSHIP_MAX_STREAMS", "0")
+	if c, err := FromEnv(); err != nil || c.MaxStreams != 0 {
+		t.Fatalf("explicit 0: %d %v", c.MaxStreams, err)
+	}
+}
+
 const testAdminToken = "bs_admin_testtoken0000000000000000"

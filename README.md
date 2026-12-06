@@ -57,8 +57,8 @@ start, with a message that says why.
 | `BULLSHIP_DB` | `bullship.db` (`/data/bullship.db` in the image) | The SQLite database. |
 | `BULLSHIP_ADDR` | `:8080` | Address for the UI, the API and the probes `/livez` and `/readyz`. |
 | `BULLSHIP_METRICS_ADDR` | off | Address for Prometheus metrics at `/metrics`, for example `:9090`. It has no authentication. |
-| `BULLSHIP_LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error`. Logs are JSON on stdout. |
-| `BULLSHIP_MAX_STREAMS` | no cap (1000 in the chart) | Open streams allowed at one time. Above it, the server answers 503 with `Retry-After`. |
+| `BULLSHIP_LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error`. Logs are JSON on stdout. At `info`, each change by an admin is one `audit` line. |
+| `BULLSHIP_MAX_STREAMS` | `1000` | Open streams allowed at one time. Above it, the server answers 503 with `Retry-After`. `0` means no cap. |
 | `BULLSHIP_CORS_ORIGINS` | none | Comma-separated origins that may call the SDK routes from a browser. |
 | `BULLSHIP_KEYS` | none | API keys from files, one per line: `<name> <server\|client> <env> <token file> [projects]`. The chart writes it from `staticKeys`. |
 
@@ -188,7 +188,8 @@ back to the same safe behaviour.
 
 - [Operations](docs/operations.md): back up, restore, upgrade, roll back, API keys from Secrets, Litestream.
 - [Architecture](docs/arc42.md).
-- [Contributing](CONTRIBUTING.md) and [security reports](SECURITY.md).
+- [Security](SECURITY.md): how to run it safely, what the project checks, how to report a problem.
+- [Contributing](CONTRIBUTING.md).
 
 ## License
 
