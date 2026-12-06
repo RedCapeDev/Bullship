@@ -2,7 +2,9 @@
   import 'layerchart/core.css'
   import { LineChart } from 'layerchart'
   import type { AnyScale } from 'layerchart/utils/scales.svelte'
+  import { onMount } from 'svelte'
   import { SvelteSet } from 'svelte/reactivity'
+  import { DUR, still } from '../motion'
   import type { MetricRange, MetricSeries } from '../api'
   import { byUnit, timeFull, timeTick } from './format'
 
@@ -26,6 +28,12 @@
   } = $props()
 
   const hidden = new SvelteSet<string>()
+  let intro = $state(!still)
+
+  onMount(() => {
+    const t = setTimeout(() => (intro = false), DUR.enter + 100)
+    return () => clearTimeout(t)
+  })
   const fmt = $derived(byUnit[data.unit])
 
   const rows = $derived.by(() => {
@@ -80,7 +88,7 @@
     <small>{data.unit}</small>
   </figcaption>
   {#if data.series.length}
-    <div class="plot" aria-hidden="true">
+    <div class="plot" class:intro aria-hidden="true">
       <LineChart
         data={rows}
         x="t"
@@ -153,6 +161,17 @@
     --color-surface-300: var(--panel);
     --color-surface-content: var(--text);
     --color-primary: var(--accent);
+  }
+  .plot.intro :global(.lc-path) {
+    animation: draw var(--dur-enter) var(--ease-out) both;
+  }
+  @keyframes draw {
+    from {
+      clip-path: inset(0 100% 0 0);
+    }
+    to {
+      clip-path: inset(0 0 0 0);
+    }
   }
   .plot :global(.lc-axis-tick-label),
   .plot :global(.lc-text) {

@@ -164,8 +164,38 @@ async function send(method: string, path: string, body?: unknown, signal?: Abort
   return res
 }
 
+let pending = 0
+let silent = false
+const pendingListeners = new Set<(n: number) => void>()
+
+export function onPending(fn: (n: number) => void): () => void {
+  pendingListeners.add(fn)
+  return () => pendingListeners.delete(fn)
+}
+
+const track = (d: number) => {
+  pending += d
+  for (const fn of pendingListeners) fn(pending)
+}
+
+// The flag is read synchronously when call() starts, so every request started inside fn stays out of the progress bar.
+export function quietly<T>(fn: () => T): T {
+  silent = true
+  try {
+    return fn()
+  } finally {
+    silent = false
+  }
+}
+
 async function call<T>(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
-  return (await (await send(method, path, body, signal)).json()) as T
+  const counted = !silent
+  if (counted) track(1)
+  try {
+    return (await (await send(method, path, body, signal)).json()) as T
+  } finally {
+    if (counted) track(-1)
+  }
 }
 
 export const listFlags = (project?: string) =>

@@ -1,6 +1,8 @@
 <script lang="ts">
   import { listEvents, type AuditEvent } from '../api'
   import { errMsg, notify } from '../store.svelte'
+  import Skeleton from '../Skeleton.svelte'
+  import { fadeOut, pop } from '../motion'
 
   const types = ['pipeline.created', 'pipeline.saved', 'pipeline.deleted', 'run.started', 'run.finished', 'run.cancelled', 'step.approved', 'step.rejected', 'release.promoted', 'flag.set_by_pipeline', 'http.POST', 'http.PUT', 'http.PATCH', 'http.DELETE']
 
@@ -9,6 +11,7 @@
   let events = $state<AuditEvent[]>([])
   let type = $state('')
   let shown = $state<number | null>(null)
+  let loading = $state(true)
 
   function diff(data: unknown) {
     const d = data as Saved
@@ -25,10 +28,13 @@
   $effect(() => {
     const t = type
     shown = null
-    listEvents({ type: t || undefined, limit: 100 }).then(
-      (e) => t === type && (events = e),
-      (e) => notify(errMsg(e), 'err'),
-    )
+    loading = true
+    listEvents({ type: t || undefined, limit: 100 })
+      .then(
+        (e) => t === type && (events = e),
+        (e) => notify(errMsg(e), 'err'),
+      )
+      .finally(() => t === type && (loading = false))
   })
 </script>
 
@@ -44,9 +50,12 @@
     </select>
   </header>
 
-  <div class="table">
+  <div class="table" aria-busy={loading}>
     <div class="grid" style="--cols: 180px minmax(0,1fr) 170px minmax(0,1.4fr)">
       <div class="tr th"><span>Time</span><span>Actor</span><span>Type</span><span>Target</span></div>
+      {#if loading}
+        <Skeleton rows={8} cols={4} />
+      {:else}
       {#each events as e (e.id)}
         <div class="tr">
           <span class="dim">{new Date(e.at).toLocaleString()}</span>
@@ -55,7 +64,7 @@
           <button class="link mono" type="button" aria-expanded={shown === e.id} onclick={() => (shown = shown === e.id ? null : e.id)}>{e.target}</button>
         </div>
         {#if shown === e.id}
-          <div class="detail">
+          <div class="detail" in:pop out:fadeOut>
             {#if e.type === 'pipeline.saved'}
               {@const d = diff(e.data)}
               <p class="mono">added: {d.added.join(', ') || 'none'}</p>
@@ -69,6 +78,7 @@
       {:else}
         <div class="empty"><b>No events</b>Nothing matches this filter.</div>
       {/each}
+      {/if}
     </div>
   </div>
 </div>

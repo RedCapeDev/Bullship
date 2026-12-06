@@ -1,5 +1,6 @@
 <script lang="ts">
   import { clearToken, listKeys, setToken } from '../api'
+  import Spinner from '../Spinner.svelte'
 
   let { onsuccess }: { onsuccess?: () => void } = $props()
   let token = $state('')
@@ -44,7 +45,7 @@
     </div>
     <div class="panel-foot">
       <span class="error" role="alert">{error}</span>
-      <button class="primary" type="submit" disabled={busy}>Sign in</button>
+      <button class="primary" type="submit" disabled={busy} aria-busy={busy}>{#if busy}<Spinner />{/if}Sign in</button>
     </div>
   </form>
 </div>

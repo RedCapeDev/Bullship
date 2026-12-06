@@ -2,11 +2,16 @@
   import { deleteFlag, listFlags, putFlag, putState, type Env, type FlagView } from '../api'
   import { db, errMsg, notify, PROD, run, slug, ui, focus } from '../store.svelte'
   import RowDelete from '../RowDelete.svelte'
+  import Skeleton from '../Skeleton.svelte'
+  import Spinner from '../Spinner.svelte'
+  import { flip } from 'svelte/animate'
+  import { DUR, fadeIn, fadeOut, ms, pop } from '../motion'
 
   let q = $state('')
   let creating = $state(false)
   let form = $state({ key: '', description: '', project: 'default' })
   let formError = $state('')
+  let saving = $state(false)
   let pending: { flag: FlagView; env: Env; on: boolean } | null = $state(null)
   let dialog: HTMLDialogElement | undefined = $state()
 
@@ -19,7 +24,7 @@
   )
   const hasProd = $derived(db.envs.some((e) => e.key === PROD))
   const prodOn = $derived(db.flags.filter((f) => f.environments[PROD]?.enabled).length)
-  const cols = $derived(`minmax(0,2.4fr) minmax(0,1fr) repeat(${db.envs.length}, minmax(${db.envs.length > 1 ? '110px' : '130px'},0.8fr)) 120px`)
+  const cols = $derived(`minmax(0,2.4fr) minmax(0,1fr) repeat(${Math.max(1, db.envs.length)}, minmax(${db.envs.length > 1 ? '110px' : '130px'},0.8fr)) 120px`)
   // Each environment column needs room; below this width the table scrolls instead of squeezing the flag column.
   const minWidth = $derived(Math.max(720, 520 + db.envs.length * 126))
 
@@ -40,8 +45,10 @@
     if (!key) return (formError = 'Key is required')
     // PUT is an upsert: without this check it would overwrite the existing flag.
     if (db.flags.some((f) => f.key === key)) return (formError = `"${key}" already exists`)
-    creating = false
+    saving = true
     await run(() => putFlag(key, form.description, form.project), `${key} created`)
+    saving = false
+    creating = false
   }
 
   function toggle(flag: FlagView, env: Env) {
@@ -75,7 +82,7 @@
   </header>
 
   {#if creating}
-    <form class="panel" onsubmit={create}>
+    <form class="panel" onsubmit={create} in:pop out:fadeOut>
       <div class="panel-head"><b>New flag</b><small>Created off in every environment</small></div>
       <div class="fields">
         <label
@@ -100,7 +107,7 @@
         <span class="error" role="alert">{formError}</span>
         <div>
           <button class="secondary" type="button" onclick={toggleCreate}>Cancel</button>
-          <button class="primary" type="submit">Create flag</button>
+          <button class="primary" type="submit" disabled={saving} aria-busy={saving}>{#if saving}<Spinner />{/if}Create flag</button>
         </div>
       </div>
     </form>
@@ -117,15 +124,18 @@
     </div>
   </div>
 
-  <div class="table">
+  <div class="table" aria-busy={!db.loaded}>
     <div class="grid" style="--cols: {cols}; --min: {minWidth}px">
       <div class="tr th">
         <span>Flag</span><span>Project</span>
         {#each db.envs as e (e.key)}<span>{e.name || e.key}</span>{/each}
         <span></span>
       </div>
+      {#if !db.loaded}
+        <Skeleton rows={5} cols={2 + db.envs.length} />
+      {:else}
       {#each visible as f (f.key)}
-        <div class="tr">
+        <div class="tr" in:fadeIn out:fadeOut animate:flip={{ duration: ms(DUR.base) }}>
           <div class="cell"><b class="mono">{f.key}</b><small>{f.description || 'No description'}</small></div>
           <div><span class="pill">{f.project}</span></div>
           {#each db.envs as e (e.key)}
@@ -146,6 +156,7 @@
           {#if db.flags.length}<b>No flags match</b>Try another search or project.{:else}<b>No flags yet</b>Create one to get started.{/if}
         </div>
       {/each}
+      {/if}
     </div>
   </div>
 </div>

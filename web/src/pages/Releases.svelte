@@ -2,12 +2,14 @@
   import { onMount } from 'svelte'
   import { listPipelines, listReleases, type Env, type Pipeline, type Release } from '../api'
   import { errMsg, notify, ui } from '../store.svelte'
+  import Skeleton from '../Skeleton.svelte'
 
   let pipes = $state<Pipeline[]>([])
   let envs = $state<Env[]>([])
   let releases = $state<Release[]>([])
   let a = $state('')
   let b = $state('')
+  let loading = $state(true)
 
   const cell = (p: string, e: string) => releases.find((r) => r.pipeline_id === p && r.env === e)
   const differs = (p: string) => !!a && !!b && cell(p, a)?.version !== cell(p, b)?.version
@@ -29,6 +31,7 @@
     } catch (e) {
       notify(errMsg(e), 'err')
     }
+    loading = false
   })
 
   function openRun(id: string) {
@@ -56,9 +59,12 @@
     </div>
   </header>
 
-  <div class="table">
+  <div class="table" aria-busy={loading}>
     <div class="grid" style="--cols: minmax(0,1.4fr) repeat({Math.max(envs.length, 1)}, minmax(0,1fr))">
       <div class="tr th"><span>Pipeline</span>{#each envs as e (e.key)}<span>{e.name || e.key}</span>{/each}</div>
+      {#if loading}
+        <Skeleton rows={4} cols={3} />
+      {:else}
       {#each pipes as p (p.id)}
         <div class="tr" class:diff={differs(p.id)}>
           <div class="cell"><b>{p.name}{#if differs(p.id)} <span title="Versions differ" aria-label="Versions differ">≠</span>{/if}</b><small class="dim">{p.project}</small></div>
@@ -77,6 +83,7 @@
       {:else}
         <div class="empty"><b>No pipelines yet</b>Create one to get started.</div>
       {/each}
+      {/if}
     </div>
   </div>
 </div>
@@ -86,6 +93,9 @@
     display: flex;
     gap: 8px;
     align-items: center;
+  }
+  .tr {
+    transition: background-color var(--dur) var(--ease-out);
   }
   .diff {
     background: color-mix(in srgb, var(--accent) 12%, transparent);

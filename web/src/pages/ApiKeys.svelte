@@ -2,10 +2,15 @@
   import { createKey, revokeKey, type KeyType } from '../api'
   import { db, errMsg, notify, PROD, refresh, run, focus } from '../store.svelte'
   import RowDelete from '../RowDelete.svelte'
+  import Skeleton from '../Skeleton.svelte'
+  import Spinner from '../Spinner.svelte'
+  import { flip } from 'svelte/animate'
+  import { DUR, fadeIn, fadeOut, ms, pop } from '../motion'
 
   let creating = $state(false)
   let form = $state({ name: '', type: 'server' as KeyType, env: PROD, projects: '*' })
   let formError = $state('')
+  let saving = $state(false)
   let secret = $state<{ name: string; token: string } | null>(null)
   let copied = $state(false)
 
@@ -26,6 +31,7 @@
       .split(',')
       .map((p) => p.trim())
       .filter(Boolean)
+    saving = true
     try {
       const res = await createKey({
         name,
@@ -40,6 +46,7 @@
       notify(errMsg(e), 'err')
     }
     await refresh()
+    saving = false
   }
 
   async function copy() {
@@ -76,7 +83,7 @@
   </header>
 
   {#if secret}
-    <div class="secret">
+    <div class="secret" in:pop out:fadeOut>
       <p><b>Key for {secret.name} created</b><small>Copy it now. It won't be shown again.</small></p>
       <div>
         <code>{secret.token}</code>
@@ -87,7 +94,7 @@
   {/if}
 
   {#if creating}
-    <form class="panel" onsubmit={create}>
+    <form class="panel" onsubmit={create} in:pop out:fadeOut>
       <div class="panel-head"><b>New API key</b><small>Server and client keys read flags for one environment</small></div>
       <div class="fields">
         <label>Name <input placeholder="checkout-service" {@attach focus} bind:value={form.name} /></label>
@@ -111,17 +118,20 @@
         <span class="error" role="alert">{formError}</span>
         <div>
           <button class="secondary" type="button" onclick={toggleCreate}>Cancel</button>
-          <button class="primary" type="submit">Create key</button>
+          <button class="primary" type="submit" disabled={saving} aria-busy={saving}>{#if saving}<Spinner />{/if}Create key</button>
         </div>
       </div>
     </form>
   {/if}
 
-  <div class="table">
+  <div class="table" aria-busy={!db.loaded}>
     <div class="grid" style="--cols: minmax(0,1.6fr) minmax(0,1.4fr) 130px 110px 120px; --min: 720px">
       <div class="tr th"><span>Name</span><span>Key</span><span>Environment</span><span>Last used</span><span></span></div>
+      {#if !db.loaded}
+        <Skeleton rows={3} cols={4} />
+      {:else}
       {#each db.keys as k (k.id)}
-        <div class="tr">
+        <div class="tr" in:fadeIn out:fadeOut animate:flip={{ duration: ms(DUR.base) }}>
           <div class="cell">
             <b>{k.name}</b><small>{k.type}, {k.static ? 'Static, from BULLSHIP_KEYS' : `Created ${date(k.created_at)}`}</small>
           </div>
@@ -137,6 +147,7 @@
       {:else}
         <div class="empty"><b>No API keys yet</b>Create one to connect an SDK.</div>
       {/each}
+      {/if}
     </div>
   </div>
 </div>

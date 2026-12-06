@@ -7,6 +7,7 @@
     monitorSeries,
     monitorStatus,
     monitorSummary,
+    quietly,
     type Metric,
     type MetricRange,
     type MetricSeries,
@@ -18,8 +19,12 @@
   import { errMsg } from '../store.svelte'
   import MetricChart from '../monitoring/MetricChart.svelte'
   import PodTable from '../monitoring/PodTable.svelte'
-  import { bytes, cores, maybe, rangeMs } from '../monitoring/format'
+  import CountUp from '../monitoring/CountUp.svelte'
+  import Skeleton from '../Skeleton.svelte'
+  import Spinner from '../Spinner.svelte'
+  import { bytes, cores, rangeMs } from '../monitoring/format'
 
+  const whole = (v: number) => String(Math.round(v))
   const REFRESH = 30_000
   const TIMEOUT = 15_000
   const metrics: { id: Metric; title: string }[] = [
@@ -92,7 +97,7 @@
           set(errMsg(e))
           return null
         })
-      const [p, s, r, m] = await Promise.all([
+      const all = () => Promise.all([
         st.kube ? soft(monitorPods(ns, signal), (e) => (ke = e)) : null,
         st.kube ? soft(monitorSummary(ns, signal), (e) => (ke ||= e)) : null,
         listReleases().catch(() => ({ releases: [] })),
@@ -100,6 +105,7 @@
           ? soft(Promise.all(metrics.map((x) => monitorSeries({ ...q, metric: x.id }, signal))), (e) => (pe = e))
           : null,
       ])
+      const [p, s, r, m] = await (background ? quietly(all) : all())
       if (ctl !== c) return
       error = ''
       kubeErr = ke
@@ -188,8 +194,8 @@
           {#each ranges as r (r)}<option value={r}>Last {r}</option>{/each}
         </select>
       </label>
-      <button class="secondary" type="button" onclick={retry} disabled={loading} aria-label="Refresh now">
-        {loading ? 'Loading…' : 'Refresh'}
+      <button class="secondary" type="button" onclick={retry} disabled={loading} aria-busy={loading} aria-label="Refresh now">
+        {#if loading}<Spinner />{/if}Refresh
       </button>
     </div>
   </header>
@@ -197,7 +203,7 @@
   {#if error}
     <div class="notice err" role="alert">
       <div><b>Could not load monitoring data</b><small>{error}</small></div>
-      <button class="secondary" type="button" onclick={retry} disabled={loading}>Retry</button>
+      <button class="secondary" type="button" onclick={retry} disabled={loading} aria-busy={loading}>{#if loading}<Spinner />{/if}Retry</button>
     </div>
   {/if}
 
@@ -218,20 +224,18 @@
 
   {#if !status && busy}
     <section class="tiles" aria-label="Summary" aria-busy="true">
-      <span class="sr">Loading</span>
-      {#each Array(5) as _, i (i)}<div class="tile skel"></div>{/each}
+      {#each Array(5) as _, i (i)}<Skeleton h="82px" label={i ? '' : 'Loading'} />{/each}
     </section>
   {:else if status?.kube && !kubeErr}
     <section class="tiles" aria-label="Summary" aria-busy={!summary && busy}>
       {#if summary || !busy}
-        <div class="tile"><small>Pods running</small><b>{maybe(summary?.running, String)}<span>&nbsp;/ {maybe(summary?.pods, String)}</span></b></div>
-        <div class="tile"><small>Not ready</small><b class:warn={!!summary?.not_ready}>{maybe(summary?.not_ready, String)}</b></div>
-        <div class="tile"><small>Restarts, 24 h</small><b class:warn={!!summary?.restarts_24h}>{maybe(summary?.restarts_24h, String)}</b></div>
-        <div class="tile"><small>CPU in use</small><b>{maybe(summary?.cpu_cores, cores)}</b></div>
-        <div class="tile"><small>Memory in use</small><b>{maybe(summary?.memory_bytes, bytes)}</b></div>
+        <div class="tile"><small>Pods running</small><b><CountUp value={summary?.running} format={whole} /><span>&nbsp;/ <CountUp value={summary?.pods} format={whole} /></span></b></div>
+        <div class="tile"><small>Not ready</small><b class:warn={!!summary?.not_ready}><CountUp value={summary?.not_ready} format={whole} /></b></div>
+        <div class="tile"><small>Restarts, 24 h</small><b class:warn={!!summary?.restarts_24h}><CountUp value={summary?.restarts_24h} format={whole} /></b></div>
+        <div class="tile"><small>CPU in use</small><b><CountUp value={summary?.cpu_cores} format={cores} /></b></div>
+        <div class="tile"><small>Memory in use</small><b><CountUp value={summary?.memory_bytes} format={bytes} /></b></div>
       {:else}
-        <span class="sr">Loading</span>
-        {#each Array(5) as _, i (i)}<div class="tile skel"></div>{/each}
+        {#each Array(5) as _, i (i)}<Skeleton h="82px" label={i ? '' : 'Loading'} />{/each}
       {/if}
     </section>
   {/if}
@@ -254,7 +258,7 @@
         {#if d}
           <MetricChart title={m.title} data={d} {range} {domain} {markers} {look} />
         {:else if busy}
-          <div class="chart-skel skel"><span class="sr">Loading {m.title}</span></div>
+          <Skeleton h="290px" label="Loading {m.title}" />
         {/if}
       {/each}
     </div>
@@ -266,7 +270,7 @@
       {#if pods}
         <PodTable {pods} {usage} selected={pod} onselect={status.prometheus ? (p) => (pod = p) : undefined} />
       {:else if busy}
-        <div class="table-skel skel"><span class="sr">Loading pods</span></div>
+        <Skeleton h="220px" label="Loading pods" />
       {/if}
     </section>
   {/if}
@@ -396,35 +400,5 @@
     display: flex;
     flex-direction: column;
     gap: 12px;
-  }
-  .skel {
-    border-radius: 12px;
-    border: 1px solid var(--line);
-    background: linear-gradient(90deg, var(--surface) 0%, var(--hover) 50%, var(--surface) 100%) 0 0 / 200% 100%;
-    animation: shimmer 1.4s ease-in-out infinite;
-  }
-  .chart-skel {
-    height: 290px;
-  }
-  .table-skel {
-    height: 220px;
-  }
-  .sr {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
-  }
-  @keyframes shimmer {
-    to {
-      background-position: -200% 0;
-    }
-  }
-  @media (prefers-reduced-motion: reduce) {
-    .skel {
-      animation: none;
-    }
   }
 </style>

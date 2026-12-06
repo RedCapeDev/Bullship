@@ -8,7 +8,7 @@ export const PROD = 'production'
 
 export const ui = $state({ page: 'flags' as Page, project: 'all', pipeline: '', run: '', dirty: false })
 export const leave = () => !ui.dirty || confirm('Discard unsaved pipeline changes?')
-export const db = $state({ flags: [] as FlagView[], projects: [] as Project[], envs: [] as Env[], keys: [] as ApiKey[] })
+export const db = $state({ flags: [] as FlagView[], projects: [] as Project[], envs: [] as Env[], keys: [] as ApiKey[], loaded: false })
 export const toast = $state({ msg: '', tone: 'on' as 'on' | 'off' | 'err' })
 
 export const errMsg = (e: unknown) => String(e instanceof Error ? e.message : e)
@@ -33,6 +33,7 @@ export async function refresh() {
   } catch (e) {
     notify(errMsg(e), 'err')
   }
+  db.loaded = true
 }
 
 // run performs one API change, reports it in a toast and reloads the data.

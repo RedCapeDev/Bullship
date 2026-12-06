@@ -14,6 +14,10 @@
   } from '../api'
   import { db, errMsg, focus, leave, notify, ui } from '../store.svelte'
   import RowDelete from '../RowDelete.svelte'
+  import Skeleton from '../Skeleton.svelte'
+  import Spinner from '../Spinner.svelte'
+  import { flip } from 'svelte/animate'
+  import { DUR, fadeIn, fadeOut, ms, pop, rise } from '../motion'
   import Canvas from '../pipelines/Canvas.svelte'
   import ParamPanel from '../pipelines/ParamPanel.svelte'
   import { blocks, groups } from '../pipelines/blocks'
@@ -31,6 +35,8 @@
   let plan: PlanNode[] = $state([])
   let asking: 'preview' | 'run' | null = $state(null)
   let runParams: Record<string, string> = $state({})
+  let loading = $state(true)
+  let busy: 'create' | 'save' | 'submit' | null = $state(null)
 
   const readonly = $derived(!pipe || version !== pipe.version)
   const declared = $derived(
@@ -47,7 +53,18 @@
 
   $effect(() => () => (ui.dirty = false))
 
-  const reload = async () => (list = (await attempt(listPipelines)) ?? list)
+  const reload = async () => {
+    list = (await attempt(listPipelines)) ?? list
+    loading = false
+  }
+  const busyWith = async <T,>(kind: NonNullable<typeof busy>, fn: () => Promise<T>) => {
+    busy = kind
+    try {
+      return await fn()
+    } finally {
+      busy = null
+    }
+  }
   reload()
 
   $effect(() => {
@@ -78,7 +95,7 @@
     const name = form.name.trim()
     if (!name) return (formError = 'Name is required')
     const start = { id: 'start', type: 'start', label: 'Start', params: {}, position: { x: 0, y: 0 } }
-    const p = await attempt(() => createPipeline({ project: form.project, name, graph: { nodes: [start], edges: [] } }))
+    const p = await busyWith('create', () => attempt(() => createPipeline({ project: form.project, name, graph: { nodes: [start], edges: [] } })))
     if (!p) return
     creating = false
     await reload()
@@ -115,12 +132,15 @@
 
   async function save() {
     if (!pipe) return
-    const p = await attempt(() => savePipeline(pipe!.id, $state.snapshot(graph)))
-    if (!p) return
-    notify(`Saved version ${p.version}`)
-    const full = await attempt(() => getPipeline(p.id))
-    if (ui.pipeline === p.id) show(full ?? (p.graph ? p : { ...p, graph: $state.snapshot(graph) }))
-    reload()
+    const saved = await busyWith('save', async () => {
+      const p = await attempt(() => savePipeline(pipe!.id, $state.snapshot(graph)))
+      if (!p) return
+      notify(`Saved version ${p.version}`)
+      const full = await attempt(() => getPipeline(p.id))
+      if (ui.pipeline === p.id) show(full ?? (p.graph ? p : { ...p, graph: $state.snapshot(graph) }))
+      return p
+    })
+    if (saved) reload()
   }
 
   function ask(kind: 'preview' | 'run') {
@@ -134,13 +154,13 @@
     const id = pipe.id
     const body = { version, params: Object.fromEntries(Object.entries(runParams).filter(([, v]) => v !== '')) }
     if (asking === 'preview') {
-      const res = await attempt(() => planPipeline(id, body))
+      const res = await busyWith('submit', () => attempt(() => planPipeline(id, body)))
       if (!res) return
       plan = res.nodes
       mode = 'plan'
       asking = null
     } else {
-      const r = await attempt(() => startRun(id, body))
+      const r = await busyWith('submit', () => attempt(() => startRun(id, body)))
       if (!r) return
       ui.run = r.id
       ui.page = 'runs'
@@ -151,7 +171,7 @@
 <svelte:window onbeforeunload={(e) => ui.dirty && e.preventDefault()} />
 
 {#if !ui.pipeline}
-  <div class="page">
+  <div class="page" in:rise>
     <header class="head">
       <div>
         <h1>Pipelines</h1>
@@ -161,7 +181,7 @@
     </header>
 
     {#if creating}
-      <form class="panel" onsubmit={create}>
+      <form class="panel" onsubmit={create} in:pop out:fadeOut>
         <div class="panel-head"><b>New pipeline</b><small>Starts with a start block</small></div>
         <div class="fields">
           <label>Name <input name="name" placeholder="deploy-api" {@attach focus} bind:value={form.name} /></label>
@@ -176,17 +196,22 @@
           <span class="error" role="alert">{formError}</span>
           <div>
             <button class="secondary" type="button" onclick={toggleCreate}>Cancel</button>
-            <button class="primary" type="submit">Create pipeline</button>
+            <button class="primary" type="submit" disabled={busy === 'create'} aria-busy={busy === 'create'}
+              >{#if busy === 'create'}<Spinner />{/if}Create pipeline</button
+            >
           </div>
         </div>
       </form>
     {/if}
 
-    <div class="table">
+    <div class="table" aria-busy={loading}>
       <div class="grid" style="--cols: minmax(0,2.4fr) minmax(0,1fr) 90px 120px">
         <div class="tr th"><span>Pipeline</span><span>Project</span><span>Version</span><span></span></div>
+        {#if loading}
+          <Skeleton rows={4} cols={3} />
+        {:else}
         {#each list as p (p.id)}
-          <div class="tr">
+          <div class="tr" in:fadeIn out:fadeOut animate:flip={{ duration: ms(DUR.base) }}>
             <div class="cell"><button class="link" type="button" onclick={() => (ui.pipeline = p.id)}>{p.name}</button></div>
             <div><span class="pill">{p.project}</span></div>
             <span class="mono dim">v{p.version}</span>
@@ -195,20 +220,26 @@
         {:else}
           <div class="empty"><b>No pipelines yet</b>Create one to get started.</div>
         {/each}
+        {/if}
       </div>
     </div>
   </div>
 {:else}
-  <div class="page editor-page">
+  <div class="page editor-page" in:rise aria-busy={!pipe}>
     <header class="head">
       <div>
         <button class="link" type="button" onclick={() => leave() && (ui.pipeline = '')}>Pipelines</button>
-        <h1>{pipe?.name ?? 'Loading'}</h1>
+        {#if pipe}
+        <h1>{pipe.name}</h1>
         <p>
-          {pipe?.project ?? ''}, version {version}{readonly ? ' (read-only)' : ''}{ui.dirty ? ', unsaved changes' : ''}{mode === 'plan'
+          {pipe.project}, version {version}{readonly ? ' (read-only)' : ''}{ui.dirty ? ', unsaved changes' : ''}{mode === 'plan'
             ? ', preview'
             : ''}
         </p>
+        {:else}
+          <h1><Skeleton h="22px" w="200px" /></h1>
+          <p><Skeleton w="140px" label="" /></p>
+        {/if}
       </div>
       <div class="actions">
         {#if pipe}
@@ -232,12 +263,14 @@
         <button class="secondary" type="button" disabled={ui.dirty} title={ui.dirty ? 'Save first' : undefined} onclick={() => ask('run')}
           >Run</button
         >
-        <button class="primary" type="button" disabled={readonly || !ui.dirty} onclick={save}>Save</button>
+        <button class="primary" type="button" disabled={readonly || !ui.dirty || busy === 'save'} aria-busy={busy === 'save'} onclick={save}
+          >{#if busy === 'save'}<Spinner />{/if}Save</button
+        >
       </div>
     </header>
 
     {#if asking}
-      <form class="panel" onsubmit={submit}>
+      <form class="panel" onsubmit={submit} in:pop out:fadeOut>
         <div class="panel-head">
           <b>{asking === 'preview' ? 'Preview' : 'Run'} version {version}</b><small>Empty fields use no value</small>
         </div>
@@ -252,7 +285,9 @@
           <span></span>
           <div>
             <button class="secondary" type="button" onclick={() => (asking = null)}>Cancel</button>
-            <button class="primary" type="submit">{asking === 'preview' ? 'Show plan' : 'Start run'}</button>
+            <button class="primary" type="submit" disabled={busy === 'submit'} aria-busy={busy === 'submit'}
+              >{#if busy === 'submit'}<Spinner />{/if}{asking === 'preview' ? 'Show plan' : 'Start run'}</button
+            >
           </div>
         </div>
       </form>
@@ -281,6 +316,8 @@
           <ParamPanel {graph} {sel} pipelines={list.filter((p) => p.id !== pipe?.id)} readonly={readonly || mode !== 'edit'} onchange={change} />
         {/key}
       </div>
+    {:else}
+      <div class="editor-skel"><Skeleton h="100%" label="" /></div>
     {/if}
   </div>
 {/if}
@@ -294,7 +331,7 @@
     gap: 8px;
     align-items: center;
   }
-  .actions button:disabled {
+  .actions button:disabled:not([aria-busy='true']) {
     opacity: 0.5;
   }
   .editor {
@@ -306,6 +343,15 @@
     border-radius: 12px;
     overflow: hidden;
     background: var(--surface);
+  }
+  .editor-skel {
+    flex: 1;
+    min-height: 480px;
+    display: flex;
+    flex-direction: column;
+  }
+  .editor-skel :global(.skel) {
+    flex: 1;
   }
   .palette,
   .editor :global(.params) {

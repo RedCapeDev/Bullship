@@ -259,7 +259,7 @@
     width: 10px;
     height: 10px;
     border-width: 2px;
-    transition: transform 0.12s, background-color 0.12s, border-color 0.12s;
+    transition: transform var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out);
   }
   .canvas :global(.svelte-flow__handle::after) {
     content: '';
@@ -301,7 +301,7 @@
     display: flex;
     flex-direction: column;
     gap: 6px;
-    transition: border-color 0.15s, box-shadow 0.15s;
+    transition: border-color var(--dur) var(--ease-out), box-shadow var(--dur) var(--ease-out), opacity var(--dur) var(--ease-out);
   }
   .canvas :global(.svelte-flow__node:hover .block) {
     border-color: var(--input-line);
@@ -400,6 +400,7 @@
     color: var(--state);
     font-size: 11px;
     font-weight: 500;
+    transition: background-color var(--dur) var(--ease-out), color var(--dur) var(--ease-out);
   }
   .canvas :global(.dot) {
     position: relative;
@@ -450,7 +451,7 @@
     inset: 0;
     border-radius: 50%;
     background: currentColor;
-    animation: block-pulse 1.6s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+    animation: block-pulse 1.6s var(--ease-out) infinite;
   }
   .canvas :global([data-status='failed'] .block-note),
   .canvas :global([data-status='error'] .block-note),
