@@ -1,6 +1,6 @@
-# Bullship — Architecture Documentation (arc42)
+# Bullship: Architecture Documentation (arc42)
 
-> Living document. Sections describe what **exists today** unless marked *(planned)*. Update a section in the same change that alters it. `TBD` means not decided yet — do not invent content.
+> Living document. Sections describe what **exists today** unless marked *(planned)*. Update a section in the same change that alters it. `TBD` means not decided yet, do not invent content.
 
 Kubernetes rebuild, its decisions and its test results: [k8s-rebuild-plan.md](k8s-rebuild-plan.md). Operations: [operations.md](operations.md). The original PRD and plans are not in this repository.
 
@@ -42,7 +42,7 @@ Capabilities in scope for the MVP (see PRD for status):
 | Constraint | Detail |
 |---|---|
 | Stack | Go (backend), Svelte 5 + Vite + TypeScript (UI), SQLite (storage) |
-| SQLite driver | `modernc.org/sqlite` — pure Go, no CGO, easy cross-compilation |
+| SQLite driver | `modernc.org/sqlite`, pure Go, no CGO, easy cross-compilation |
 | Licensing | Apache-2.0 for the server, the chart and the SDKs (ADR 7) |
 | Deployment | Single self-hosted binary with the UI embedded; the supported install is the Helm chart, one pod |
 | Budget / team | Small project, minimal dependencies preferred |
@@ -95,7 +95,7 @@ Convention: simplifications with a known ceiling are marked in code with a `pony
 
 ## 5. Building Block View
 
-### 5.1 Level 1 — whole system
+### 5.1 Level 1: whole system
 ```
 ┌───────────────────────────── bullship (Go binary) ─────────────────────────────┐
 │  HTTP mux ──▶ handlers ──▶ Store (in-memory map, RWMutex) ──▶ SQLite (WAL)     │
@@ -105,7 +105,7 @@ Convention: simplifications with a known ceiling are marked in code with a `pony
 └────────────────────────────────────────────────────────────────────────────────┘
 ```
 
-### 5.2 Level 2 — building blocks
+### 5.2 Level 2: building blocks
 | Block | Location | Responsibility |
 |---|---|---|
 | Entry point | `cmd/bullship/main.go` | `main()`: subcommands (`version`, `healthcheck`, `backup`, `restore`), JSON logs, Go memory limit from the cgroup, the build version |
@@ -130,6 +130,7 @@ Convention: simplifications with a known ceiling are marked in code with a `pony
 | Pipelines | `internal/pipeline/` | Pipeline definitions (immutable versions), the run engine (one goroutine per run), the block catalogue, plan and export |
 | Kubernetes client | `internal/kube/` | Minimal `net/http` client for Jobs, pods and pod logs; in-cluster service account or `BULLSHIP_KUBE_API` |
 | Pipeline routes | `internal/server/pipelines.go` | `/api/pipelines/...` routes (admin key), including `GET /api/pipelines/export` |
+| Monitoring | `internal/monitor/`, `internal/server/monitor.go` | Prometheus range queries and pod parsing; `/api/monitor/...` routes (admin key) for the Monitoring page |
 | Helm chart | `charts/bullship/` | StatefulSet with one replica and a PVC, Pod Security "restricted", optional Ingress, HTTPRoute, NetworkPolicy, ServiceMonitor; with `pipelines.enabled`, a Role and RoleBinding for Jobs per namespace and an optional Git export CronJob |
 | Web UI | `web/src/` | Svelte 5 app: Flags, Projects, Environments and API keys pages are live; Login with admin token; Settings and Segments on mock data (`web/src/mock.ts`) |
 
@@ -141,9 +142,9 @@ Convention: simplifications with a known ceiling are marked in code with a `pony
 - Not yet supported: percentage rollouts, regex, semver, segments *(planned)*.
 
 ### 5.4 Data model
-A flag is a global **definition** (`key`, `description`, `project`) plus one **state** per environment (`enabled`, `default`, `rules`). `Store` keeps `defs`, `projects`, `envs` and `state` maps under one `RWMutex`; `Store.Get(env, key)` merges definition and state into a `Flag`, so the evaluation engine is unaware of environments. Design spec: [milestone-1-flags-environments.md](milestone-1-flags-environments.md). API keys are stored in `api_keys` and mirrored in `Auth` (see 5.2). Pipelines add their own tables (migration 3) and the `events` table that records each admin change. Design spec: [superpowers/specs/2026-12-06-pipelines-design.md](superpowers/specs/2026-12-06-pipelines-design.md). Further blocks to add: segments.
+A flag is a global **definition** (`key`, `description`, `project`) plus one **state** per environment (`enabled`, `default`, `rules`). `Store` keeps `defs`, `projects`, `envs` and `state` maps under one `RWMutex`; `Store.Get(env, key)` merges definition and state into a `Flag`, so the evaluation engine is unaware of environments. Design spec: [milestone-1-flags-environments.md](milestone-1-flags-environments.md). API keys are stored in `api_keys` and mirrored in `Auth` (see 5.2). Pipelines add their own tables (migration 3) and the `events` table that records each admin change. Design spec: [design/2026-12-06-pipelines-design.md](design/2026-12-06-pipelines-design.md). Monitoring design: [design/2026-12-06-monitoring-design.md](design/2026-12-06-monitoring-design.md). Further blocks to add: segments.
 
-Roadmap beyond Unleash OSS (features Unleash reserves for Enterprise: streaming, projects, dependencies, SSO, RBAC, change requests, analytics, signals, release templates): [superpowers/specs/2026-10-20-beyond-unleash-oss-design.md](superpowers/specs/2026-10-20-beyond-unleash-oss-design.md) *(proposed)*.
+Roadmap beyond Unleash OSS (features Unleash reserves for Enterprise: streaming, projects, dependencies, SSO, RBAC, change requests, analytics, signals, release templates): [design/2026-10-20-beyond-unleash-oss-design.md](design/2026-10-20-beyond-unleash-oss-design.md) *(proposed)*.
 
 ---
 
@@ -155,7 +156,7 @@ Roadmap beyond Unleash OSS (features Unleash reserves for Enterprise: streaming,
 3. `Flag.Evaluate(ctx)` returns the value and a reason.
 4. Response: `{"key", "value", "reason"}`. Unknown environment or flag gives 404.
 
-`POST /api/environments/{env}/evaluate` does the same for all flags and returns `{key: value, ...}` — what an app client fetches on startup.
+`POST /api/environments/{env}/evaluate` does the same for all flags and returns `{key: value, ...}`, what an app client fetches on startup.
 
 ### 6.2 Change a flag
 1. `PUT /api/environments/{env}/flags/{key}` with `{enabled, default, rules}` (omitted `default` becomes `false`, omitted `rules` becomes `[]`). Environment and flag must exist.

@@ -35,8 +35,20 @@ admin API key) and `git-token`. The repository needs at least one commit on
 the branch. When both `networkPolicy.enabled` and `pipelines.enabled` are set, the chart
 allows egress on TCP 443 and 6443 for the Kubernetes API, and on port 53 for DNS. Pipeline blocks `http` and `metric_gate` that
 call other ports need `networkPolicy.extraEgress`.
+
 Backups, restores, upgrades and API keys from Secrets are in
 [`docs/operations.md`](docs/operations.md).
+
+### Pipelines usage
+
+- Block params may use `${param.NAME}`, `${run.id}` and `${steps.NODE.output.KEY}`.
+- The text of a `script` block is never expanded. Run params reach the script as env `BS_PARAM_<NAME>`, for example `echo "$BS_PARAM_TAG"`.
+- Preview shows the plan: blocks that run, skipped blocks with the reason, and the image and command of each container block.
+
+**Warning:** the params of `http` and `metric_gate` blocks are stored in plain
+text. They appear in the audit log and in the Git export. Do not put tokens in
+them, for example a webhook URL with a token. Use a proxy that reads the token
+from a Kubernetes Secret, or a `container` step with `secret_env`.
 
 ## Run with Docker
 
@@ -73,6 +85,8 @@ start, with a message that says why.
 | `BULLSHIP_KUBE_TOKEN_FILE` | in-cluster token | File with the bearer token for `BULLSHIP_KUBE_API`. |
 | `BULLSHIP_STEP_SERVICE_ACCOUNT` | namespace default | Service account that pipeline step pods run under. The chart sets it from `pipelines.stepServiceAccount`. |
 | `BULLSHIP_STEP_NAMESPACE` | `default` | Namespace where pipeline steps run. The chart sets it to the first of `pipelines.namespaces`. |
+| `BULLSHIP_PROMETHEUS_URL` | none | Prometheus base URL for the monitoring charts, `http` or `https` only. Without it, the dashboard shows the pod table only. The chart sets it from `monitoring.prometheusURL`. With `networkPolicy.enabled`, set `monitoring.prometheusPort` to the Prometheus pod port when it differs from the Service port, for example 9090 behind port 80. |
+| `BULLSHIP_MONITOR_NAMESPACES` | `BULLSHIP_STEP_NAMESPACE` | Comma-separated namespaces the monitoring dashboard may show. A request for another namespace gets 403. The chart sets it from `monitoring.namespaces`, else `pipelines.namespaces`. |
 
 The Go runtime memory limit is set to 80 % of the container memory limit, unless
 `GOMEMLIMIT` is set.

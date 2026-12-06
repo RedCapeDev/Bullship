@@ -1,7 +1,7 @@
 # Core milestones M2–M5: design spec
 
 > **Status: PROPOSED.** This document covers milestones M2–M5, which arc42 names but no spec describes yet. The PRD (`.claude/prds/bullship.prd.md`) is not in this checkout, so every decision below is a design call. Each one is marked so it can be reviewed.
-> Related: [arc42](../../arc42.md), [M1 spec](../../milestone-1-flags-environments.md), [roadmap beyond Unleash OSS](2026-10-20-beyond-unleash-oss-design.md).
+> Related: [arc42](../arc42.md), [M1 spec](../milestone-1-flags-environments.md), [roadmap beyond Unleash OSS](2026-10-20-beyond-unleash-oss-design.md).
 > Code-level names for every milestone: [milestones index](../plans/2026-10-20-milestones-index.md).
 
 ## M2: Authentication, API keys, SDKs

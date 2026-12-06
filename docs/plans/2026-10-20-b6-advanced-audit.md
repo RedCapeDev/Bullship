@@ -1,14 +1,12 @@
 # B6 Advanced Audit, Timeline and Scheduler Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
-
 **Goal:** Every audit event carries the object before and after the change plus the client IP and user agent, can be filtered, paged and exported as NDJSON, is purged by a retention setting, and is shown as a per-flag timeline with a JSON diff. The same milestone introduces the single durable scheduler that B7, B8 and B10 reuse.
 
 **Architecture:** `scheduler.go` has one goroutine, a `jobs` table for durable one-shot jobs (job body and its status update commit in one transaction) and in-memory periodic tasks (`Every`). Time is injected, so tests drive it with a fake clock through a private `tick`. Request metadata (IP, UA) rides the request context from an outermost middleware to `recordEvent`. `recordEvent` refuses `*.updated|deleted|revoked` events that did not declare `Before`, so a forgotten call site fails loudly in tests.
 
 **Tech Stack:** Go stdlib (`net/netip`, `net/http`, `database/sql`), `modernc.org/sqlite` (existing), plain `testing`; Svelte 5 + TypeScript UI; `node --test` for the one pure-TS diff helper.
 
-**Spec:** [docs/superpowers/specs/2026-10-20-beyond-unleash-oss-design.md](../specs/2026-10-20-beyond-unleash-oss-design.md) §6 B6 and §7 decision 11; contract: [milestones index](2026-10-20-milestones-index.md) "B6: produces". Builds on M4's audit log ([core milestones spec](../specs/2026-10-20-core-milestones-m2-m5-design.md) M4).
+**Spec:** [docs/design/2026-10-20-beyond-unleash-oss-design.md](../design/2026-10-20-beyond-unleash-oss-design.md) §6 B6 and §7 decision 11; contract: [milestones index](2026-10-20-milestones-index.md) "B6: produces". Builds on M4's audit log ([core milestones spec](../design/2026-10-20-core-milestones-m2-m5-design.md) M4).
 
 **Precondition:** Every earlier row of the index has merged, M4 and B4 in particular. Before Task 2 read `audit.go` and `authz.go`: the `events` columns (assumed snake_case of the `Event` fields: `id, at, actor_type, actor_id, actor_name, type, project, env, flag, data`), the encoding of `at`, the JSON tags on `Event` and the route guard on `GET /api/events` are M4's and are reused as-is. The tests assume `GET /api/events` returns a JSON array of `Event`, and that `App` has fields `store`, `auth` (M2), `authz` (B4).
 
@@ -549,7 +547,7 @@ git commit -m "feat(ui): flag timeline with JSON diff and audit filters"
 ### Task 7: Docs and spec status
 
 **Files:**
-- Modify: `docs/arc42.md`, `docs/superpowers/specs/2026-10-20-beyond-unleash-oss-design.md` (heading of §6 B6)
+- Modify: `docs/arc42.md`, `docs/design/2026-10-20-beyond-unleash-oss-design.md` (heading of §6 B6)
 
 **Interfaces:**
 - Consumes: everything above.
@@ -571,7 +569,7 @@ Expected: PASS
 - [ ] **Step 4: Commit**
 
 ```bash
-git add docs/arc42.md docs/superpowers/specs/2026-10-20-beyond-unleash-oss-design.md
+git add docs/arc42.md docs/design/2026-10-20-beyond-unleash-oss-design.md
 git commit -m "docs: arc42 and spec status for B6"
 ```
 

@@ -1,14 +1,12 @@
 # M1 Flags & Environments Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
-
 **Goal:** A team creates a flag once and toggles it independently per environment (`production`, `staging`, ...), through the API and the Flags/Environments UI pages.
 
 **Architecture:** The flat `flags` table becomes a global definition (`flags`) plus per-environment state (`flag_env`) and an `environments` table. `main.go` splits into one file per area (`config.go`, `app.go`, `db.go`, `errors.go`, `store.go`, `api_flags.go`, `api_envs.go`). `Store` keeps `defs`, `envs`, `state` maps under one `RWMutex`; reads never touch SQLite; writes go SQLite first, memory second. `Store.Get(env, key)` merges definition and state into the existing `Flag`, so `eval.go` is untouched.
 
 **Tech Stack:** Go stdlib (`net/http` 1.22+ mux patterns), `modernc.org/sqlite` (existing), plain `testing` + `net/http/httptest`; Svelte 5 runes + TypeScript (existing).
 
-**Spec:** [docs/milestone-1-flags-environments.md](../../milestone-1-flags-environments.md); names follow the [milestones index](2026-10-20-milestones-index.md) "M1: produces".
+**Spec:** [docs/milestone-1-flags-environments.md](../milestone-1-flags-environments.md); names follow the [milestones index](2026-10-20-milestones-index.md) "M1: produces".
 
 ## Global Constraints
 

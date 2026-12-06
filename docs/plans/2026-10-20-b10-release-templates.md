@@ -1,14 +1,12 @@
 # B10 Release Templates and Safeguards Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
-
 **Goal:** Teams define a release template (1% → 10% → 50% → 100%), apply it to a (flag, env), and Bullship walks the flag through the milestones: manually, on a timer, through change requests where the env requires them, and with B9 signals pausing or rolling back the release. Unleash gates release templates and safeguards behind Enterprise.
 
 **Architecture:** `releases.go` holds templates and release plans (two tables, one appended migration). A plan is a small state machine driven by five inputs: HTTP actions, the durable scheduler job `release.advance`, B9 signals (`App.OnSignal`), and B7 change-request outcomes (`App.OnChangeRequest`). Every transition runs in one SQLite transaction that updates the plan row, writes the env state (or creates a change request), schedules or cancels the timer job and records an audit event. Bullship computes no metrics; thresholds live in the alerting system that sends the signal.
 
 **Tech Stack:** Go stdlib, `modernc.org/sqlite` (existing), Svelte 5 + TypeScript (existing), plain `testing` + `httptest`.
 
-**Spec:** [docs/superpowers/specs/2026-10-20-beyond-unleash-oss-design.md](../specs/2026-10-20-beyond-unleash-oss-design.md) §6 B10 and §7 call 5. Contract: [milestones index](2026-10-20-milestones-index.md), "B10: produces".
+**Spec:** [docs/design/2026-10-20-beyond-unleash-oss-design.md](../design/2026-10-20-beyond-unleash-oss-design.md) §6 B10 and §7 call 5. Contract: [milestones index](2026-10-20-milestones-index.md), "B10: produces".
 
 **Precondition:** every earlier row of the index has merged, including M5 (`eval.Rule` with `Rollout`, `Rule.Validate`), B9 (`App.OnSignal`, `flatten`, signal endpoints) and B7. B7 provides the seams this plan uses (see `## Contract deviations`): `Store.PutStateTx`, `Scheduler.AfterCommit`, `App.withTx` (commit, then the after-commit funcs run; rollback discards them), `Store.CRRequired`, `App.CreateChangeRequest` and `App.OnChangeRequest`.
 
@@ -26,15 +24,15 @@
 
 ## Release plan state table
 
-`—` = 409 `Conflict` (action) or silently ignored (timer, signal, CR outcome). Milestone indices: *live* = what the env currently serves, `Current` = live milestone, except in `awaiting_approval` where it is the milestone the pending CR would make live.
+`-` = 409 `Conflict` (action) or silently ignored (timer, signal, CR outcome). Milestone indices: *live* = what the env currently serves, `Current` = live milestone, except in `awaiting_approval` where it is the milestone the pending CR would make live.
 
 | State \ input | advance (HTTP) | pause | resume | rollback | timer | signal, no rollback | signal, rollback | CR applied | CR rejected/cancelled/conflict/failed |
 |---|---|---|---|---|---|---|---|---|---|
-| `active` | last milestone → `completed`; else `Current+1` and write it: direct env → `active` (timer rescheduled), CR env → `awaiting_approval` + `PendingCR` | → `paused`, timer cancelled | — | write `Current-1` (or base state if `Current==0`) → `rolled_back`, timer cancelled | same as advance | → `paused`, timer cancelled | same as rollback | ignored | ignored |
-| `paused` | — | — | → `active`, timer rescheduled from now | same as active | ignored (timer was cancelled; stale guard) | stays `paused` | same as rollback | ignored | ignored |
-| `awaiting_approval` | — | — | — | — (cancel the CR first) | ignored | stays; sets `tripped` | stays; sets `tripped` (`ponytail:` no rollback with a CR pending) | → `active`, or `paused` if `tripped`; `MilestoneStartedAt=now`; `PendingCR=nil` | start CR → `rolled_back` (nothing was ever written); advance CR → `Current-1`, `paused`; `PendingCR=nil` |
-| `completed` | — | — | — | — | ignored | ignored | ignored | ignored | ignored |
-| `rolled_back` | — | — | — | — | ignored | ignored | ignored | ignored | ignored |
+| `active` | last milestone → `completed`; else `Current+1` and write it: direct env → `active` (timer rescheduled), CR env → `awaiting_approval` + `PendingCR` | → `paused`, timer cancelled | - | write `Current-1` (or base state if `Current==0`) → `rolled_back`, timer cancelled | same as advance | → `paused`, timer cancelled | same as rollback | ignored | ignored |
+| `paused` | - | - | → `active`, timer rescheduled from now | same as active | ignored (timer was cancelled; stale guard) | stays `paused` | same as rollback | ignored | ignored |
+| `awaiting_approval` | - | - | - |, (cancel the CR first) | ignored | stays; sets `tripped` | stays; sets `tripped` (`ponytail:` no rollback with a CR pending) | → `active`, or `paused` if `tripped`; `MilestoneStartedAt=now`; `PendingCR=nil` | start CR → `rolled_back` (nothing was ever written); advance CR → `Current-1`, `paused`; `PendingCR=nil` |
+| `completed` | - | - | - | - | ignored | ignored | ignored | ignored | ignored |
+| `rolled_back` | - | - | - | - | ignored | ignored | ignored | ignored | ignored |
 
 Rollback and safeguard rollback write state under `withCRBypass` (design call, same reasoning as §7 call 4: an emergency stop must not wait for approval).
 
@@ -494,7 +492,7 @@ git commit -m "feat(b10): signal-driven safeguards"
 
 **Interfaces:**
 - Consumes: Task 2 `applyMilestone`; B7 seams from `## Contract deviations`: `func (s *Store) CRRequired(project, env string) bool`, `func (a *App) CreateChangeRequest(ctx context.Context, tx *sql.Tx, cr ChangeRequest) (ChangeRequest, error)` (creates directly in `in_review`), `func (a *App) OnChangeRequest(fn func(ctx context.Context, tx *sql.Tx, cr ChangeRequest))` (called inside the transaction that moves a CR to `applied`, `rejected`, `cancelled`, `conflict` or `failed`); `ChangeRequest`, `Change`.
-- Produces: `func (a *App) releaseCRDone(ctx context.Context, tx *sql.Tx, cr ChangeRequest)` — ignores CRs that are not any plan's `pending_cr`; otherwise applies the state table's CR columns.
+- Produces: `func (a *App) releaseCRDone(ctx context.Context, tx *sql.Tx, cr ChangeRequest)`, ignores CRs that are not any plan's `pending_cr`; otherwise applies the state table's CR columns.
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -671,7 +669,7 @@ git commit -m "feat(b10): releases page and flag release panel"
 ### Task 6: Documentation
 
 **Files:**
-- Modify: `docs/arc42.md`, `docs/superpowers/specs/2026-10-20-beyond-unleash-oss-design.md`
+- Modify: `docs/arc42.md`, `docs/design/2026-10-20-beyond-unleash-oss-design.md`
 
 - [ ] **Step 1: Update arc42**
   - §5.2 building blocks: `releases.go`: templates, release plans, state machine; uses scheduler kind `release.advance`, `App.OnSignal`, `App.OnChangeRequest`.

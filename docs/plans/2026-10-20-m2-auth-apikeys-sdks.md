@@ -1,14 +1,12 @@
 # M2 Auth, API Keys, SDKs Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
-
 **Goal:** Writes stop being open: every `/api/` route needs an API key, server and client keys are bound to one environment (and optionally to projects), and applications get official Go and TypeScript SDKs.
 
 **Architecture:** `eval.go` moves into package `eval`, gaining `eval.Config` (one environment's flags). The Store keeps one immutable `*eval.Config` per env, rebuilt on every write, so server evaluation, the config routes and the Go SDK all run the same code. `auth.go`/`apikeys.go` hold an in-memory hash→key map (no disk read on the evaluate path) and a `Require` middleware wrapped around each route. The Go SDK pulls the config over SSE (polling fallback) and evaluates locally; the TS SDK subscribes to the evaluated-map stream.
 
 **Tech Stack:** Go stdlib (`crypto/sha256`, `crypto/rand`, `encoding/base32`, `net/http`), `modernc.org/sqlite` (existing), plain `testing` + `httptest`; TypeScript + vitest for `sdk/js`; Svelte 5 for the UI.
 
-**Spec:** [docs/superpowers/specs/2026-10-20-core-milestones-m2-m5-design.md](../specs/2026-10-20-core-milestones-m2-m5-design.md) §M2. Names: [milestones index](2026-10-20-milestones-index.md) "M2: produces".
+**Spec:** [docs/design/2026-10-20-core-milestones-m2-m5-design.md](../design/2026-10-20-core-milestones-m2-m5-design.md) §M2. Names: [milestones index](2026-10-20-milestones-index.md) "M2: produces".
 
 **Precondition:** M1, B1 and B2 have merged: `newApp`/`App.Handler`, `Store` with `Get/List/EvaluateAll/Envs/Projects`, `Broker` + `streamHandler`, `migrations`/`migrate`, `newTestApp`/`do`/`put`, `web/src/api.ts` and the page components.
 
@@ -561,7 +559,7 @@ git commit -m "feat(ui): admin token login and live API keys page"
 ### Task 8: Docs
 
 **Files:**
-- Modify: `docs/arc42.md`, `docs/superpowers/specs/2026-10-20-core-milestones-m2-m5-design.md`
+- Modify: `docs/arc42.md`, `docs/design/2026-10-20-core-milestones-m2-m5-design.md`
 
 - [ ] **Step 1: `docs/arc42.md`**: §3.2 replace "No authentication yet" with the bearer-key interface (+ config/config-stream, CORS, `BULLSHIP_ADMIN_TOKEN`, `BULLSHIP_CORS_ORIGINS`); §5.2 block rows for `eval/` (shared evaluation + `Config`), `auth.go`/`apikeys.go`, `sdk/go`, `sdk/js`, `pages/Login.svelte`, `pages/ApiKeys.svelte`; new §6 runtime view "Authenticating a request" (token → hash → map → `Require` type + env check → principal in context) and "SDK config sync" (config stream, polling fallback); §8 Security row (hashed keys, shown once, `?key=` only on stream routes, CORS allow-list); §9 ADR rows: shared `eval` package, hashed in-memory key map, TS SDK over fetch not EventSource, Go SDK in same module (ADR 8, OpenFeature, stays open); §10.1 mark Security as implemented; §11 close "Open write API" and add risks: revoked key keeps an already open stream until it reconnects, config version resets on restart; glossary: API key, principal, `eval.Config`.
 - [ ] **Step 2: Spec status**: add `> **M2 status: IMPLEMENTED**` as the first line under the `## M2` heading in the M2–M5 spec.
@@ -573,7 +571,7 @@ Expected: PASS
 - [ ] **Step 4: Commit**
 
 ```bash
-git add docs/arc42.md docs/superpowers/specs/2026-10-20-core-milestones-m2-m5-design.md
+git add docs/arc42.md docs/design/2026-10-20-core-milestones-m2-m5-design.md
 git commit -m "docs: arc42 and spec status for M2 auth, API keys, SDKs"
 ```
 

@@ -1,14 +1,12 @@
 # B3 Flag Dependencies, Naming Patterns, Link Templates Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
-
 **Goal:** A flag can require other flags (`requires`) and evaluates to its own default with reason `dependency:<parent>` while a requirement is unmet. Projects can enforce a key naming pattern on new flags and attach link templates. Flags can carry their own links.
 
 **Architecture:** Dependencies are evaluated on demand inside `eval.Config.Evaluate` (package `eval`, from M2). The config already holds every flag of the environment, so parents are looked up there. `EvaluateAll` memoises parent results per call. Validation (one level, same project, delete guard) runs in memory in `Store` under the write lock. Naming and link rules live in `links.go`. One appended migration adds the columns.
 
 **Tech Stack:** Go stdlib (`regexp`, `net/url`, `reflect`), `modernc.org/sqlite` (existing), Svelte 5 UI, plain `testing`.
 
-**Spec:** [docs/superpowers/specs/2026-10-20-beyond-unleash-oss-design.md](../specs/2026-10-20-beyond-unleash-oss-design.md) §6 B3 and §7 call 9. Contract: [milestones index](2026-10-20-milestones-index.md) "B3: produces".
+**Spec:** [docs/design/2026-10-20-beyond-unleash-oss-design.md](../design/2026-10-20-beyond-unleash-oss-design.md) §6 B3 and §7 call 9. Contract: [milestones index](2026-10-20-milestones-index.md) "B3: produces".
 
 **Precondition:** M1, B1, B2 and M2 have merged exactly as the index states: `eval.Config{Version, Flags map[string]Flag}` with `Evaluate`/`EvaluateAll`, `migrations`/`migrate`, `Project`, `FlagDef.Project`, `Store.List(project)`, `newTestApp`/`do`/`put`/`doAs`. This plan assumes `Store` keeps its projects in an in-memory map `s.projects map[string]Project` guarded by the same `RWMutex` as `s.defs`, and that the M2 code that builds an `eval.Flag` from a def plus env state is the single place `Store.Config` reads from. If B2/M2 named these differently, use their names.
 
@@ -420,7 +418,7 @@ git commit -m "feat: project naming patterns, link templates and flag links"
 Run: `cd web && npm run check && npm run build`
 Expected: no errors, build succeeds.
 
-- [ ] **Step 3: Manual smoke** — `go run .`, open the served UI:
+- [ ] **Step 3: Manual smoke**: `go run .`, open the served UI:
   1. Projects: edit `default`, naming pattern `[a-z]+-[0-9]+`, example `shop-12`; add a link template `Wiki` → `https://wiki.example/{{project}}/{{flag}}`; save. Reload: values persist. Pattern `(` shows the server error.
   2. Flags: create `bad` → error mentions `shop-12`; create `shop-1` and `shop-2` OK.
   3. Open Details on `shop-2`: add requirement `shop-1`, values `true`, add link `Ticket`; save. Row shows `requires: shop-1` chip; links show `Ticket` then `Wiki` with URL `https://wiki.example/default/shop-2`.
@@ -439,7 +437,7 @@ git commit -m "feat(ui): flag dependencies, links and project naming editors"
 ### Task 5: Docs and spec status
 
 **Files:**
-- Modify: `docs/arc42.md`, `docs/superpowers/specs/2026-10-20-beyond-unleash-oss-design.md`
+- Modify: `docs/arc42.md`, `docs/design/2026-10-20-beyond-unleash-oss-design.md`
 
 - [ ] **Step 1: Update `docs/arc42.md`**: §5.2 add `links.go` (naming patterns + link resolution) and note `eval` handles `Requires`; §5.3 add the dependency rules (met/unmet, reason `dependency:<parent>`, own `disabled` wins, one level, same project); §6 add a short "Evaluate with dependencies" runtime step (parent resolved from the same `eval.Config`, memoised in `EvaluateAll`); §8 crosscutting: naming applies to new keys only, anchored RE2, links http/https only; §9 add ADR rows "Dependencies evaluated inside eval.Config, validated in Store under write lock (no SQLite FKs)" and "Naming pattern applies to new keys only"; §11 note the `ponytail:` one-level limit; §12 glossary: *dependency*, *naming pattern*, *link template*.
 - [ ] **Step 2: Flip the spec**: change the heading `### B3: Flag dependencies, naming patterns, link templates` to append ` *(implemented)*`.

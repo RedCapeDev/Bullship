@@ -1,16 +1,14 @@
 # B1 Live Flag Stream Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
-
 **Goal:** Clients subscribe to `GET /api/environments/{env}/stream` and receive the evaluated flag map for their context immediately and again after every change to that environment. This is a capability that Unleash only offers through Enterprise Edge.
 
 **Architecture:** `stream.go` has a per-environment `Broker`. It sends coalescing wake-up signals through buffered channels of size 1, so writers never block. Store write methods publish after the in-memory update succeeds. The SSE handler re-evaluates from memory on every wake-up and writes one `flags` event, plus a `: ping` heartbeat.
 
 **Tech Stack:** Go stdlib only (`net/http`, `http.ResponseController`), `modernc.org/sqlite` (existing), plain `testing` + `net/http/httptest`.
 
-**Spec:** [docs/superpowers/specs/2026-10-20-beyond-unleash-oss-design.md](../specs/2026-10-20-beyond-unleash-oss-design.md) §6 B1; interface contract: [milestones index](2026-10-20-milestones-index.md) ("M1: produces", "B1: produces").
+**Spec:** [docs/design/2026-10-20-beyond-unleash-oss-design.md](../design/2026-10-20-beyond-unleash-oss-design.md) §6 B1; interface contract: [milestones index](2026-10-20-milestones-index.md) ("M1: produces", "B1: produces").
 
-**Precondition:** Milestone 1 (flags & environments) has merged, as described in [docs/superpowers/plans/2026-10-20-m1-flags-environments.md](2026-10-20-m1-flags-environments.md). `App`/`newApp`/`(*App).Handler`, `Store.EvaluateAll`, the `Store` write methods `PutFlag`/`DeleteFlag`/`PutEnv`/`DeleteEnv`/`PutState`, and `helpers_test.go` (`newTestApp`, `do`, `put`) exist.
+**Precondition:** Milestone 1 (flags & environments) has merged, as described in [docs/plans/2026-10-20-m1-flags-environments.md](2026-10-20-m1-flags-environments.md). `App`/`newApp`/`(*App).Handler`, `Store.EvaluateAll`, the `Store` write methods `PutFlag`/`DeleteFlag`/`PutEnv`/`DeleteEnv`/`PutState`, and `helpers_test.go` (`newTestApp`, `do`, `put`) exist.
 
 ## Global Constraints
 
@@ -190,7 +188,7 @@ git commit -m "feat(stream): publish store changes per environment"
 **Files:**
 - Modify: `stream.go`, `app.go` (route in `(*App).Handler`)
 - Modify: `docs/arc42.md` (§3.2 interface row, §6 new "6.4 Live flag stream", Q3 in §10.2, §5.2 block row for `stream.go`)
-- Modify: `docs/superpowers/specs/2026-10-20-beyond-unleash-oss-design.md` (§6 B1 status → implemented)
+- Modify: `docs/design/2026-10-20-beyond-unleash-oss-design.md` (§6 B1 status → implemented)
 - Test: `stream_test.go`
 
 **Interfaces:**
@@ -267,6 +265,6 @@ Expected: the `curl -N` output shows `event: flags` / `data: {"demo":false}` and
 - [ ] **Step 7: Commit**
 
 ```bash
-git add stream.go app.go stream_test.go docs/arc42.md docs/superpowers/specs/2026-10-20-beyond-unleash-oss-design.md
+git add stream.go app.go stream_test.go docs/arc42.md docs/design/2026-10-20-beyond-unleash-oss-design.md
 git commit -m "feat(stream): SSE endpoint for live flag values per environment"
 ```

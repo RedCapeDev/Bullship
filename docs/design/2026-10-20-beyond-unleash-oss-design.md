@@ -1,7 +1,7 @@
 # Beyond Unleash OSS: roadmap design
 
 > **Status: PROPOSED.** Roadmap of features Bullship ships for free that Unleash only offers in its paid Enterprise tier.
-> Architecture: [arc42.md](../../arc42.md). Prerequisite milestone: [milestone-1-flags-environments.md](../../milestone-1-flags-environments.md).
+> Architecture: [arc42.md](../arc42.md). Prerequisite milestone: [milestone-1-flags-environments.md](../milestone-1-flags-environments.md).
 > Gap source: [Unleash OSS and Enterprise comparison](https://docs.getunleash.io/support/oss-comparison) (read 2026-10-20).
 
 ## 1. Intent
@@ -19,7 +19,7 @@ arc42 quality goal 2 says Bullship is "fully open source: no enterprise tier, no
 |---|---|---|
 | SAML SSO | Large XML/crypto surface | OIDC only; bridge SAML IdPs through Keycloak or Dex |
 | SCIM provisioning | Rarely needed at the target size | OIDC auto-provisioning plus group-claim mapping (B4/B5) |
-| Banners | Little value | — |
+| Banners | Little value | - |
 | Managed cloud, multi-region Edge, HA | Conflicts with "one binary, one file" | Litestream for off-site replication *(doc only)* |
 | IP allow-lists, access logs | Better done at the reverse proxy | Proxy config documented in deployment guide |
 
