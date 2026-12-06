@@ -321,3 +321,24 @@ func TestKubeStatusNotFound(t *testing.T) {
 		t.Fatalf("got %v", err)
 	}
 }
+
+func TestKubePods(t *testing.T) {
+	status := http.StatusOK
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != "GET" || r.URL.Path != "/api/v1/namespaces/prod/pods" {
+			t.Errorf("bad request %s %s", r.Method, r.URL.Path)
+		}
+		w.WriteHeader(status)
+		io.WriteString(w, `{"items":[]}`)
+	}))
+	defer srv.Close()
+	k, _ := NewKube(srv.URL, writeFile(t, "t"), "")
+	b, err := k.Pods(context.Background(), "prod")
+	if err != nil || string(b) != `{"items":[]}` {
+		t.Fatalf("%q %v", b, err)
+	}
+	status = http.StatusForbidden
+	if _, err := k.Pods(context.Background(), "prod"); err == nil {
+		t.Fatal("403 must error")
+	}
+}

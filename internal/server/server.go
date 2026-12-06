@@ -14,6 +14,7 @@ import (
 	"github.com/bullship-industries/bullship/internal/config"
 	"github.com/bullship-industries/bullship/internal/database"
 	"github.com/bullship-industries/bullship/internal/kube"
+	"github.com/bullship-industries/bullship/internal/monitor"
 	"github.com/bullship-industries/bullship/internal/pipeline"
 	"github.com/bullship-industries/bullship/internal/store"
 	"github.com/bullship-industries/bullship/web"
@@ -28,6 +29,8 @@ type App struct {
 	auth   *auth.Auth
 	pipes  *pipeline.Repo
 	engine *pipeline.Engine
+	kube   *kube.Kube
+	prom   *monitor.Prom
 	ops    ops
 }
 
@@ -68,8 +71,15 @@ func New(cfg config.Config) (*App, error) {
 		return nil, err
 	}
 	pipes := pipeline.NewRepo(db, time.Now)
-	a := &App{cfg: cfg, db: db, lock: lock, store: st, auth: au, pipes: pipes}
-	a.engine = pipeline.NewEngine(pipes, st, kubeJobs(cfg), time.Now)
+	a := &App{cfg: cfg, db: db, lock: lock, store: st, auth: au, pipes: pipes, kube: kubeClient(cfg)}
+	if cfg.PrometheusURL != "" {
+		a.prom = monitor.NewProm(cfg.PrometheusURL)
+	}
+	var jobs kube.Jobs
+	if a.kube != nil {
+		jobs = a.kube
+	}
+	a.engine = pipeline.NewEngine(pipes, st, jobs, time.Now)
 	a.engine.SetJobDefaults(kube.JobDefaults{Namespace: cfg.StepNamespace, ServiceAccount: cfg.StepServiceAccount})
 	a.ops.started = time.Now()
 	return a, nil
@@ -83,6 +93,7 @@ func (a *App) Handler() http.Handler {
 	a.projectRoutes(mux)
 	a.apiKeyRoutes(mux)
 	a.pipelineRoutes(mux)
+	a.monitorRoutes(mux)
 	sdk := a.require(auth.KeyServer, auth.KeyClient)
 	server := a.require(auth.KeyServer)
 	mux.Handle("GET /api/environments/{env}/stream", sdk(streamHandler(a.store, streamHeartbeat)))
@@ -133,7 +144,7 @@ func (a *App) apiKeyRoutes(mux *http.ServeMux) {
 	})))
 }
 
-func kubeJobs(cfg config.Config) kube.Jobs {
+func kubeClient(cfg config.Config) *kube.Kube {
 	var k *kube.Kube
 	var err error
 	switch {
@@ -145,7 +156,7 @@ func kubeJobs(cfg config.Config) kube.Jobs {
 		return nil
 	}
 	if err != nil {
-		slog.Warn("kubernetes unavailable; container steps will fail", "err", err)
+		slog.Warn("kubernetes unavailable; container steps fail and the monitor shows no pods", "err", err)
 		return nil
 	}
 	return k

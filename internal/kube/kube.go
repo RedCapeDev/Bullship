@@ -242,6 +242,17 @@ func (k *Kube) Logs(ctx context.Context, ns, name string) (string, error) {
 	return string(b), nil
 }
 
+func (k *Kube) Pods(ctx context.Context, ns string) ([]byte, error) {
+	code, b, err := k.do(ctx, http.MethodGet, "/api/v1/namespaces/"+url.PathEscape(ns)+"/pods", nil)
+	if err != nil {
+		return nil, err
+	}
+	if code != http.StatusOK {
+		return nil, apiError("list pods", code, b)
+	}
+	return b, nil
+}
+
 func (k *Kube) Delete(ctx context.Context, ns, name string) error {
 	code, b, err := k.do(ctx, http.MethodDelete, jobsPath(ns)+"/"+url.PathEscape(name), map[string]string{"propagationPolicy": "Background"})
 	if err != nil {
