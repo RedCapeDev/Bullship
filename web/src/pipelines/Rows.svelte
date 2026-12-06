@@ -30,6 +30,7 @@
   <div class="pair">
     <input
       class="mono"
+      name="{label}-key-{i}"
       placeholder={kind === 'list' ? 'value' : 'name'}
       aria-label="{label} {kind === 'list' ? 'value' : 'name'} {i + 1}"
       aria-invalid={dup(i) || undefined}
@@ -41,7 +42,7 @@
       }}
     />
     {#if kind === 'map'}
-      <input placeholder="value" aria-label="{label} value {i + 1}" value={r[1]}
+      <input name="{label}-value-{i}" placeholder="value" aria-label="{label} value {i + 1}" value={r[1]}
         oninput={(e) => {
           r[1] = e.currentTarget.value
           write()

@@ -1,4 +1,4 @@
-/* Dark theme from the "Bullship Flags" Claude Design handoff. Geist is used when installed; no web font is loaded. */
+/* Dark theme from the "Bullship Flags" Claude Design handoff. */
 :root {
   color-scheme: dark;
   --bg: #0a0d13;
@@ -25,13 +25,23 @@
   --danger: #ff8c7a;
   --warn: #f5b94a;
   --info: #7cc4ff;
+  --series-1: #3987e5;
+  --series-2: #d95926;
+  --series-3: #199e70;
+  --series-4: #c98500;
+  --series-5: #d55181;
+  --series-6: #0ca30c;
+  --series-7: #9085e9;
+  --series-8: #e66767;
+  --font-heading: 'Roboto', system-ui, sans-serif;
+  --font-body: 'Open Sans', system-ui, sans-serif;
   --mono: 'Geist Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 
 * { box-sizing: border-box; scrollbar-color: var(--line-strong) transparent; }
 body {
   margin: 0; background: var(--bg); color: var(--text);
-  font: 14px/1.4 Geist, system-ui, -apple-system, 'Segoe UI', sans-serif; -webkit-font-smoothing: antialiased;
+  font: 14px/1.4 var(--font-body); -webkit-font-smoothing: antialiased;
 }
 ::selection { background: var(--accent); color: #1b0e06; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
@@ -40,6 +50,7 @@ select option { background: #121722; color: var(--text); }
 button { font: inherit; cursor: pointer; }
 button:disabled { cursor: not-allowed; }
 .mono { font-family: var(--mono); }
+h1, h2, h3, h4, h5, h6, .brand b, .panel-head b, .secret b, .empty b, dialog b, .block-title b { font-family: var(--font-heading); }
 
 /* Layout */
 .app { display: flex; min-height: 100vh; }
@@ -114,13 +125,22 @@ main { flex: 1; min-width: 0; }
 .error { font-size: 12px; color: var(--danger); }
 .fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; }
 .fields label { display: flex; flex-direction: column; gap: 6px; font-size: 12px; color: var(--label); }
-.fields input, .fields select {
+.fields input {
   height: 36px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--input-line);
   background: var(--bg); color: var(--strong); font: inherit; font-size: 13.5px; outline: none;
 }
 .fields input.mono { font-family: var(--mono); font-size: 13px; }
 .fields input:focus, .fields select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(240, 119, 58, .15); }
-.fields select:disabled { opacity: .5; }
+select {
+  appearance: none; -webkit-appearance: none; max-width: 100%; height: 34px; padding: 0 32px 0 10px;
+  border-radius: 8px; border: 1px solid var(--input-line); color: var(--strong); font: inherit; font-size: 13px;
+  background-color: var(--bg); background-repeat: no-repeat; background-position: right 11px center; background-size: 12px 12px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%237d8594' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2.5 4.5 6 8l3.5-3.5'/%3E%3C/svg%3E");
+  text-overflow: ellipsis;
+}
+select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(240, 119, 58, .15); }
+select:disabled { opacity: .5; cursor: not-allowed; }
+.fields select { height: 36px; font-size: 13.5px; outline: none; }
 
 /* Search and project tabs */
 .toolbar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }

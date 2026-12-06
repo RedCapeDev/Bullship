@@ -168,7 +168,7 @@ export const blocks: Record<string, Block> = {
     label: 'Script',
     params: [
       { key: 'image', label: 'Image', kind: 'text' },
-      { key: 'script', label: 'Script', kind: 'textarea', required: true },
+      { key: 'script', label: 'Script (${...} is not expanded; run params are env $BS_PARAM_<NAME>)', kind: 'textarea', required: true },
     ],
     summary: (p) => str(p.script).split('\n')[0],
   },

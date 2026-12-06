@@ -69,7 +69,7 @@
   <header class="head">
     <div>
       <h1>Flags</h1>
-      <p>{db.flags.length} flags{hasProd ? ` · ${prodOn} on in production` : ''}</p>
+      <p>{db.flags.length} flags{hasProd ? `, ${prodOn} on in production` : ''}</p>
     </div>
     <button class="primary new" type="button" onclick={toggleCreate}>New flag</button>
   </header>

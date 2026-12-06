@@ -36,7 +36,7 @@
   <header class="head">
     <div>
       <h1>Environments</h1>
-      <p>{db.envs.length} environments · every flag has its own state in each</p>
+      <p>{db.envs.length} environments. Every flag has its own state in each</p>
     </div>
     <button class="primary new" type="button" onclick={toggleCreate}>New environment</button>
   </header>

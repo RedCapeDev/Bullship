@@ -164,10 +164,10 @@
       <form class="panel" onsubmit={create}>
         <div class="panel-head"><b>New pipeline</b><small>Starts with a start block</small></div>
         <div class="fields">
-          <label>Name <input placeholder="deploy-api" {@attach focus} bind:value={form.name} /></label>
+          <label>Name <input name="name" placeholder="deploy-api" {@attach focus} bind:value={form.name} /></label>
           <label
             >Project
-            <select bind:value={form.project}>
+            <select name="project" bind:value={form.project}>
               {#each db.projects as p (p.key)}<option value={p.key}>{p.key}</option>{/each}
             </select></label
           >
@@ -205,14 +205,15 @@
         <button class="link" type="button" onclick={() => leave() && (ui.pipeline = '')}>Pipelines</button>
         <h1>{pipe?.name ?? 'Loading'}</h1>
         <p>
-          {pipe?.project ?? ''} · version {version}{readonly ? ' (read-only)' : ''}{ui.dirty ? ' · unsaved changes' : ''}{mode === 'plan'
-            ? ' · preview'
+          {pipe?.project ?? ''}, version {version}{readonly ? ' (read-only)' : ''}{ui.dirty ? ', unsaved changes' : ''}{mode === 'plan'
+            ? ', preview'
             : ''}
         </p>
       </div>
       <div class="actions">
         {#if pipe}
           <select
+            name="version"
             aria-label="Version"
             value={version}
             disabled={ui.dirty}
@@ -243,7 +244,7 @@
         {#if declared.length}
           <div class="fields">
             {#each declared as d (d.name)}
-              <label class="mono">{d.name} <input bind:value={runParams[d.name]} /></label>
+              <label class="mono">{d.name} <input name={d.name} bind:value={runParams[d.name]} /></label>
             {/each}
           </div>
         {/if}
@@ -292,16 +293,6 @@
     display: flex;
     gap: 8px;
     align-items: center;
-  }
-  .actions select {
-    height: 34px;
-    padding: 0 10px;
-    border-radius: 8px;
-    border: 1px solid var(--input-line);
-    background: var(--bg);
-    color: var(--strong);
-    font: inherit;
-    font-size: 13px;
   }
   .actions button:disabled {
     opacity: 0.5;

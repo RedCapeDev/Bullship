@@ -133,7 +133,7 @@
         <h1>Runs</h1>
         <p>{runs.length} runs</p>
       </div>
-      <select aria-label="Pipeline" bind:value={filter}>
+      <select name="pipeline" aria-label="Pipeline" bind:value={filter}>
         <option value="">All pipelines</option>
         {#each pipes as p (p.id)}<option value={p.id}>{p.name}</option>{/each}
       </select>
@@ -164,11 +164,11 @@
         <button class="link" type="button" onclick={() => (ui.run = '')}>Runs</button>
         <h1>{open ? name(open.pipeline_id) : 'Loading'}</h1>
         <p>
-          {#if open}v{open.version} · {open.actor} · <span class="pill st {open.status}">{open.status}</span>{open.error ? ` · ${open.error}` : ''}{/if}
+          {#if open}v{open.version}, {open.actor}, <span class="pill st {open.status}">{open.status}</span>{open.error ? `, ${open.error}` : ''}{/if}
         </p>
       </div>
       {#if open && live}
-        <button class="secondary" type="button" onclick={() => act(() => cancelRun(open!.id))}>Cancel run</button>
+        <button class="secondary" type="button" disabled={busy} onclick={() => act(() => cancelRun(open!.id))}>Cancel run</button>
       {/if}
     </header>
 
@@ -188,7 +188,7 @@
             {/if}
             {#if approvable}
               <h3>Approval</h3>
-              <input placeholder="Comment" aria-label="Comment" bind:value={comment} />
+              <input name="comment" placeholder="Comment" aria-label="Comment" bind:value={comment} />
               <div class="row">
                 <button class="primary" type="button" disabled={busy} onclick={() => act(() => decideStep(open!.id, step.node_id, true, comment))}>Approve</button>
                 <button class="secondary" type="button" disabled={busy} onclick={() => act(() => decideStep(open!.id, step.node_id, false, comment))}>Reject</button>
@@ -207,7 +207,6 @@
 {/if}
 
 <style>
-  select,
   .side input {
     height: 34px;
     padding: 0 10px;

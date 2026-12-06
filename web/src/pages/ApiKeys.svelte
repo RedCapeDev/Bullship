@@ -70,7 +70,7 @@
   <header class="head">
     <div>
       <h1>API keys</h1>
-      <p>{db.keys.length} active keys · SDKs use these to read flags</p>
+      <p>{db.keys.length} active keys. SDKs use these to read flags</p>
     </div>
     <button class="primary new" type="button" onclick={toggleCreate}>New API key</button>
   </header>
@@ -123,7 +123,7 @@
       {#each db.keys as k (k.id)}
         <div class="tr">
           <div class="cell">
-            <b>{k.name}</b><small>{k.type} · {k.static ? 'Static, from BULLSHIP_KEYS' : `Created ${date(k.created_at)}`}</small>
+            <b>{k.name}</b><small>{k.type}, {k.static ? 'Static, from BULLSHIP_KEYS' : `Created ${date(k.created_at)}`}</small>
           </div>
           <span class="mono clip masked">{k.prefix}••••••••</span>
           <div><span class="pill">{k.type === 'admin' ? 'All' : envName(k.env)}</span></div>

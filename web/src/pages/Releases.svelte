@@ -67,7 +67,7 @@
             <div class="cell">
               {#if r}
                 <b class="mono">{r.version}</b>
-                <small class="dim">{ago(r.at)} · <button class="link" type="button" onclick={() => openRun(r.run_id)}>run</button></small>
+                <small class="dim">{ago(r.at)}, <button class="link" type="button" onclick={() => openRun(r.run_id)}>run</button></small>
               {:else}
                 <span class="dim">none</span>
               {/if}
@@ -86,16 +86,6 @@
     display: flex;
     gap: 8px;
     align-items: center;
-  }
-  .cmp select {
-    height: 34px;
-    padding: 0 10px;
-    border-radius: 8px;
-    border: 1px solid var(--input-line);
-    background: var(--bg);
-    color: var(--strong);
-    font: inherit;
-    font-size: 13px;
   }
   .diff {
     background: color-mix(in srgb, var(--accent) 12%, transparent);

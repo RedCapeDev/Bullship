@@ -74,16 +74,6 @@
 </div>
 
 <style>
-  select {
-    height: 34px;
-    padding: 0 10px;
-    border-radius: 8px;
-    border: 1px solid var(--input-line);
-    background: var(--bg);
-    color: var(--strong);
-    font: inherit;
-    font-size: 13px;
-  }
   .detail {
     padding: 10px 18px;
     background: var(--panel);

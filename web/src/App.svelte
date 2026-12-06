@@ -32,6 +32,7 @@
         { id: 'audit', label: 'Audit' },
       ],
     },
+    { title: 'Monitoring', items: [{ id: 'monitoring', label: 'Dashboard' }] },
     { title: 'Admin', items: [{ id: 'apikeys', label: 'API keys', count: () => db.keys.length }] },
   ]
 
@@ -100,6 +101,18 @@
         <Releases />
       {:else if ui.page === 'audit'}
         <Audit />
+      {:else if ui.page === 'monitoring'}
+        {#await import('./pages/Monitoring.svelte') then { default: Monitoring }}
+          <Monitoring />
+        {:catch}
+          <div class="page">
+            <div class="empty" role="alert">
+              <b>Could not load the monitoring page</b>
+              The network may be down or Bullship was updated. Reload to try again.
+              <button class="secondary" type="button" onclick={() => location.reload()}>Reload</button>
+            </div>
+          </div>
+        {/await}
       {:else if ui.page === 'apikeys'}
         <ApiKeys />
       {/if}

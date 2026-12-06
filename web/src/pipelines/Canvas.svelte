@@ -33,7 +33,12 @@
   const edgeLabel = (e: GEdge) =>
     [e.on && e.on !== 'success' ? e.on : '', e.when ? `${e.when.param} ${e.when.op} "${e.when.value}"` : '']
       .filter(Boolean)
-      .join(' · ')
+      .join(', ')
+
+  const jobLine = (j: NonNullable<PlanNode['job']>) =>
+    [`${j.image} (${j.namespace})`, [...(j.command ?? []), ...(j.args ?? [])].join(' '), Object.keys(j.env ?? {}).length ? `env: ${Object.keys(j.env ?? {}).join(', ')}` : '']
+      .filter(Boolean)
+      .join(', ')
 
   function status(id: string, type: string, params: Record<string, unknown>): Pick<BlockData, 'status' | 'note'> {
     if (mode === 'run') {
@@ -44,7 +49,8 @@
       const p = plan?.find((x) => x.id === id)
       if (!p) return {}
       if (p.error) return { status: 'error', note: p.error }
-      return p.will_run ? { status: 'run' } : { status: 'skipped', note: `skipped: ${p.reason}` }
+      if (!p.will_run) return { status: 'skipped', note: `skipped: ${p.reason}` }
+      return p.job ? { status: 'run', note: jobLine(p.job) } : { status: 'run' }
     }
     const m = missing(type, params)
     return m.length ? { status: 'invalid', note: `missing: ${m.join(', ')}` } : {}
