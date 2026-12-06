@@ -127,7 +127,10 @@ Convention: simplifications with a known ceiling are marked in code with a `pony
 | Evaluation engine | `eval/` | `eval.Config`, `Flag`, `Rule`, `Condition` types and evaluation logic shared between server and SDKs |
 | Go SDK | `sdk/go/` | Package `bullship` (`github.com/bullship-industries/bullship/sdk/go`): local evaluation via config stream and polling fallback |
 | TypeScript SDK | `sdk/js/` | Package `@bullship/sdk`: remote evaluation over the flags stream |
-| Helm chart | `charts/bullship/` | StatefulSet with one replica and a PVC, Pod Security "restricted", optional Ingress, HTTPRoute, NetworkPolicy, ServiceMonitor |
+| Pipelines | `internal/pipeline/` | Pipeline definitions (immutable versions), the run engine (one goroutine per run), the block catalogue, plan and export |
+| Kubernetes client | `internal/kube/` | Minimal `net/http` client for Jobs, pods and pod logs; in-cluster service account or `BULLSHIP_KUBE_API` |
+| Pipeline routes | `internal/server/pipelines.go` | `/api/pipelines/...` routes (admin key), including `GET /api/pipelines/export` |
+| Helm chart | `charts/bullship/` | StatefulSet with one replica and a PVC, Pod Security "restricted", optional Ingress, HTTPRoute, NetworkPolicy, ServiceMonitor; with `pipelines.enabled`, a Role and RoleBinding for Jobs per namespace and an optional Git export CronJob |
 | Web UI | `web/src/` | Svelte 5 app: Flags, Projects, Environments and API keys pages are live; Login with admin token; Settings and Segments on mock data (`web/src/mock.ts`) |
 
 ### 5.3 Evaluation model
@@ -138,7 +141,7 @@ Convention: simplifications with a known ceiling are marked in code with a `pony
 - Not yet supported: percentage rollouts, regex, semver, segments *(planned)*.
 
 ### 5.4 Data model
-A flag is a global **definition** (`key`, `description`, `project`) plus one **state** per environment (`enabled`, `default`, `rules`). `Store` keeps `defs`, `projects`, `envs` and `state` maps under one `RWMutex`; `Store.Get(env, key)` merges definition and state into a `Flag`, so the evaluation engine is unaware of environments. Design spec: [milestone-1-flags-environments.md](milestone-1-flags-environments.md). API keys are stored in `api_keys` and mirrored in `Auth` (see 5.2). Further blocks to add: audit log, segments.
+A flag is a global **definition** (`key`, `description`, `project`) plus one **state** per environment (`enabled`, `default`, `rules`). `Store` keeps `defs`, `projects`, `envs` and `state` maps under one `RWMutex`; `Store.Get(env, key)` merges definition and state into a `Flag`, so the evaluation engine is unaware of environments. Design spec: [milestone-1-flags-environments.md](milestone-1-flags-environments.md). API keys are stored in `api_keys` and mirrored in `Auth` (see 5.2). Pipelines add their own tables (migration 3) and the `events` table that records each admin change. Design spec: [superpowers/specs/2026-12-06-pipelines-design.md](superpowers/specs/2026-12-06-pipelines-design.md). Further blocks to add: segments.
 
 Roadmap beyond Unleash OSS (features Unleash reserves for Enterprise: streaming, projects, dependencies, SSO, RBAC, change requests, analytics, signals, release templates): [superpowers/specs/2026-10-20-beyond-unleash-oss-design.md](superpowers/specs/2026-10-20-beyond-unleash-oss-design.md) *(proposed)*.
 
@@ -220,7 +223,7 @@ TBD: TLS termination guidance (the chart leaves it to the Ingress or Gateway).
 
 | Concept | Current approach |
 |---|---|
-| Persistence | SQLite; tables `flags` (definition), `projects`, `environments`, `flag_env` (per-environment state); rules stored as JSON text. `projects(key, name, description)` and `flags.project` (`NOT NULL DEFAULT 'default'`). Schema changes are appended steps of `migrations` (`migrate.go`); `PRAGMA user_version` records how many ran. Step 0 creates the M1 tables and seeds `production` once (while `environments` is empty), copying pre-environment flag state into it; step 1 adds projects; step 2 adds `api_keys` (`id`, `name`, `type`, `env`, `projects`, `prefix`, `hash` unique, `created_at`, `last_used_at`, `revoked_at`). Legacy `flags.enabled/def/rules` columns stay but are never read after the seed |
+| Persistence | SQLite; tables `flags` (definition), `projects`, `environments`, `flag_env` (per-environment state); rules stored as JSON text. `projects(key, name, description)` and `flags.project` (`NOT NULL DEFAULT 'default'`). Schema changes are appended steps of `migrations` (`migrate.go`); `PRAGMA user_version` records how many ran. Step 0 creates the M1 tables and seeds `production` once (while `environments` is empty), copying pre-environment flag state into it; step 1 adds projects; step 2 adds `api_keys` (`id`, `name`, `type`, `env`, `projects`, `prefix`, `hash` unique, `created_at`, `last_used_at`, `revoked_at`). Step 3 adds the pipeline tables: immutable pipeline versions, runs and step state, and `events`. Run and step state is in SQLite, so after a restart the engine resumes runs and re-attaches to Jobs by name. Legacy `flags.enabled/def/rules` columns stay but are never read after the seed |
 | Concurrency | Many readers, writes serialised: writer mutex `wmu` across the SQLite write, `RWMutex` only for the in-memory swap, single DB connection |
 | Durability | WAL with `synchronous(FULL)`: an acknowledged write survives a power loss of the node |
 | Error handling | Sentinel errors (`ErrInvalid`, `ErrNotFound`, `ErrConflict`) wrapped with detail; `reply` maps them to 400/404/409, everything else to 500, as plain text |
@@ -267,6 +270,11 @@ Lightweight ADR log. Add a row (or split into `docs/adr/`) when a decision is ma
 | 23 | Backup and restore are subcommands; restore is staged and applied at the next start | Accepted | The image has no shell, and the server holds the data in memory, so the file cannot change under it |
 | 24 | API keys can come from Secrets (`staticKeys`) | Accepted | An application chart and Bullship share one Secret, so an install needs no click in the UI |
 | 25 | The stream context travels in the `Bullship-Context` header | Accepted | A URL, with the user attributes in it, ends up in proxy and ingress logs |
+| 26 | A container step is a Kubernetes Job (D4) | Accepted | Steps need isolation and any tool image. A Job gives both, and Kubernetes already runs it. Runners outside Kubernetes are out of scope |
+| 27 | The Kubernetes API is called with `net/http` and the service account token; no `client-go` (D5) | Accepted | Same reason as ADR 1 and 21: no large dependency for four calls. The chart grants Roles per namespace, never cluster-wide rights |
+| 28 | A pipeline version is immutable; saving creates version N+1 (D7) | Accepted | A run and a subflow block name a version, so a running pipeline never changes under it |
+| 29 | One engine goroutine per run; step state is in SQLite (D9) | Accepted | One replica (ADR 16). After a restart the engine resumes runs and re-attaches to Jobs by name |
+| 30 | The `observe` middleware writes each admin change to table `events` (D11) | Accepted | One audit path for the whole application, not only pipelines |
 
 ---
 
@@ -301,6 +309,12 @@ Targets marked TBD need load testing once SDKs exist.
 | UI on mock data | Debt | Replaced page by page as milestones land |
 | MVP scope very broad | Risk | Order milestones, define out-of-scope list (see PRD open questions) |
 | Problem validation | Risk | PRD evidence is an assumption so far |
+| Step images pinned by tag | Debt | Step images use tags, not digests (`internal/kube/spec.go`). Pin digests once releases are signed |
+| Rootless BuildKit and seccomp/AppArmor | Debt | The `build` block runs rootless BuildKit. It needs relaxed seccomp/AppArmor on clusters that enforce them. The Job keeps `RuntimeDefault`. Relax the policy for that Job outside Bullship |
+| Hand-written YAML export | Debt | The YAML export is a hand-written emitter for one fixed shape (`internal/server/pipelines.go`). Use a YAML library if the shape grows |
+| Step log in SQLite | Debt | The step log is a TEXT column capped at 1 MiB, counted in characters. The tail is kept. Move logs to files or object storage if they grow |
+| Run stream reloads whole run | Debt | The run stream reloads the whole run from SQLite on each change. This is fine for admin use. Add per-step deltas if many viewers watch one run |
+| Shared stream cap | Debt | Run streams share the `BULLSHIP_MAX_STREAMS` cap with SDK streams |
 
 ---
 
