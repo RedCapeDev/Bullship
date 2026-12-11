@@ -2,6 +2,7 @@ package database
 
 import (
 	"database/sql"
+	"os"
 	"path/filepath"
 	"reflect"
 	"testing"
@@ -86,5 +87,28 @@ func TestOpenDBDoesNotReseed(t *testing.T) {
 	defer db.Close()
 	if got := envKeys(t, db); !reflect.DeepEqual(got, []string{"staging"}) {
 		t.Fatalf("envs = %v", got)
+	}
+}
+
+// The database holds the API-key hashes and the pipeline definitions: a new file is
+// readable by its owner only, and so are the WAL files that SQLite adds beside it.
+func TestOpenCreatesPrivateFiles(t *testing.T) {
+	path := tmpDB(t)
+	db, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(`INSERT INTO environments(key,name) VALUES('staging','Staging')`); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{path, path + "-wal"} {
+		fi, err := os.Stat(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if fi.Mode().Perm()&0o077 != 0 {
+			t.Errorf("%s has mode %v; group and others must have no access", filepath.Base(p), fi.Mode().Perm())
+		}
 	}
 }

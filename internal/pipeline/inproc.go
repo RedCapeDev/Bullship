@@ -17,6 +17,9 @@ import (
 	"github.com/bullship-industries/bullship/internal/store"
 )
 
+// maxGateSeconds bounds a metric gate's hold time and poll interval (one day); larger values overflow time.Duration or never poll sensibly.
+const maxGateSeconds = 24 * 60 * 60
+
 func str(v any) string {
 	switch x := v.(type) {
 	case nil:
@@ -239,13 +242,20 @@ func (e *Engine) metricGate(ctx context.Context, s *stepRun, p map[string]any) e
 		if hold, err = num("for", v); err != nil {
 			return err
 		}
+		if !(hold >= 0 && hold <= maxGateSeconds) {
+			return fmt.Errorf("for: must be between 0 and %d seconds", maxGateSeconds)
+		}
 	}
 	if v := p["interval"]; v != nil && v != "" {
 		secs, err := num("interval", v)
 		if err != nil {
 			return err
 		}
-		interval = seconds(secs)
+		// A zero, negative or NaN interval would poll Prometheus in a tight loop; the engine tick is the floor.
+		if !(secs > 0 && secs <= maxGateSeconds) {
+			return fmt.Errorf("interval: must be between 0 and %d seconds", maxGateSeconds)
+		}
+		interval = max(seconds(secs), e.Tick)
 	}
 	var deadline time.Time
 	for {

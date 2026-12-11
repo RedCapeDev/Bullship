@@ -5,9 +5,12 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"math/rand/v2"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -38,6 +41,23 @@ var staleAfter = 50 * time.Second
 // configTimeout limits one GET of the config, from the dial to the last byte.
 const configTimeout = 10 * time.Second
 
+// maxConfigBytes caps one config snapshot, as a stream line or as a response
+// body, so that a server that never ends a line cannot fill the memory.
+const maxConfigBytes = 16 << 20
+
+// sameOriginOnly refuses every redirect to another origin, and so a Bearer key
+// never goes to another host, port or scheme. Go's own rule keeps the
+// Authorization header on a move from https to http on the same host.
+func sameOriginOnly(req *http.Request, via []*http.Request) error {
+	if len(via) >= 10 {
+		return errors.New("bullship: stopped after 10 redirects")
+	}
+	if first := via[0].URL; req.URL.Scheme != first.Scheme || req.URL.Host != first.Host {
+		return fmt.Errorf("bullship: refusing a redirect to %s://%s", req.URL.Scheme, req.URL.Host)
+	}
+	return nil
+}
+
 // Client evaluates flags locally from a config snapshot.
 type Client struct {
 	opts   Options
@@ -62,7 +82,7 @@ func New(ctx context.Context, o Options) (*Client, error) {
 		return nil, fmt.Errorf("bullship: env is required")
 	}
 	if o.HTTPClient == nil {
-		o.HTTPClient = &http.Client{}
+		o.HTTPClient = &http.Client{CheckRedirect: sameOriginOnly}
 	}
 	if o.PollInterval <= 0 {
 		o.PollInterval = 30 * time.Second
@@ -153,7 +173,7 @@ func backoff(attempt int, limit time.Duration) time.Duration {
 // consumeStream reads the config stream until it ends. got reports whether a
 // config arrived on it.
 func (c *Client) consumeStream() (got bool, err error) {
-	path := "/api/environments/" + c.opts.Env + "/config/stream"
+	path := "/api/environments/" + url.PathEscape(c.opts.Env) + "/config/stream"
 	ctx, cancel := context.WithCancel(c.ctx)
 	defer cancel()
 	// The watchdog starts before the request, so it also ends a dial or a
@@ -181,7 +201,7 @@ func (c *Client) consumeStream() (got bool, err error) {
 	r := bufio.NewReader(res.Body)
 	event := ""
 	for {
-		line, err := r.ReadString('\n')
+		line, err := readLine(r, maxConfigBytes)
 		if err != nil {
 			return got, err
 		}
@@ -204,7 +224,7 @@ func (c *Client) consumeStream() (got bool, err error) {
 }
 
 func (c *Client) fetchConfig() (*eval.Config, error) {
-	path := "/api/environments/" + c.opts.Env + "/config"
+	path := "/api/environments/" + url.PathEscape(c.opts.Env) + "/config"
 	ctx, cancel := context.WithTimeout(c.ctx, configTimeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, "GET", strings.TrimRight(c.opts.URL, "/")+path, nil)
@@ -221,10 +241,26 @@ func (c *Client) fetchConfig() (*eval.Config, error) {
 		return nil, fmt.Errorf("bullship: %s returned %d", path, res.StatusCode)
 	}
 	var cfg eval.Config
-	if err := json.NewDecoder(res.Body).Decode(&cfg); err != nil {
+	if err := json.NewDecoder(io.LimitReader(res.Body, maxConfigBytes)).Decode(&cfg); err != nil {
 		return nil, fmt.Errorf("bullship: %s: %w", path, err)
 	}
 	return &cfg, nil
+}
+
+// readLine reads up to the next newline, and fails when the line is longer than limit.
+func readLine(r *bufio.Reader, limit int) (string, error) {
+	var line []byte
+	for {
+		chunk, err := r.ReadSlice('\n')
+		line = append(line, chunk...)
+		if len(line) > limit {
+			return "", fmt.Errorf("bullship: config stream: a line is longer than %d bytes", limit)
+		}
+		if err == bufio.ErrBufferFull {
+			continue
+		}
+		return string(line), err
+	}
 }
 
 func (c *Client) apply(cfg *eval.Config) {

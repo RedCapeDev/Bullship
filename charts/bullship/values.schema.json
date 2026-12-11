@@ -75,7 +75,7 @@
           "properties": {
             "enabled": { "type": "boolean" },
             "schedule": { "type": "string", "minLength": 1 },
-            "repo": { "type": "string" },
+            "repo": { "type": "string", "pattern": "^$|^https://\\S+$", "description": "HTTPS only: the Git token is sent to this host." },
             "branch": { "type": "string", "minLength": 1 },
             "path": { "type": "string", "minLength": 1 },
             "existingSecret": { "type": "string" },

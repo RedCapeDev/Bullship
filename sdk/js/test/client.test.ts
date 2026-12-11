@@ -246,3 +246,15 @@ test('close stops reconnecting', async () => {
   await promise
   expect(conns.length).toBe(1)
 })
+
+test('a stream that never ends an event is dropped, then the client reconnects', async () => {
+  const c = mk()
+  await until(() => conns.length === 1)
+  send(conns[0], { f: true })
+  await c.ready()
+  const chunk = 'x'.repeat(1 << 20)
+  for (let i = 0; i < 20; i++) conns[0].res.write(chunk)
+  await until(() => conns[0].closed, 10_000)
+  await until(() => conns.length === 2)
+  expect(c.isEnabled('f')).toBe(true) // the last values stay
+}, 15_000)

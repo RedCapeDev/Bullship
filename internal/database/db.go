@@ -29,6 +29,15 @@ func Lock(path string) (*os.File, error) {
 
 // Open opens the database at path and brings its schema up to date.
 func Open(path string) (*sql.DB, error) {
+	// SQLite would create the file as 0644, and it holds the pipeline definitions,
+	// the run logs and the hashes of the API keys. The WAL and the shared-memory
+	// file take the mode of this file. A file that exists keeps its mode: the
+	// operator may have set it for a volume with a group.
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	f.Close()
 	// synchronous(FULL): a committed write survives power loss. Writes are human-paced, so the fsync cost does not matter.
 	db, err := sql.Open("sqlite", path+"?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=synchronous(FULL)")
 	if err != nil {

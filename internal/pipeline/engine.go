@@ -73,7 +73,7 @@ func NewEngine(repo *Repo, flags Flags, jobs kube.Jobs, now func() time.Time) *E
 		flags:     flags,
 		jobs:      jobs,
 		now:       now,
-		client:    &http.Client{Timeout: 30 * time.Second},
+		client:    newOutboundClient(),
 		ctx:       ctx,
 		stop:      stop,
 		runs:      map[string]*active{},

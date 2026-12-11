@@ -108,3 +108,47 @@ func TestEnvBoundKeyNeedsEnvRoute(t *testing.T) {
 		t.Fatalf("status %d, want 403", rec.Code)
 	}
 }
+
+// Every route under /api answers 401 without a token, and the admin routes refuse
+// server and client keys. A route added without require shows up here.
+func TestEveryAPIRouteRequiresAuth(t *testing.T) {
+	_, srv := newTestApp(t)
+	server := mkKey(t, srv, `{"name":"s","type":"server","env":"production"}`)
+	client := mkKey(t, srv, `{"name":"c","type":"client","env":"production"}`)
+	adminRoutes := []string{
+		"GET /api/flags", "PUT /api/flags/x", "DELETE /api/flags/x",
+		"GET /api/environments", "PUT /api/environments/x", "DELETE /api/environments/x",
+		"PUT /api/environments/production/flags/x",
+		"GET /api/projects", "PUT /api/projects/x", "DELETE /api/projects/x",
+		"GET /api/api-keys", "POST /api/api-keys", "DELETE /api/api-keys/x",
+		"GET /api/pipelines", "POST /api/pipelines", "GET /api/pipelines/export",
+		"GET /api/pipelines/x", "GET /api/pipelines/x/versions/1", "PUT /api/pipelines/x", "DELETE /api/pipelines/x",
+		"POST /api/pipelines/x/plan", "POST /api/pipelines/x/runs",
+		"GET /api/runs", "GET /api/runs/x", "GET /api/runs/x/stream", "POST /api/runs/x/cancel",
+		"POST /api/runs/x/steps/n/approve", "GET /api/runs/x/steps/n/log",
+		"GET /api/releases", "GET /api/events",
+		"GET /api/monitor/status", "GET /api/monitor/pods", "GET /api/monitor/series", "GET /api/monitor/summary",
+	}
+	sdkRoutes := []string{
+		"POST /api/environments/production/evaluate", "POST /api/environments/production/evaluate/x",
+		"GET /api/environments/production/config", "GET /api/environments/production/stream",
+		"GET /api/environments/production/config/stream",
+	}
+	for _, route := range append(append([]string{}, adminRoutes...), sdkRoutes...) {
+		method, path, _ := strings.Cut(route, " ")
+		if code, _ := doAs(t, srv, "", method, path, ""); code != http.StatusUnauthorized {
+			t.Errorf("%s without a token: %d, want 401", route, code)
+		}
+		if code, _ := doAs(t, srv, "bs_admin_nothere0000000000", method, path, ""); code != http.StatusUnauthorized {
+			t.Errorf("%s with an unknown token: %d, want 401", route, code)
+		}
+	}
+	for _, route := range adminRoutes {
+		method, path, _ := strings.Cut(route, " ")
+		for _, tk := range []string{server, client} {
+			if code, _ := doAs(t, srv, tk, method, path, ""); code != http.StatusForbidden {
+				t.Errorf("%s with a server or client key: %d, want 403", route, code)
+			}
+		}
+	}
+}
