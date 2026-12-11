@@ -1,19 +1,56 @@
-# Bullship
+<div align="center">
 
-A light, self-hosted feature flag service, made to run from a Helm chart on
-Kubernetes.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/logo-white-text.svg">
+  <source media="(prefers-color-scheme: light)" srcset="docs/assets/logo-dark-text.svg">
+  <img src="docs/assets/logo-dark-text.svg" alt="Bullship" width="420">
+</picture>
 
-- **Flags, environments, projects and targeting rules**, edited in a web UI or
-  through the API.
-- **Two SDKs.** The Go SDK gets the full config and evaluates flags in your
-  process. The TypeScript SDK (browsers and Node) gets the evaluated flags for
-  one user. Both get each change at once, over a stream (server-sent events).
-- **One binary, one SQLite file.** No database server, no cache, no queue. The
-  image is about 25 MB and runs as a non-root user with a read-only root
-  filesystem.
-- **Kubernetes-native.** The chart passes Pod Security "restricted", needs no
-  CRDs and no cluster-scoped objects, works as a subchart, and takes API keys
-  from Secrets, so an install needs no click in the UI.
+**Feature flags and deployment pipelines in one light, self-hosted binary.**<br>
+Built for Kubernetes. Runs from a Helm chart. Stores everything in one SQLite file.
+
+[![License](https://img.shields.io/badge/license-Apache--2.0-f04e22?style=for-the-badge)](LICENSE)
+[![Go](https://img.shields.io/badge/Go-server%20%26%20SDK-368ea5?style=for-the-badge&logo=go&logoColor=white)](sdk/go)
+[![TypeScript](https://img.shields.io/badge/TypeScript-SDK-1f5470?style=for-the-badge&logo=typescript&logoColor=white)](sdk/js)
+[![Helm](https://img.shields.io/badge/Helm-chart-ee7b2a?style=for-the-badge&logo=helm&logoColor=white)](charts/bullship)
+[![Kubernetes](https://img.shields.io/badge/Pod%20Security-restricted-15273f?style=for-the-badge&logo=kubernetes&logoColor=white)](charts/bullship/values.yaml)
+
+[Install](#install-on-kubernetes) ·
+[Docker](#run-with-docker) ·
+[Configuration](#configuration) ·
+[SDKs](#use-the-sdks) ·
+[How it works](#how-it-works) ·
+[Operations](docs/operations.md)
+
+</div>
+
+---
+
+## Why Bullship
+
+Most flag services want a database, a cache and a queue. Bullship wants a
+volume. One pod holds every flag in memory, serves every read from there, and
+pushes each change to your SDKs the moment it is saved.
+
+| | |
+|---|---|
+| 🚩 **Flags, environments, projects, targeting rules** | Edit them in the web UI or through the API. |
+| ⚡ **Instant updates** | Both SDKs get each change over a stream (server-sent events), with no polling. |
+| 🧠 **Two SDKs** | The **Go** SDK gets the full config and evaluates in your process. The **TypeScript** SDK (browser and Node) gets the evaluated flags for one user. |
+| 📦 **One binary, one SQLite file** | No database server, no cache, no queue. The image is about 25 MB, runs as non-root, on a read-only root filesystem. |
+| ☸️ **Kubernetes-native** | Passes Pod Security "restricted". No CRDs, no cluster-scoped objects. Works as a subchart. API keys come from Secrets, so an install needs no click in the UI. |
+| 🚢 **Pipelines** | Compose deployment pipelines from blocks on a canvas. They run as Kubernetes Jobs and can export to Git. |
+| 📈 **Monitoring** | Pod table and Prometheus charts in the same UI, and `metric_gate` blocks to stop a rollout on a bad metric. |
+| 🔐 **Audit and keys** | Admin and per-environment API keys, and one audit line for each change by an admin. |
+
+```mermaid
+flowchart LR
+  UI["Web UI / API"] -->|write| DB[("SQLite<br>on a volume")]
+  UI --> MEM["Bullship pod<br>flags in memory"]
+  DB --- MEM
+  MEM -- "SSE stream" --> GO["Go SDK<br>evaluates in process"]
+  MEM -- "SSE stream" --> TS["TypeScript SDK<br>evaluated flags per user"]
+```
 
 ## Install on Kubernetes
 

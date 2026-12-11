@@ -37,6 +37,9 @@ if (typeof Promise.withResolvers !== 'function') {
 
 class PermanentError extends Error {}
 
+/** Longest event the client buffers; a stream that never ends an event is dropped, not stored without limit. */
+const MAX_EVENT_CHARS = 16 << 20
+
 /**
  * Remote-evaluation client: subscribes to the evaluated flag map of one environment.
  * Works in browsers and Node 20+ (fetch + streams, no EventSource).
@@ -187,13 +190,18 @@ export class BullshipClient {
         const { done, value } = await reader.read()
         if (done) return
         kick() // a heartbeat comment counts
+        // Only the new text can finish a delimiter: scan from 3 characters before it, not from the start.
+        const from = Math.max(0, buf.length - 3)
         buf += value
-        let i: number
-        while ((i = buf.search(/\r?\n\r?\n/)) >= 0) {
-          const block = buf.slice(0, i)
-          buf = buf.slice(i).replace(/^\r?\n\r?\n/, '')
+        const delimiter = /\r?\n\r?\n/g
+        delimiter.lastIndex = from
+        for (let m = delimiter.exec(buf); m; m = delimiter.exec(buf)) {
+          const block = buf.slice(0, m.index)
+          buf = buf.slice(m.index + m[0].length)
+          delimiter.lastIndex = 0
           this.#handle(block)
         }
+        if (buf.length > MAX_EVENT_CHARS) throw new Error(`bullship: ${path} sent an event over ${MAX_EVENT_CHARS} characters`)
       }
     } finally {
       clearTimeout(timer)

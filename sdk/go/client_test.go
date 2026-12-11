@@ -1,6 +1,7 @@
 package bullship
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -378,5 +379,81 @@ func TestNewValidates(t *testing.T) {
 		if _, err := New(context.Background(), c.o); err == nil {
 			t.Errorf("%s: expected error", c.name)
 		}
+	}
+}
+
+// The key must not follow a redirect to another origin.
+func TestRedirectToOtherOriginKeepsKeyHome(t *testing.T) {
+	var leaked atomic.Bool
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "" {
+			leaked.Store(true)
+		}
+	}))
+	defer other.Close()
+	var hits atomic.Int64
+	redirector := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		http.Redirect(w, r, other.URL+r.URL.Path, http.StatusTemporaryRedirect)
+	}))
+	defer redirector.Close()
+	errs := make(chan error, 16)
+	c, err := New(context.Background(), Options{URL: redirector.URL, Key: "k", Env: "production", PollInterval: 10 * time.Millisecond, OnError: func(e error) {
+		select {
+		case errs <- e:
+		default:
+		}
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	select {
+	case e := <-errs:
+		if !strings.Contains(e.Error(), "refusing a redirect") {
+			t.Fatalf("error = %v", e)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("the redirect was not refused")
+	}
+	if leaked.Load() {
+		t.Fatal("the key reached the other origin")
+	}
+}
+
+// A stream line that never ends must fail, not grow without limit.
+func TestReadLineRefusesAnEndlessLine(t *testing.T) {
+	if _, err := readLine(bufio.NewReader(strings.NewReader(strings.Repeat("x", 100))), 10); err == nil {
+		t.Fatal("a line over the limit was accepted")
+	}
+	got, err := readLine(bufio.NewReaderSize(strings.NewReader(strings.Repeat("x", 40)+"\nrest"), 16), 100)
+	if err != nil || got != strings.Repeat("x", 40)+"\n" {
+		t.Fatalf("got %q, %v", got, err)
+	}
+}
+
+// An environment name is one path segment, whatever it contains.
+func TestEnvIsEscapedInThePath(t *testing.T) {
+	paths := make(chan string, 4)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case paths <- r.URL.EscapedPath():
+		default:
+		}
+		http.Error(w, "no", http.StatusNotFound)
+	}))
+	defer srv.Close()
+	c, err := New(context.Background(), Options{URL: srv.URL, Key: "k", Env: "a/../b?x", PollInterval: 10 * time.Millisecond})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	select {
+	case p := <-paths:
+		if p != "/api/environments/a%2F..%2Fb%3Fx/config/stream" {
+			t.Fatalf("path = %s", p)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("no request")
 	}
 }

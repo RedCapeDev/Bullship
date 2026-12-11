@@ -2,6 +2,7 @@ package kube
 
 import (
 	"fmt"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -17,6 +18,9 @@ const (
 	imageBuild   = "moby/buildkit:v0.25.0-rootless"
 	imageScript  = "alpine:3.22"
 )
+
+// A namespace goes into API paths and kubectl/helm arguments; a DNS-1123 label cannot hold "..", "/" or a leading dash.
+var dnsLabel = regexp.MustCompile(`^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$`)
 
 const rolloutGrace = time.Minute
 
@@ -146,6 +150,10 @@ func Spec(blockType string, raw map[string]any, runID, nodeID string, d JobDefau
 	}
 	if j.Namespace == "" {
 		return j, invalid("namespace is required")
+	}
+	// A plan leaves ${steps...} references unresolved; the run validates the final value.
+	if !strings.Contains(j.Namespace, "${") && !dnsLabel.MatchString(j.Namespace) {
+		return j, invalid("namespace %q is not a valid DNS label", j.Namespace)
 	}
 	switch blockType {
 	case "container":

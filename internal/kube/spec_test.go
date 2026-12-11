@@ -148,3 +148,16 @@ func TestSpecEmptyNamespace(t *testing.T) {
 		t.Fatalf("err %v", err)
 	}
 }
+
+// A namespace reaches API paths and helm/kubectl arguments: only a DNS label may pass.
+func TestSpecRejectsBadNamespace(t *testing.T) {
+	for _, ns := range []string{"..", "a/b", "-n", "--kubeconfig=x", "A", "a b", "a?x", strings.Repeat("a", 64)} {
+		_, err := Spec("kubectl", map[string]any{"manifest": "kind: X", "namespace": ns}, "r", "n", defs)
+		if !errors.Is(err, store.ErrInvalid) {
+			t.Errorf("namespace %q: err = %v", ns, err)
+		}
+	}
+	if _, err := Spec("kubectl", map[string]any{"manifest": "kind: X", "namespace": "prod-1"}, "r", "n", defs); err != nil {
+		t.Fatal(err)
+	}
+}
