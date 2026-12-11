@@ -22,7 +22,7 @@
     "@fontsource/open-sans": "5.3.0",
     "@fontsource/roboto": "5.3.0",
     "@lucide/svelte": "1.84.0",
-    "@xyflow/svelte": "2.0.2",
+    "@xyflow/svelte": "2.0.3",
     "layerchart": "2.14.0"
   }
 }
