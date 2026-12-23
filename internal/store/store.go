@@ -385,9 +385,24 @@ func (s *Store) PutFlag(ctx context.Context, d FlagDef) error {
 		}
 	}
 	err := s.tx(ctx, func(tx *sql.Tx) error {
+		var count int
+		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM flags WHERE key=?`, d.Key).Scan(&count); err != nil {
+			return err
+		}
 		_, err := tx.ExecContext(ctx, `INSERT INTO flags(key,description,project) VALUES(?,?,?)
 			ON CONFLICT(key) DO UPDATE SET description=excluded.description, project=excluded.project`, d.Key, d.Description, d.Project)
-		return err
+		if err != nil {
+			return err
+		}
+		data, err := json.Marshal(d)
+		if err != nil {
+			return err
+		}
+		typ := "flag.updated"
+		if count == 0 {
+			typ = "flag.created"
+		}
+		return recordEvent(ctx, tx, Event{Type: typ, Project: d.Project, Flag: d.Key, Data: data})
 	})
 	if err != nil {
 		return err
@@ -410,11 +425,14 @@ func (s *Store) DeleteFlag(ctx context.Context, key string) error {
 		return fmt.Errorf("%w: flag %s", ErrNotFound, key)
 	}
 	err := s.tx(ctx, func(tx *sql.Tx) error {
+		project := s.defs[key].Project
 		if _, err := tx.ExecContext(ctx, `DELETE FROM flag_env WHERE flag_key=?`, key); err != nil {
 			return err
 		}
-		_, err := tx.ExecContext(ctx, `DELETE FROM flags WHERE key=?`, key)
-		return err
+		if _, err := tx.ExecContext(ctx, `DELETE FROM flags WHERE key=?`, key); err != nil {
+			return err
+		}
+		return recordEvent(ctx, tx, Event{Type: "flag.deleted", Project: project, Flag: key})
 	})
 	if err != nil {
 		return err
@@ -441,9 +459,24 @@ func (s *Store) PutEnv(ctx context.Context, e Env) error {
 	s.wmu.Lock()
 	defer s.wmu.Unlock()
 	err := s.tx(ctx, func(tx *sql.Tx) error {
+		var count int
+		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM environments WHERE key=?`, e.Key).Scan(&count); err != nil {
+			return err
+		}
 		_, err := tx.ExecContext(ctx, `INSERT INTO environments(key,name) VALUES(?,?)
 			ON CONFLICT(key) DO UPDATE SET name=excluded.name`, e.Key, e.Name)
-		return err
+		if err != nil {
+			return err
+		}
+		data, err := json.Marshal(e)
+		if err != nil {
+			return err
+		}
+		typ := "env.updated"
+		if count == 0 {
+			typ = "env.created"
+		}
+		return recordEvent(ctx, tx, Event{Type: typ, Env: e.Key, Data: data})
 	})
 	if err != nil {
 		return err
@@ -475,8 +508,10 @@ func (s *Store) DeleteEnv(ctx context.Context, key string) error {
 		if _, err := tx.ExecContext(ctx, `DELETE FROM flag_env WHERE env_key=?`, key); err != nil {
 			return err
 		}
-		_, err := tx.ExecContext(ctx, `DELETE FROM environments WHERE key=?`, key)
-		return err
+		if _, err := tx.ExecContext(ctx, `DELETE FROM environments WHERE key=?`, key); err != nil {
+			return err
+		}
+		return recordEvent(ctx, tx, Event{Type: "env.deleted", Env: key})
 	})
 	if err != nil {
 		return err
@@ -532,7 +567,14 @@ func (s *Store) PutState(ctx context.Context, env, key string, st State) error {
 		_, err := tx.ExecContext(ctx, `INSERT INTO flag_env(flag_key,env_key,enabled,def,rules) VALUES(?,?,?,?,?)
 			ON CONFLICT(flag_key,env_key) DO UPDATE SET enabled=excluded.enabled, def=excluded.def, rules=excluded.rules`,
 			key, env, st.Enabled, string(st.Default), string(rules))
-		return err
+		if err != nil {
+			return err
+		}
+		data, err := json.Marshal(st)
+		if err != nil {
+			return err
+		}
+		return recordEvent(ctx, tx, Event{Type: "state.updated", Project: project, Env: env, Flag: key, Data: data})
 	})
 	if err != nil {
 		return err

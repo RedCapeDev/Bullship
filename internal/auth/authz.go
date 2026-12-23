@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/bullship-industries/bullship/internal/audit"
 	"github.com/bullship-industries/bullship/internal/store"
 	"golang.org/x/crypto/bcrypt"
 )
@@ -234,17 +235,32 @@ func (z *Authz) CreateUser(ctx context.Context, email, name, password, rootRole 
 		return User{}, fmt.Errorf("%w: email %s", storeErrConflict, email)
 	}
 	now := z.now().UnixMilli()
-	res, err := z.db.ExecContext(ctx, `INSERT INTO users(email,name,root_role,password_hash,disabled,created_at) VALUES(?,?,?,?,0,?)`,
-		email, name, rootRole, hash, now)
+	var created User
+	err := audit.WithTx(ctx, z.db, func(tx *sql.Tx) error {
+		res, err := tx.ExecContext(ctx, `INSERT INTO users(email,name,root_role,password_hash,disabled,created_at) VALUES(?,?,?,?,0,?)`,
+			email, name, rootRole, hash, now)
+		if err != nil {
+			return err
+		}
+		id, err := res.LastInsertId()
+		if err != nil {
+			return err
+		}
+		created = User{ID: id, Email: email, Name: name, RootRole: rootRole, CreatedAt: time.UnixMilli(now)}
+		data, err := json.Marshal(created)
+		if err != nil {
+			return err
+		}
+		return audit.Record(ctx, tx, audit.Event{Type: "user.created", Target: created.Email, Data: data})
+	})
 	if err != nil {
 		return User{}, err
 	}
-	id, _ := res.LastInsertId()
-	u := &User{ID: id, Email: email, Name: name, RootRole: rootRole, CreatedAt: time.UnixMilli(now)}
+	u := &created
 	if hash != nil {
 		u.passwordHash = []byte(*hash)
 	}
-	z.usersByID[id] = u
+	z.usersByID[u.ID] = u
 	z.usersByEmail[email] = u
 	return *u, nil
 }
@@ -309,14 +325,27 @@ func (z *Authz) UpdateUser(ctx context.Context, id int64, u UserUpdate) (User, e
 	if next.passwordHash != nil {
 		hash = string(next.passwordHash)
 	}
-	_, err := z.db.ExecContext(ctx, `UPDATE users SET name=?,root_role=?,password_hash=?,disabled=? WHERE id=?`,
-		next.Name, next.RootRole, hash, boolInt(next.Disabled), id)
+	data, err := json.Marshal(next)
+	if err != nil {
+		return User{}, err
+	}
+	err = audit.WithTx(ctx, z.db, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, `UPDATE users SET name=?,root_role=?,password_hash=?,disabled=? WHERE id=?`,
+			next.Name, next.RootRole, hash, boolInt(next.Disabled), id); err != nil {
+			return err
+		}
+		return audit.Record(ctx, tx, audit.Event{Type: "user.updated", Target: cur.Email, Data: data})
+	})
 	if err != nil {
 		return User{}, err
 	}
 	*cur = next
 	if next.Disabled {
-		z.dropSessionsLocked(id)
+		for hash, session := range z.sessions {
+			if session.UserID == id {
+				delete(z.sessions, hash)
+			}
+		}
 	}
 	return next, nil
 }
@@ -331,13 +360,36 @@ func (z *Authz) DeleteUser(ctx context.Context, id int64) error {
 	if u.RootRole == "admin" && !u.Disabled && z.enabledAdminsLocked() <= 1 {
 		return fmt.Errorf("%w: cannot delete the last enabled admin", storeErrConflict)
 	}
-	if _, err := z.db.ExecContext(ctx, `DELETE FROM users WHERE id=?`, id); err != nil {
+	if err := audit.WithTx(ctx, z.db, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM users WHERE id=?`, id); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM sessions WHERE user_id=?`, id); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM assignments WHERE principal_type='user' AND principal_id=?`, fmt.Sprintf("%d", id)); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM group_members WHERE user_id=?`, id); err != nil {
+			return err
+		}
+		return audit.Record(ctx, tx, audit.Event{Type: "user.deleted", Target: u.Email})
+	}); err != nil {
 		return err
 	}
 	z.dropSessionsLocked(id)
 	delete(z.usersByID, id)
 	delete(z.usersByEmail, u.Email)
-	return z.dropPrincipalLocked(ctx, "user", fmt.Sprintf("%d", id))
+	for project, items := range z.assign {
+		z.assign[project] = filterAssignments(items, func(a Assignment) bool {
+			return a.PrincipalType != "user" || a.PrincipalID != fmt.Sprintf("%d", id)
+		})
+	}
+	for key, group := range z.groups {
+		group.Members = filterIDs(group.Members, id)
+		z.groups[key] = group
+	}
+	return nil
 }
 
 func boolInt(v bool) int {
@@ -379,8 +431,16 @@ func (z *Authz) SetSetting(ctx context.Context, key string, value json.RawMessag
 	if roleDef, ok := z.roles[role]; !ok || roleDef.Type != "root" {
 		return fmt.Errorf("%w: default_root_role must name an existing root role", storeErrInvalid)
 	}
-	_, err := z.db.ExecContext(ctx, `INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`, key, string(value))
-	return err
+	data, err := json.Marshal(map[string]any{"key": key, "value": json.RawMessage(value)})
+	if err != nil {
+		return err
+	}
+	return audit.WithTx(ctx, z.db, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`, key, string(value)); err != nil {
+			return err
+		}
+		return audit.Record(ctx, tx, audit.Event{Type: "setting.updated", Target: key, Data: data})
+	})
 }
 
 func (z *Authz) Settings() map[string]json.RawMessage {
@@ -428,14 +488,28 @@ func (z *Authz) CreateServiceAccount(ctx context.Context, name, rootRole string)
 		}
 	}
 	now := z.now().UnixMilli()
-	res, err := z.db.ExecContext(ctx, `INSERT INTO service_accounts(name,root_role,created_at) VALUES(?,?,?)`, name, rootRole, now)
+	var created ServiceAccount
+	err := audit.WithTx(ctx, z.db, func(tx *sql.Tx) error {
+		res, err := tx.ExecContext(ctx, `INSERT INTO service_accounts(name,root_role,created_at) VALUES(?,?,?)`, name, rootRole, now)
+		if err != nil {
+			return err
+		}
+		id, err := res.LastInsertId()
+		if err != nil {
+			return err
+		}
+		created = ServiceAccount{ID: id, Name: name, RootRole: rootRole, CreatedAt: time.UnixMilli(now)}
+		data, err := json.Marshal(created)
+		if err != nil {
+			return err
+		}
+		return audit.Record(ctx, tx, audit.Event{Type: "service_account.created", Target: name, Data: data})
+	})
 	if err != nil {
 		return ServiceAccount{}, err
 	}
-	id, _ := res.LastInsertId()
-	s := &ServiceAccount{ID: id, Name: name, RootRole: rootRole, CreatedAt: time.UnixMilli(now)}
-	z.serviceAccounts[id] = s
-	return *s, nil
+	z.serviceAccounts[created.ID] = &created
+	return created, nil
 }
 
 func (z *Authz) ServiceAccounts() []ServiceAccount {
@@ -462,14 +536,28 @@ func (z *Authz) ServiceAccount(id int64) (ServiceAccount, bool) {
 func (z *Authz) DeleteServiceAccount(ctx context.Context, id int64) error {
 	z.mu.Lock()
 	defer z.mu.Unlock()
-	if _, ok := z.serviceAccounts[id]; !ok {
+	account, ok := z.serviceAccounts[id]
+	if !ok {
 		return fmt.Errorf("%w: service account %d", storeErrNotFound, id)
 	}
-	if _, err := z.db.ExecContext(ctx, `DELETE FROM service_accounts WHERE id=?`, id); err != nil {
+	if err := audit.WithTx(ctx, z.db, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM service_accounts WHERE id=?`, id); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM assignments WHERE principal_type='service_account' AND principal_id=?`, fmt.Sprintf("%d", id)); err != nil {
+			return err
+		}
+		return audit.Record(ctx, tx, audit.Event{Type: "service_account.deleted", Target: account.Name})
+	}); err != nil {
 		return err
 	}
 	delete(z.serviceAccounts, id)
-	return z.dropPrincipalLocked(ctx, "service_account", fmt.Sprintf("%d", id))
+	for project, items := range z.assign {
+		z.assign[project] = filterAssignments(items, func(a Assignment) bool {
+			return a.PrincipalType != "service_account" || a.PrincipalID != fmt.Sprintf("%d", id)
+		})
+	}
+	return nil
 }
 
 func (z *Authz) dropSessionsLocked(userID int64) {

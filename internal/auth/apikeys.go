@@ -18,6 +18,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/bullship-industries/bullship/internal/audit"
 	"github.com/bullship-industries/bullship/internal/config"
 	"github.com/bullship-industries/bullship/internal/store"
 )
@@ -396,8 +397,17 @@ func (a *Auth) CreateKey(ctx context.Context, name string, t KeyType, env string
 		return zero, "", err
 	}
 
-	_, err = a.db.ExecContext(ctx, `INSERT INTO api_keys(id,name,type,env,projects,prefix,hash,created_at,service_account_id) VALUES(?,?,?,?,?,?,?,?,?)`,
-		id, name, string(t), env, string(projectsJSON), prefix, hashStr, now.Unix(), serviceAccountID)
+	data, err := json.Marshal(k)
+	if err != nil {
+		return zero, "", err
+	}
+	err = audit.WithTx(ctx, a.db, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO api_keys(id,name,type,env,projects,prefix,hash,created_at,service_account_id) VALUES(?,?,?,?,?,?,?,?,?)`,
+			id, name, string(t), env, string(projectsJSON), prefix, hashStr, now.Unix(), serviceAccountID); err != nil {
+			return err
+		}
+		return audit.Record(ctx, tx, audit.Event{Type: "apikey.created", Env: env, Target: name, Data: data})
+	})
 	if err != nil {
 		return zero, "", err
 	}
@@ -418,24 +428,43 @@ func (a *Auth) RevokeKey(ctx context.Context, id string) error {
 	if ok && e.Static { // Static never changes after the key is added
 		return fmt.Errorf("%w: %s is a static key; remove it from BULLSHIP_KEYS (staticKeys in the chart) and restart", store.ErrInvalid, e.Name)
 	}
-	now := time.Now().Unix()
-	res, err := a.db.ExecContext(ctx, `UPDATE api_keys SET revoked_at=? WHERE id=? AND revoked_at IS NULL`, now, id)
-	if err != nil {
-		return err
-	}
-	n, err := res.RowsAffected()
-	if err != nil {
+	now := time.Now()
+	var changed bool
+	if err := audit.WithTx(ctx, a.db, func(tx *sql.Tx) error {
+		res, err := tx.ExecContext(ctx, `UPDATE api_keys SET revoked_at=? WHERE id=? AND revoked_at IS NULL`, now.Unix(), id)
+		if err != nil {
+			return err
+		}
+		n, err := res.RowsAffected()
+		if err != nil {
+			return err
+		}
+		changed = n != 0
+		if !changed {
+			return nil
+		}
+		if !ok {
+			return fmt.Errorf("%w: key %s", store.ErrNotFound, id)
+		}
+		revoked := e.APIKey
+		revoked.RevokedAt = &now
+		data, err := json.Marshal(revoked)
+		if err != nil {
+			return err
+		}
+		return audit.Record(ctx, tx, audit.Event{Type: "apikey.revoked", Env: e.Env, Target: e.Name, Data: data})
+	}); err != nil {
 		return err
 	}
 	a.mu.Lock()
 	e, ok = a.byID[id]
 	if ok && e.RevokedAt == nil {
-		t := time.Unix(now, 0)
+		t := now
 		e.RevokedAt = &t
 		delete(a.byHash, e.hash)
 	}
 	a.mu.Unlock()
-	if n == 0 && !ok {
+	if !changed && !ok {
 		return fmt.Errorf("%w: key %s", store.ErrNotFound, id)
 	}
 	return nil

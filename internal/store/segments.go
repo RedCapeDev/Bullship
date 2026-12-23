@@ -94,10 +94,25 @@ func (s *Store) PutSegment(ctx context.Context, d SegmentDef) error {
 		return fmt.Errorf("%w: conditions: %v", ErrInvalid, err)
 	}
 	err = s.tx(ctx, func(tx *sql.Tx) error {
+		var count int
+		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM segments WHERE key=?`, d.Key).Scan(&count); err != nil {
+			return err
+		}
 		_, err := tx.ExecContext(ctx, `INSERT INTO segments(key,name,description,project,conditions) VALUES(?,?,?,?,?)
 			ON CONFLICT(key) DO UPDATE SET name=excluded.name, description=excluded.description, project=excluded.project, conditions=excluded.conditions`,
 			d.Key, d.Name, d.Description, d.Project, string(conditions))
-		return err
+		if err != nil {
+			return err
+		}
+		data, err := json.Marshal(d)
+		if err != nil {
+			return err
+		}
+		typ := "segment.updated"
+		if count == 0 {
+			typ = "segment.created"
+		}
+		return recordEvent(ctx, tx, Event{Type: typ, Project: d.Project, Target: d.Key, Data: data})
 	})
 	if err != nil {
 		return err
@@ -124,8 +139,10 @@ func (s *Store) DeleteSegment(ctx context.Context, key string) error {
 		return fmt.Errorf("%w: segment %s used by %s@%s#%d", ErrConflict, key, u.Flag, u.Env, u.Rule)
 	}
 	err := s.tx(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, `DELETE FROM segments WHERE key=?`, key)
-		return err
+		if _, err := tx.ExecContext(ctx, `DELETE FROM segments WHERE key=?`, key); err != nil {
+			return err
+		}
+		return recordEvent(ctx, tx, Event{Type: "segment.deleted", Project: s.segments[key].Project, Target: key})
 	})
 	if err != nil {
 		return err

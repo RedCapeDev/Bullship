@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"sort"
 )
@@ -52,9 +53,24 @@ func (s *Store) PutProject(ctx context.Context, p Project) error {
 	s.wmu.Lock()
 	defer s.wmu.Unlock()
 	err := s.tx(ctx, func(tx *sql.Tx) error {
+		var count int
+		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM projects WHERE key=?`, p.Key).Scan(&count); err != nil {
+			return err
+		}
 		_, err := tx.ExecContext(ctx, `INSERT INTO projects(key,name,description,visibility) VALUES(?,?,?,?)
 			ON CONFLICT(key) DO UPDATE SET name=excluded.name, description=excluded.description, visibility=excluded.visibility`, p.Key, p.Name, p.Description, p.Visibility)
-		return err
+		if err != nil {
+			return err
+		}
+		data, err := json.Marshal(p)
+		if err != nil {
+			return err
+		}
+		typ := "project.updated"
+		if count == 0 {
+			typ = "project.created"
+		}
+		return recordEvent(ctx, tx, Event{Type: typ, Project: p.Key, Data: data})
 	})
 	if err != nil {
 		return err
@@ -89,8 +105,10 @@ func (s *Store) DeleteProject(ctx context.Context, key string) error {
 		}
 	}
 	err := s.tx(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, `DELETE FROM projects WHERE key=?`, key)
-		return err
+		if _, err := tx.ExecContext(ctx, `DELETE FROM projects WHERE key=?`, key); err != nil {
+			return err
+		}
+		return recordEvent(ctx, tx, Event{Type: "project.deleted", Project: key})
 	})
 	if err != nil {
 		return err

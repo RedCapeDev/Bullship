@@ -12,6 +12,8 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/bullship-industries/bullship/internal/audit"
 )
 
 // Principal is the authenticated caller placed in the request context.
@@ -37,7 +39,17 @@ type principalKey struct{}
 
 // WithPrincipal returns ctx with the authenticated caller in it.
 func WithPrincipal(ctx context.Context, p Principal) context.Context {
-	return context.WithValue(ctx, principalKey{}, p)
+	ctx = context.WithValue(ctx, principalKey{}, p)
+	actor := audit.Actor{Type: p.Kind, ID: p.ID, Name: p.Name}
+	switch p.Kind {
+	case "user":
+		actor.ID = fmt.Sprintf("%d", p.UserID)
+	case "service_account":
+		actor.ID = fmt.Sprintf("%d", p.ServiceAccountID)
+	case "apikey":
+		actor.Type = "api_key"
+	}
+	return audit.WithActor(ctx, actor)
 }
 
 // PrincipalFrom returns the caller that WithPrincipal put in ctx.

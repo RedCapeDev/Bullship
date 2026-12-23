@@ -87,7 +87,19 @@ export type Run = {
   steps?: Step[]
 }
 export type Release = { pipeline_id: string; env: string; version: string; run_id: string; at: string }
-export type AuditEvent = { id: number; at: string; actor_id: string; actor_name: string; type: string; target: string; data: unknown }
+export type AuditEvent = {
+  id: number
+  at: string
+  actor_type: string
+  actor_id: string
+  actor_name: string
+  type: string
+  project: string
+  env: string
+  flag: string
+  target: string
+  data: unknown
+}
 export type RunRequest = { version?: number; params: Record<string, string> }
 
 export type MonitorStatus = { prometheus: boolean; kube: boolean; namespaces: string[] }
@@ -334,7 +346,7 @@ export const stepLog = async (run: string, node: string) =>
   (await call<{ log: string }>('GET', `${rid(run)}/steps/${encodeURIComponent(node)}/log`)).log
 
 export const listReleases = () => call<{ envs: Env[]; releases: Release[] }>('GET', '/api/releases')
-export const listEvents = (q: { type?: string; target?: string; limit?: number } = {}) =>
+export const listEvents = (q: { type?: string; target?: string; limit?: number; before?: number } = {}) =>
   call<AuditEvent[]>('GET', `/api/events${qs(q)}`)
 
 export const monitorStatus = (signal?: AbortSignal) => call<MonitorStatus>('GET', '/api/monitor/status', undefined, signal)

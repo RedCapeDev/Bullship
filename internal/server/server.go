@@ -112,6 +112,7 @@ func (a *App) Handler() http.Handler {
 	a.projectRoutes(mux)
 	a.segmentRoutes(mux)
 	a.apiKeyRoutes(mux)
+	a.auditRoutes(mux)
 	a.pipelineRoutes(mux)
 	a.monitorRoutes(mux)
 	sdk := a.require(auth.KeyServer, auth.KeyClient)

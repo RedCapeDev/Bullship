@@ -198,12 +198,13 @@ func TestReleasesLatestPerEnv(t *testing.T) {
 func TestEventsFilter(t *testing.T) {
 	ctx := context.Background()
 	r := newRepo(t)
+	actor := Actor{Type: "user", ID: "u1", Name: "tester"}
 	for _, e := range []struct{ typ, target string }{{"run.started", "a"}, {"run.finished", "a"}, {"run.started", "b"}} {
 		var data any
 		if e.typ == "run.started" && e.target == "a" {
 			data = map[string]string{"k": "v"}
 		}
-		if err := r.Record(ctx, tester, e.typ, e.target, data); err != nil {
+		if err := r.Record(ctx, actor, e.typ, e.target, data); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -217,7 +218,7 @@ func TestEventsFilter(t *testing.T) {
 		t.Fatalf("limit: %+v", got)
 	}
 	got, err := r.Events(ctx, "run.started", "a", 0)
-	if err != nil || len(got) != 1 || string(got[0].Data) != `{"k":"v"}` {
+	if err != nil || len(got) != 1 || string(got[0].Data) != `{"k":"v"}` || got[0].ActorType != "user" {
 		t.Fatalf("both: %+v", got)
 	}
 }

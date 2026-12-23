@@ -10,7 +10,7 @@ import (
 // once released; PRAGMA user_version records how many have run.
 type migration func(tx *sql.Tx) error
 
-var migrations = []migration{migration0, migration1, migration2, migration3, migration4, migration5, migration6}
+var migrations = []migration{migration0, migration1, migration2, migration3, migration4, migration5, migration6, migration7}
 
 func migrate(db *sql.DB) error { return runMigrations(db, migrations) }
 
@@ -263,6 +263,18 @@ INSERT INTO roles(key,name,type,builtin,grants) VALUES
 ('admin','Administrator','root',1,'[{"perm":"flag.create"},{"perm":"flag.update"},{"perm":"flag.delete"},{"perm":"state.write"},{"perm":"project.manage"},{"perm":"env.manage"},{"perm":"segment.manage"},{"perm":"apikey.manage"},{"perm":"user.manage"},{"perm":"changerequest.approve"},{"perm":"audit.read"}]'),
 ('editor','Editor','root',1,'[{"perm":"flag.create"},{"perm":"flag.update"},{"perm":"flag.delete"},{"perm":"state.write"},{"perm":"segment.manage"}]'),
 ('viewer','Viewer','root',1,'[]')`)
+	return err
+}
+
+func migration7(tx *sql.Tx) error {
+	_, err := tx.Exec(`
+ALTER TABLE events ADD COLUMN actor_type TEXT NOT NULL DEFAULT 'system';
+ALTER TABLE events ADD COLUMN project TEXT NOT NULL DEFAULT '';
+ALTER TABLE events ADD COLUMN env TEXT NOT NULL DEFAULT '';
+ALTER TABLE events ADD COLUMN flag TEXT NOT NULL DEFAULT '';
+CREATE INDEX events_project_at ON events(project, at);
+CREATE INDEX events_env_at ON events(env, at);
+CREATE INDEX events_flag_at ON events(flag, at);`)
 	return err
 }
 
