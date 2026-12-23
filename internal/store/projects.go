@@ -130,6 +130,9 @@ func (s *Store) DeleteProject(ctx context.Context, key string) error {
 		if _, err := tx.ExecContext(ctx, `DELETE FROM projects WHERE key=?`, key); err != nil {
 			return err
 		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM cr_settings WHERE project=?`, key); err != nil {
+			return err
+		}
 		return recordEvent(ctx, tx, Event{Type: "project.deleted", Project: key, Before: beforeJSON})
 	})
 	if err != nil {
@@ -137,6 +140,11 @@ func (s *Store) DeleteProject(ctx context.Context, key string) error {
 	}
 	s.mu.Lock()
 	delete(s.projects, key)
+	for id := range s.crSettings {
+		if id[0] == key {
+			delete(s.crSettings, id)
+		}
+	}
 	s.mu.Unlock()
 	return nil
 }

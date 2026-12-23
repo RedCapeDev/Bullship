@@ -12,7 +12,7 @@ func TestFlagAndEnvCRUD(t *testing.T) {
 	put(t, srv, "/api/environments/staging", `{"name":"Staging"}`)
 	put(t, srv, "/api/flags/new-checkout", `{"description":"New checkout flow"}`)
 	code, body := do(t, srv, "GET", "/api/flags", "")
-	want := `[{"key":"new-checkout","description":"New checkout flow","project":"default","environments":{"production":{"enabled":false,"default":false,"rules":[]},"staging":{"enabled":false,"default":false,"rules":[]}}}]`
+	want := `[{"key":"new-checkout","description":"New checkout flow","project":"default","environments":{"production":{"enabled":false,"default":false,"rules":[],"version":0},"staging":{"enabled":false,"default":false,"rules":[],"version":0}}}]`
 	if code != 200 || strings.TrimSpace(body) != want {
 		t.Fatalf("%d %s", code, body)
 	}

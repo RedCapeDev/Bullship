@@ -28,6 +28,14 @@ type State struct {
 	Enabled bool            `json:"enabled"`
 	Default json.RawMessage `json:"default"`
 	Rules   []eval.Rule     `json:"rules"`
+	Version int64           `json:"version"`
+}
+
+type CRSettings struct {
+	Project           string `json:"project"`
+	Env               string `json:"env"`
+	Enabled           bool   `json:"enabled"`
+	RequiredApprovals int    `json:"required_approvals"`
 }
 
 type FlagView struct {
@@ -58,24 +66,26 @@ type envSnap struct {
 // or stalled disk never blocks an evaluation. A writer holding wmu may read the maps
 // without mu, because nothing else mutates them.
 type Store struct {
-	db       *sql.DB
-	wmu      sync.Mutex
-	mu       sync.RWMutex
-	defs     map[string]FlagDef
-	envs     map[string]Env
-	projects map[string]Project
-	segments map[string]SegmentDef
-	state    map[string]map[string]State // env key -> flag key -> state
-	Broker   *Broker                     // wakes the streams of an environment after a write
-	snaps    map[string]*envSnap
-	versions map[string]int64
+	db         *sql.DB
+	wmu        sync.Mutex
+	mu         sync.RWMutex
+	defs       map[string]FlagDef
+	envs       map[string]Env
+	projects   map[string]Project
+	segments   map[string]SegmentDef
+	state      map[string]map[string]State // env key -> flag key -> state
+	crSettings map[[2]string]CRSettings
+	Broker     *Broker // wakes the streams of an environment after a write
+	snaps      map[string]*envSnap
+	versions   map[string]int64
 }
 
 // New loads every row into memory. db must be open and migrated.
 func New(db *sql.DB) (*Store, error) {
 	s := &Store{
 		db: db, defs: map[string]FlagDef{}, projects: map[string]Project{}, segments: map[string]SegmentDef{}, envs: map[string]Env{},
-		state: map[string]map[string]State{}, Broker: NewBroker(), snaps: map[string]*envSnap{}, versions: map[string]int64{},
+		state: map[string]map[string]State{}, crSettings: map[[2]string]CRSettings{},
+		Broker: NewBroker(), snaps: map[string]*envSnap{}, versions: map[string]int64{},
 	}
 	rows, err := db.Query(`SELECT key, description, project FROM flags`)
 	if err != nil {
@@ -146,7 +156,7 @@ func New(db *sql.DB) (*Store, error) {
 		return nil, err
 	}
 
-	srows, err := db.Query(`SELECT flag_key, env_key, enabled, def, rules FROM flag_env`)
+	srows, err := db.Query(`SELECT flag_key, env_key, enabled, def, rules, version FROM flag_env`)
 	if err != nil {
 		return nil, err
 	}
@@ -154,7 +164,7 @@ func New(db *sql.DB) (*Store, error) {
 	for srows.Next() {
 		var fk, ek, def, rules string
 		var st State
-		if err := srows.Scan(&fk, &ek, &st.Enabled, &def, &rules); err != nil {
+		if err := srows.Scan(&fk, &ek, &st.Enabled, &def, &rules, &st.Version); err != nil {
 			return nil, err
 		}
 		st.Default = json.RawMessage(def)
@@ -173,6 +183,21 @@ func New(db *sql.DB) (*Store, error) {
 		}
 	}
 	if err := srows.Err(); err != nil {
+		return nil, err
+	}
+	crows, err := db.Query(`SELECT project,env,enabled,required_approvals FROM cr_settings`)
+	if err != nil {
+		return nil, err
+	}
+	defer crows.Close()
+	for crows.Next() {
+		var setting CRSettings
+		if err := crows.Scan(&setting.Project, &setting.Env, &setting.Enabled, &setting.RequiredApprovals); err != nil {
+			return nil, err
+		}
+		s.crSettings[[2]string{setting.Project, setting.Env}] = setting
+	}
+	if err := crows.Err(); err != nil {
 		return nil, err
 	}
 	s.rebuildAll()
@@ -299,11 +324,17 @@ func (s *Store) FlagProject(key string) (string, bool) {
 func (s *Store) StateOf(env, key string) (State, bool) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	f, ok := s.merged(env, key)
-	if !ok {
+	if _, ok := s.envs[env]; !ok {
 		return State{}, false
 	}
-	return State{Enabled: f.Enabled, Default: f.Default, Rules: f.Rules}, true
+	if _, ok := s.defs[key]; !ok {
+		return State{}, false
+	}
+	st, ok := s.state[env][key]
+	if !ok {
+		st = zeroState()
+	}
+	return st, true
 }
 
 // List returns flag views sorted by key; project "" means all projects.
@@ -437,8 +468,13 @@ func (s *Store) DeleteFlag(ctx context.Context, key string) error {
 	if _, ok := s.defs[key]; !ok {
 		return fmt.Errorf("%w: flag %s", ErrNotFound, key)
 	}
+	project := s.defs[key].Project
+	for env, states := range s.state {
+		if states[key].Enabled && s.crProtected(project, env) && !CRBypass(ctx) {
+			return fmt.Errorf("%w: change request required", ErrConflict)
+		}
+	}
 	err := s.tx(ctx, func(tx *sql.Tx) error {
-		project := s.defs[key].Project
 		var before FlagDef
 		if err := tx.QueryRowContext(ctx, `SELECT key,description,project FROM flags WHERE key=?`, key).
 			Scan(&before.Key, &before.Description, &before.Project); err != nil {
@@ -552,6 +588,9 @@ func (s *Store) DeleteEnv(ctx context.Context, key string) error {
 		if _, err := tx.ExecContext(ctx, `DELETE FROM flag_env WHERE env_key=?`, key); err != nil {
 			return err
 		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM cr_settings WHERE env=?`, key); err != nil {
+			return err
+		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM environments WHERE key=?`, key); err != nil {
 			return err
 		}
@@ -565,6 +604,11 @@ func (s *Store) DeleteEnv(ctx context.Context, key string) error {
 	delete(s.state, key)
 	delete(s.snaps, key)
 	delete(s.versions, key)
+	for id := range s.crSettings {
+		if id[1] == key {
+			delete(s.crSettings, id)
+		}
+	}
 	s.mu.Unlock()
 	s.Broker.CloseEnv(key)
 	return nil
@@ -601,6 +645,9 @@ func (s *Store) PutState(ctx context.Context, env, key string, st State) error {
 		return fmt.Errorf("%w: flag %s", ErrNotFound, key)
 	}
 	project := s.defs[key].Project
+	if s.crProtected(project, env) && !CRBypass(ctx) {
+		return fmt.Errorf("%w: change request required", ErrConflict)
+	}
 	s.mu.RLock()
 	err = s.validateRuleSegments(project, st.Rules)
 	s.mu.RUnlock()
@@ -611,9 +658,11 @@ func (s *Store) PutState(ctx context.Context, env, key string, st State) error {
 		before := json.RawMessage("null")
 		var currentEnabled bool
 		var currentDefault, currentRules string
-		if err := tx.QueryRowContext(ctx, `SELECT enabled, def, rules FROM flag_env WHERE flag_key=? AND env_key=?`, key, env).
-			Scan(&currentEnabled, &currentDefault, &currentRules); err == nil {
+		var currentVersion int64
+		if err := tx.QueryRowContext(ctx, `SELECT enabled, def, rules, version FROM flag_env WHERE flag_key=? AND env_key=?`, key, env).
+			Scan(&currentEnabled, &currentDefault, &currentRules, &currentVersion); err == nil {
 			current := State{Enabled: currentEnabled, Default: json.RawMessage(currentDefault), Rules: []eval.Rule{}}
+			current.Version = currentVersion
 			if err := json.Unmarshal([]byte(currentRules), &current.Rules); err != nil {
 				return fmt.Errorf("decode current state for %s/%s: %w", env, key, err)
 			}
@@ -624,10 +673,13 @@ func (s *Store) PutState(ctx context.Context, env, key string, st State) error {
 		} else if err != sql.ErrNoRows {
 			return err
 		}
-		_, err := tx.ExecContext(ctx, `INSERT INTO flag_env(flag_key,env_key,enabled,def,rules) VALUES(?,?,?,?,?)
-			ON CONFLICT(flag_key,env_key) DO UPDATE SET enabled=excluded.enabled, def=excluded.def, rules=excluded.rules`,
+		_, err := tx.ExecContext(ctx, `INSERT INTO flag_env(flag_key,env_key,enabled,def,rules,version) VALUES(?,?,?,?,?,1)
+			ON CONFLICT(flag_key,env_key) DO UPDATE SET enabled=excluded.enabled, def=excluded.def, rules=excluded.rules, version=flag_env.version+1`,
 			key, env, st.Enabled, string(st.Default), string(rules))
 		if err != nil {
+			return err
+		}
+		if err := tx.QueryRowContext(ctx, `SELECT version FROM flag_env WHERE flag_key=? AND env_key=?`, key, env).Scan(&st.Version); err != nil {
 			return err
 		}
 		data, err := json.Marshal(st)
@@ -648,4 +700,132 @@ func (s *Store) PutState(ctx context.Context, env, key string, st State) error {
 	s.mu.Unlock()
 	s.Broker.Publish(env)
 	return nil
+}
+
+// HasEnv reports whether an environment exists.
+func (s *Store) HasEnv(key string) bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	_, ok := s.envs[key]
+	return ok
+}
+
+// CRSettings returns the configured approval policy, or the disabled default.
+func (s *Store) CRSettings(project, env string) CRSettings {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if setting, ok := s.crSettings[[2]string{project, env}]; ok {
+		return setting
+	}
+	return CRSettings{Project: project, Env: env, RequiredApprovals: 1}
+}
+
+// CRRequired reports whether changes in a project/environment require approval.
+func (s *Store) CRRequired(project, env string) bool {
+	return s.CRSettings(project, env).Enabled
+}
+
+func (s *Store) crProtected(project, env string) bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.crSettings[[2]string{project, env}].Enabled
+}
+
+// PutCRSettings persists the approval policy and its audit event atomically.
+func (s *Store) PutCRSettings(ctx context.Context, setting CRSettings) error {
+	if !ValidKey(setting.Project) || !ValidKey(setting.Env) || setting.RequiredApprovals < 1 {
+		return fmt.Errorf("%w: change request settings require valid project/environment and at least one approval", ErrInvalid)
+	}
+	s.wmu.Lock()
+	defer s.wmu.Unlock()
+	if _, ok := s.projects[setting.Project]; !ok {
+		return fmt.Errorf("%w: project %s", ErrNotFound, setting.Project)
+	}
+	if _, ok := s.envs[setting.Env]; !ok {
+		return fmt.Errorf("%w: environment %s", ErrNotFound, setting.Env)
+	}
+	err := s.tx(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO cr_settings(project,env,enabled,required_approvals) VALUES(?,?,?,?)
+			ON CONFLICT(project,env) DO UPDATE SET enabled=excluded.enabled, required_approvals=excluded.required_approvals`,
+			setting.Project, setting.Env, setting.Enabled, setting.RequiredApprovals); err != nil {
+			return err
+		}
+		data, err := json.Marshal(setting)
+		if err != nil {
+			return err
+		}
+		return recordEvent(ctx, tx, Event{Type: "cr.settings", Project: setting.Project, Env: setting.Env, Data: data})
+	})
+	if err != nil {
+		return err
+	}
+	s.mu.Lock()
+	s.crSettings[[2]string{setting.Project, setting.Env}] = setting
+	s.mu.Unlock()
+	return nil
+}
+
+// ClearState removes the persisted state for one flag/environment.
+func (s *Store) ClearState(ctx context.Context, env, key string) error {
+	if !ValidKey(env) || !ValidKey(key) {
+		return fmt.Errorf("%w: invalid environment or flag key", ErrInvalid)
+	}
+	s.wmu.Lock()
+	defer s.wmu.Unlock()
+	if _, ok := s.envs[env]; !ok {
+		return fmt.Errorf("%w: environment %s", ErrNotFound, env)
+	}
+	def, ok := s.defs[key]
+	if !ok {
+		return fmt.Errorf("%w: flag %s", ErrNotFound, key)
+	}
+	if s.crProtected(def.Project, env) && !CRBypass(ctx) {
+		return fmt.Errorf("%w: change request required", ErrConflict)
+	}
+	err := s.tx(ctx, func(tx *sql.Tx) error {
+		before := json.RawMessage("null")
+		var current State
+		var defJSON, rules string
+		err := tx.QueryRowContext(ctx, `SELECT enabled,def,rules,version FROM flag_env WHERE flag_key=? AND env_key=?`, key, env).
+			Scan(&current.Enabled, &defJSON, &rules, &current.Version)
+		if err != nil && err != sql.ErrNoRows {
+			return err
+		}
+		if err == nil {
+			current.Default = json.RawMessage(defJSON)
+			if err := json.Unmarshal([]byte(rules), &current.Rules); err != nil {
+				return err
+			}
+			before, err = json.Marshal(current)
+			if err != nil {
+				return err
+			}
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM flag_env WHERE flag_key=? AND env_key=?`, key, env); err != nil {
+			return err
+		}
+		return recordEvent(ctx, tx, Event{Type: "state.updated", Project: def.Project, Env: env, Flag: key, Before: before, Data: json.RawMessage("null")})
+	})
+	if err != nil {
+		return err
+	}
+	s.mu.Lock()
+	delete(s.state[env], key)
+	s.rebuild(env)
+	s.mu.Unlock()
+	s.Broker.Publish(env)
+	return nil
+}
+
+type crBypassKey struct{}
+
+// WithCRBypass marks a trusted internal change-request application.
+func WithCRBypass(ctx context.Context) context.Context {
+	return context.WithValue(ctx, crBypassKey{}, true)
+}
+
+// CRBypass reports whether ctx carries the internal change-request bypass.
+func CRBypass(ctx context.Context) bool {
+	bypass, _ := ctx.Value(crBypassKey{}).(bool)
+	return bypass
 }

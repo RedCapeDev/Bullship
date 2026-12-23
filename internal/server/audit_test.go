@@ -286,7 +286,7 @@ func TestAuditTimelineFiltersRequestMetadataAndExportsNDJSON(t *testing.T) {
 	if err := json.Unmarshal([]byte(body), &events); err != nil {
 		t.Fatal(err)
 	}
-	if len(events) != 2 || string(events[0].Before) != `{"enabled":true,"default":true,"rules":[]}` {
+	if len(events) != 2 || string(events[0].Before) != `{"enabled":true,"default":true,"rules":[],"version":1}` {
 		t.Fatalf("filtered timeline = %+v", events)
 	}
 	if events[1].IP != "198.51.100.42" || events[1].UserAgent != "audit-test-agent" {
