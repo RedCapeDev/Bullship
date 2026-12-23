@@ -111,7 +111,7 @@ Convention: simplifications with a known ceiling are marked in code with a `pony
 | Entry point | `cmd/bullship/main.go` | `main()`: subcommands (`version`, `healthcheck`, `backup`, `restore`), JSON logs, Go memory limit from the cgroup, the build version |
 | Config | `internal/config/` | `Config`, `FromEnv`: every `BULLSHIP_*` variable, checked at start |
 | Database | `internal/database/db.go` | `Lock` (one server per file) and `Open`: pragmas, single connection, then the migrations |
-| Migrations | `internal/database/migrate.go` | Append-only migrations through step 10; later steps add domain audit fields, durable jobs and before-state/request metadata |
+| Migrations | `internal/database/migrate.go` | Append-only migrations through step 11; later steps add domain audit fields, durable jobs and before-state/request metadata |
 | Backup and restore | `internal/database/backup.go` | `Backup` (`VACUUM INTO`), `StageRestore`, and `ApplyRestore` at the next start |
 | Store | `internal/store/store.go` | In-memory definitions, environments, per-environment state and immutable `eval.Config` snapshots. Writers take `wmu` across the SQLite write; the `RWMutex` is held only for the in-memory swap, so reads never wait on the disk |
 | Audit events | `internal/audit/`, `internal/store/audit.go` | Actor context, transactional event writes, event queries and shared audit/pipeline event storage |
@@ -121,7 +121,7 @@ Convention: simplifications with a known ceiling are marked in code with a `pony
 | Domain errors | `internal/store/errors.go` | `ErrInvalid`, `ErrNotFound`, `ErrConflict`, `ValidKey` |
 | Auth & API keys | `internal/auth/` | `Auth`: in-memory hash lookup, `Authenticate`, database/static keys; `Authz`: users, OIDC, service accounts, roles, groups and project assignments |
 | App and serve | `internal/server/server.go`, `serve.go` | `App` wires the database, Store and Auth; `Handler()` registers the routes and serves the embedded UI; `Serve` runs it with graceful shutdown on SIGTERM |
-| Routes | `internal/server/flags.go`, `envs.go`, `projects.go`, `audit.go` | Flag, environment, state, project and audit routes; audit listing and NDJSON export require `audit.read` |
+| Routes | `internal/server/flags.go`, `envs.go`, `projects.go`, `audit.go`, `changerequests.go` | Flag, environment, state, project, audit and change-request routes; audit listing and NDJSON export require `audit.read` |
 | Middleware and JSON helpers | `internal/server/middleware.go`, `respond.go` | `require` (key type and environment binding), CORS, `reply` (maps the errors to status codes), `decode` |
 | Operations | `internal/server/ops.go` | Probes, the hand-written Prometheus endpoint, the access log |
 | Live streams | `internal/server/stream.go` | `serveSSE`, `streamHandler` (flags stream) and `configStreamHandler` (config stream) |
@@ -134,7 +134,7 @@ Convention: simplifications with a known ceiling are marked in code with a `pony
 | Pipeline routes | `internal/server/pipelines.go` | `/api/pipelines/...` routes (admin key), including `GET /api/pipelines/export` |
 | Monitoring | `internal/monitor/`, `internal/server/monitor.go` | Prometheus range queries and pod parsing; `/api/monitor/...` routes (admin key) for the Monitoring page |
 | Helm chart | `charts/bullship/` | StatefulSet with one replica and a PVC, Pod Security "restricted", optional Ingress, HTTPRoute, NetworkPolicy, ServiceMonitor; with `pipelines.enabled`, a Role and RoleBinding for Jobs per namespace and an optional Git export CronJob |
-| Web UI | `web/src/` | Svelte 5 app: flag detail includes a paged audit timeline with JSON diffs; global Audit supports filtering, paging and NDJSON export |
+| Web UI | `web/src/` | Svelte 5 app: flag detail includes a paged audit timeline with JSON diffs; global Audit supports filtering, paging and NDJSON export; Change requests manages protection policies, approvals and scheduled apply |
 
 ### 5.3 Evaluation model
 - A flag has `enabled`, a `default` (any JSON value) and an ordered list of `rules`; these live in the flag's state for one environment.
@@ -197,6 +197,13 @@ Definitions (`PUT /api/flags/{key}`) and environments (`PUT /api/environments/{e
 3. Subsequent changes to flags in the environment push a new `config` event, evaluated locally without network latency.
 4. If the stream ends, the SDK keeps the last config and reconnects after a random wait (full jitter: 0 to 1 s, doubling to at most 30 s). An attempt that gets no config falls back to `GET .../config`. A stream that sends nothing for 50 s (two heartbeats) is replaced. The TypeScript SDK reconnects the same way.
 
+### 6.7 Change request: create → review → apply
+1. An administrator configures a change policy per (project, environment). When enabled, direct state writes return 409 `change request required`; clients create a request containing `set_state` or `clear_state` operations instead.
+2. Creation snapshots each target `flag_env.version` (a missing state has version 0). A draft is submitted for review. Approval requires distinct users with `changerequest.approve`; the author cannot approve their own request. Reaching `required_approvals` moves it to `approved`; review can reject or cancel a request, and an approved request can be applied immediately or scheduled.
+3. Apply checks every base version before writing. A mismatch marks the whole request `conflict`. Otherwise all changes run under one SQLite transaction and a savepoint. If any change fails, the savepoint rolls back every flag write and the request is marked `failed`; only after commit are in-memory states and streams updated.
+4. Scheduled applies are durable `cr.apply` jobs on the shared scheduler; overdue jobs run when the scheduler starts. The scheduler uses its supplied transaction and runs registered after-commit callbacks only after a successful commit.
+5. Every transition records an audit event. `OnChangeRequest` hooks run within the transaction for applied, rejected, cancelled, conflict and failed outcomes.
+
 ---
 
 ## 7. Deployment View
@@ -229,6 +236,7 @@ TBD: TLS termination guidance (the chart leaves it to the Ingress or Gateway).
 |---|---|
 | Persistence | SQLite; tables `flags` (definition), `projects`, `environments`, `flag_env` (per-environment state); rules stored as JSON text. `projects(key, name, description)` and `flags.project` (`NOT NULL DEFAULT 'default'`). Schema changes are appended steps of `migrations` (`migrate.go`); `PRAGMA user_version` records how many ran. Step 0 creates the M1 tables and seeds `production` once (while `environments` is empty), copying pre-environment flag state into it; step 1 adds projects; step 2 adds `api_keys` (`id`, `name`, `type`, `env`, `projects`, `prefix`, `hash` unique, `created_at`, `last_used_at`, `revoked_at`). Step 3 adds the pipeline tables: immutable pipeline versions, runs and step state, and `events`. Run and step state is in SQLite, so after a restart the engine resumes runs and re-attaches to Jobs by name. Legacy `flags.enabled/def/rules` columns stay but are never read after the seed |
 | Concurrency | Many readers, writes serialised: writer mutex `wmu` across the SQLite write, `RWMutex` only for the in-memory swap, single DB connection; one scheduler goroutine runs periodic tasks and durable jobs |
+| Change requests | Policies and requests are stored in `cr_settings` and `change_requests`; each flag state has a version used for stale-change detection. Protected writes return 409 unless the operation uses the narrow `withCRBypass` path (change-request apply and B9 actions). A deleted and recreated state can reuse a version (ABA); requests are limited to 100 changes and non-user authors use id 0 |
 | Durability | WAL with `synchronous(FULL)`: an acknowledged write survives a power loss of the node |
 | Error handling | Sentinel errors (`ErrInvalid`, `ErrNotFound`, `ErrConflict`) wrapped with detail; `reply` maps them to 400/404/409, everything else to 500, as plain text |
 | Security | Bearer tokens for API keys (`bs_<type>_<26 base32>`); only SHA-256 hash is stored. Management routes use server-side RBAC; server/client keys remain environment- and project-scoped. `?key=` only on stream routes and only for client keys. Static keys come from Secret files and cannot be revoked in the UI. CORS allow-list via `BULLSHIP_CORS_ORIGINS`. Request bodies capped at 1 MiB, request headers at 32 KiB, stream context at 8 KiB, open streams at `BULLSHIP_MAX_STREAMS`. The admin token is never generated or logged. `X-Forwarded-For` is honored only from peers in `BULLSHIP_TRUSTED_PROXIES`, walking right-to-left to select the first untrusted hop. Every response carries a Content-Security-Policy (scripts from the server only, no framing), `X-Content-Type-Options`, `X-Frame-Options` and `Referrer-Policy`; API answers are `no-store`. Domain changes record actor, before-state and after-state in the same transaction, excluding credentials and hashes. |
@@ -281,6 +289,8 @@ Lightweight ADR log. Add a row (or split into `docs/adr/`) when a decision is ma
 | 30 | Domain audit events commit atomically with the change | Accepted | A failed event insert rolls back the mutation; pipeline and domain events share the `events` table |
 | 31 | One shared durable scheduler | Accepted | A single cancellable worker runs one-shot jobs and periodic tasks; transactional handlers let later milestones share scheduling semantics |
 | 32 | Audit export uses keyset batches | Accepted | The SQLite pool has one connection; bounded reads close before response writes so slow clients do not block writers |
+| 33 | Change request apply is all-or-nothing with state versions | Accepted | Capture versions at request creation and validate all targets before applying; a savepoint rolls back partial writes |
+| 34 | In-memory state changes happen after the transaction commits | Accepted | Scheduled handlers use the supplied transaction and scheduler after-commit callbacks, so failed jobs cannot publish uncommitted state |
 
 ---
 
@@ -337,6 +347,9 @@ Targets marked TBD need load testing once SDKs exist.
 | Audit event | A timestamped domain or pipeline change with actor/request metadata; domain writes store before/after state in the same transaction |
 | Audit retention | The configured number of days audit and login events are kept; zero means keep forever |
 | Actor | The authenticated API key, user or service account responsible for a change; startup work is `system` |
+| Change request | A reviewable set of environment-scoped flag changes, approved by distinct users before apply |
+| Protected environment | A (project, environment) whose direct flag-state writes require a change request |
+| Bypass | Internal context allowing a narrowly scoped operation to write protected state; used by CR apply and B9 actions |
 | Scheduler job | A durable one-shot task in SQLite, run by the shared scheduler when its due time arrives |
 | Trusted proxy | A peer in `BULLSHIP_TRUSTED_PROXIES` whose forwarded client chain may be used for request metadata |
 | Flag state | Per-environment part of a flag: `enabled`, `default`, `rules`; a flag without stored state in an environment is disabled with default `false` |
