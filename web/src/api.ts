@@ -2,7 +2,24 @@ export type Condition = { attr: string; op: string; value: unknown }
 export type Rollout = { percent: number; stickiness?: string }
 export type Variant = { value: unknown; weight: number }
 export type Rule = { conditions: Condition[]; segments?: string[]; value: unknown; rollout?: Rollout; variants?: Variant[] }
-export type State = { enabled: boolean; default: unknown; rules: Rule[] }
+export type State = { enabled: boolean; default: unknown; rules: Rule[]; version?: number }
+export type Change = { op: 'set_state' | 'clear_state'; flag: string; payload?: State; base_version: number }
+export type Approval = { user_id: number; at: string }
+export type ChangeRequest = {
+  id: number
+  project: string
+  env: string
+  title: string
+  state: 'draft' | 'in_review' | 'approved' | 'scheduled' | 'applied' | 'rejected' | 'cancelled' | 'conflict' | 'failed'
+  author_id: number
+  changes: Change[]
+  approvals: Approval[]
+  scheduled_at?: string
+  error?: string
+  created_at: string
+  updated_at: string
+}
+export type CRSettings = { project: string; env: string; enabled: boolean; required_approvals: number }
 export type FlagView = { key: string; description: string; project: string; environments: Record<string, State> }
 export type Project = { key: string; name: string; description: string; visibility: 'open' | 'protected' | 'private' }
 export type Env = { key: string; name: string }
@@ -325,6 +342,29 @@ const qs = (q: Record<string, string | number | undefined>) => {
   const s = p.toString()
   return s ? `?${s}` : ''
 }
+
+export const listCRs = (filters: { project?: string; env?: string; state?: string } = {}) =>
+  call<ChangeRequest[]>('GET', `/api/change-requests${qs(filters)}`)
+export const getCR = (id: number) => call<ChangeRequest>('GET', `/api/change-requests/${id}`)
+export const createCR = (body: {
+  project: string
+  env: string
+  title: string
+  changes: Array<Omit<Change, 'base_version'>>
+}) =>
+  call<ChangeRequest>('POST', '/api/change-requests', body)
+export const updateCR = (id: number, body: { title: string; changes: Change[] }) =>
+  call<ChangeRequest>('PUT', `/api/change-requests/${id}`, body)
+export const crAction = (id: number, action: string, body?: unknown) =>
+  call<ChangeRequest>('POST', `/api/change-requests/${id}/${encodeURIComponent(action)}`, body)
+export const getCRSettings = (project: string, env: string) =>
+  call<CRSettings>('GET', `/api/projects/${encodeURIComponent(project)}/environments/${encodeURIComponent(env)}/change-requests`)
+export const putCRSettings = (settings: CRSettings) =>
+  call<CRSettings>(
+    'PUT',
+    `/api/projects/${encodeURIComponent(settings.project)}/environments/${encodeURIComponent(settings.env)}/change-requests`,
+    settings,
+  )
 
 export const listPipelines = () => call<Pipeline[]>('GET', '/api/pipelines')
 export const getPipeline = (id: string) => call<Pipeline>('GET', pid(id))
