@@ -69,6 +69,26 @@ jobs:
       - run: npm test
       - run: npm run build
 
+  sdk-languages:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Python SDK
+        run: PYTHONPATH=sdk/python/src python3 -m unittest discover -s sdk/python/tests
+      - name: Java SDK
+        run: mvn --batch-mode --file sdk/java/pom.xml test
+      - name: .NET SDK
+        run: dotnet test sdk/dotnet/Bullship.Sdk.Tests/Bullship.Sdk.Tests.csproj --configuration Release
+      - name: Rust SDK
+        run: cargo test --manifest-path sdk/rust/Cargo.toml
+      - name: PHP SDK
+        run: php sdk/php/tests/client_test.php
+      - name: Ruby SDK
+        run: ruby sdk/ruby/test/client_test.rb
+
   chart:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
