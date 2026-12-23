@@ -3,6 +3,7 @@
 package server
 
 import (
+	"context"
 	"database/sql"
 	"io/fs"
 	"log/slog"
@@ -27,6 +28,7 @@ type App struct {
 	lock   *os.File
 	store  *store.Store
 	auth   *auth.Auth
+	authz  *auth.Authz
 	pipes  *pipeline.Repo
 	engine *pipeline.Engine
 	kube   *kube.Kube
@@ -58,7 +60,22 @@ func New(cfg config.Config) (*App, error) {
 		return nil, err
 	}
 	st.Broker.Max = cfg.MaxStreams
-	au, err := auth.New(db, cfg.AdminToken)
+	authz, err := auth.NewAuthz(db)
+	if err != nil {
+		db.Close()
+		lock.Close()
+		return nil, err
+	}
+	if len(authz.Users()) == 0 && cfg.AdminEmail != "" && cfg.AdminPassword != "" {
+		if _, err := authz.CreateUser(context.Background(), cfg.AdminEmail, "Administrator", cfg.AdminPassword, "admin"); err != nil {
+			db.Close()
+			lock.Close()
+			return nil, err
+		}
+	} else if len(authz.Users()) == 0 {
+		slog.Info("first-admin setup URL", "path", "/api/auth/setup", "setup_token", authz.SetupToken())
+	}
+	au, err := auth.New(db, cfg.AdminToken, authz)
 	if err != nil {
 		db.Close()
 		lock.Close()
@@ -71,7 +88,7 @@ func New(cfg config.Config) (*App, error) {
 		return nil, err
 	}
 	pipes := pipeline.NewRepo(db, time.Now)
-	a := &App{cfg: cfg, db: db, lock: lock, store: st, auth: au, pipes: pipes, kube: kubeClient(cfg)}
+	a := &App{cfg: cfg, db: db, lock: lock, store: st, auth: au, authz: authz, pipes: pipes, kube: kubeClient(cfg)}
 	if cfg.PrometheusURL != "" {
 		a.prom = monitor.NewProm(cfg.PrometheusURL)
 	}
@@ -88,9 +105,11 @@ func New(cfg config.Config) (*App, error) {
 // Handler is the HTTP API and the embedded UI.
 func (a *App) Handler() http.Handler {
 	mux := http.NewServeMux()
+	a.identityRoutes(mux)
 	a.flagRoutes(mux)
 	a.envRoutes(mux)
 	a.projectRoutes(mux)
+	a.segmentRoutes(mux)
 	a.apiKeyRoutes(mux)
 	a.pipelineRoutes(mux)
 	a.monitorRoutes(mux)

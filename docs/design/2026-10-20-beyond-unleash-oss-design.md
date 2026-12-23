@@ -124,6 +124,8 @@ Unleash OSS allows 1 project.
 - **Links**: each project has `link_templates: [{title, url}]` with placeholders `{{flag}}` and `{{project}}`. Each flag has its own `links: [{title, url}]`. `GET /api/flags` returns the merged list. URLs must be `http`/`https`.
 
 ### B4: Identity (after M2)
+
+> **Status: IMPLEMENTED** (B4).
 B4 adds whatever M2 does not already ship for human users.
 - `users(id, email UNIQUE, name, password_hash NULL, disabled, created_at)` and `sessions(token_hash, user_id, expires_at, ip, user_agent)` with an HttpOnly, SameSite=Lax cookie. Passwords are hashed with bcrypt.
 - First admin: set by `BULLSHIP_ADMIN_EMAIL` + `BULLSHIP_ADMIN_PASSWORD`. If those are unset on an empty users table, the server logs a one-time setup URL at startup.

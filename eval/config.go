@@ -6,8 +6,9 @@ import (
 
 // Config is an immutable snapshot of one environment's flags.
 type Config struct {
-	Version int64           `json:"version"`
-	Flags   map[string]Flag `json:"flags"`
+	Version  int64              `json:"version"`
+	Flags    map[string]Flag    `json:"flags"`
+	Segments map[string]Segment `json:"segments"`
 }
 
 // Evaluate returns the value, reason and ok for a single flag.
@@ -17,7 +18,7 @@ func (c *Config) Evaluate(key string, ctx map[string]any) (json.RawMessage, stri
 	if !ok {
 		return nil, "", false
 	}
-	v, reason := f.Evaluate(ctx)
+	v, reason := f.evaluate(ctx, c.Segments)
 	return v, reason, true
 }
 
@@ -25,7 +26,7 @@ func (c *Config) Evaluate(key string, ctx map[string]any) (json.RawMessage, stri
 func (c *Config) EvaluateAll(ctx map[string]any) map[string]json.RawMessage {
 	out := make(map[string]json.RawMessage, len(c.Flags))
 	for k, f := range c.Flags {
-		out[k], _ = f.Evaluate(ctx)
+		out[k], _ = f.evaluate(ctx, c.Segments)
 	}
 	return out
 }

@@ -1,6 +1,6 @@
-import { listEnvs, listFlags, listKeys, listProjects, type ApiKey, type Env, type FlagView, type Project } from './api'
+import { listEnvs, listFlags, listKeys, listProjects, listSegments, type ApiKey, type Env, type FlagView, type Project, type Segment } from './api'
 
-export type Page = 'flags' | 'projects' | 'environments' | 'apikeys' | 'pipelines' | 'runs' | 'releases' | 'audit' | 'monitoring'
+export type Page = 'flags' | 'segments' | 'playground' | 'projects' | 'environments' | 'apikeys' | 'pipelines' | 'runs' | 'releases' | 'audit' | 'monitoring'
 
 // Seeded by migration0. Toggles here ask for confirmation and the environment cannot be deleted from the UI.
 // ponytail: client-side guard only; move to a server-side `protected` column when more environments need it.
@@ -17,7 +17,7 @@ export function go(page: Page, create: typeof ui.create = '') {
   ui.run = ''
   ui.create = create
 }
-export const db = $state({ flags: [] as FlagView[], projects: [] as Project[], envs: [] as Env[], keys: [] as ApiKey[], loaded: false })
+export const db = $state({ flags: [] as FlagView[], projects: [] as Project[], segments: [] as Segment[], envs: [] as Env[], keys: [] as ApiKey[], loaded: false })
 export const toast = $state({ msg: '', tone: 'on' as 'on' | 'off' | 'err' })
 
 export const errMsg = (e: unknown) => String(e instanceof Error ? e.message : e)
@@ -34,9 +34,10 @@ export function notify(msg: string, tone: typeof toast.tone = 'on') {
 
 export async function refresh() {
   try {
-    const [f, p, e, k] = await Promise.all([listFlags(), listProjects(), listEnvs(), listKeys()])
+    const [f, p, s, e, k] = await Promise.all([listFlags(), listProjects(), listSegments(), listEnvs(), listKeys()])
     db.flags = f
     db.projects = p
+    db.segments = s
     db.envs = e
     db.keys = k.filter((x) => !x.revoked_at)
   } catch (e) {

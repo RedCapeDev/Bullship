@@ -1,13 +1,14 @@
 <script lang="ts">
   import Plus from '@lucide/svelte/icons/plus'
   import Search from '@lucide/svelte/icons/search'
-  import { deleteFlag, listFlags, putFlag, putState, type Env, type FlagView } from '../api'
-  import { db, errMsg, notify, PROD, run, slug, ui, focus } from '../store.svelte'
+  import { deleteFlag, listFlags, putFlag, putState, type Env, type FlagView, type State } from '../api'
+  import { db, errMsg, notify, PROD, refresh, run, slug, ui, focus } from '../store.svelte'
   import RowDelete from '../RowDelete.svelte'
   import Skeleton from '../Skeleton.svelte'
   import Spinner from '../Spinner.svelte'
   import { flip } from 'svelte/animate'
   import { DUR, fadeIn, fadeOut, ms, pop } from '../motion'
+  import RuleEditor from '../pipelines/RuleEditor.svelte'
 
   let q = $state('')
   let creating = $state(false)
@@ -16,6 +17,10 @@
   let saving = $state(false)
   let pending: { flag: FlagView; env: Env; on: boolean } | null = $state(null)
   let dialog: HTMLDialogElement | undefined = $state()
+  let detail = $state<FlagView | null>(null)
+  let detailEnv = $state('')
+  let detailState = $state<State | null>(null)
+  let detailError = $state('')
 
   const visible = $derived(
     db.flags.filter(
@@ -62,6 +67,35 @@
     const on = !flag.environments[env.key]?.enabled
     if (env.key === PROD) pending = { flag, env, on }
     else apply(flag, env, on)
+  }
+
+  function openDetail(flag: FlagView) {
+    detail = flag
+    detailEnv = db.envs[0]?.key ?? ''
+    selectDetailEnv(detailEnv)
+  }
+
+  function selectDetailEnv(env: string) {
+    detailEnv = env
+    detailError = ''
+    if (!detail) return
+    const state = detail.environments[env]
+    detailState = state
+      ? JSON.parse(JSON.stringify(state)) as State
+      : { enabled: false, default: false, rules: [] }
+  }
+
+  async function saveDetail() {
+    if (!detail || !detailState) return
+    detailError = ''
+    try {
+      detailState = await putState(detailEnv, detail.key, detailState)
+      detail.environments[detailEnv] = detailState
+      await refresh()
+      notify(`${detail.key} rules saved in ${detailEnv}`)
+    } catch (e) {
+      detailError = errMsg(e)
+    }
   }
 
   // The spread uses state fetched right before the PUT, so default and rules set through the API are kept.
@@ -116,6 +150,7 @@
           <button class="secondary" type="button" onclick={toggleCreate}>Cancel</button>
           <button class="primary" type="submit" disabled={saving} aria-busy={saving}>{#if saving}<Spinner />{/if}Create flag</button>
         </div>
+
       </div>
     </form>
   {/if}
@@ -143,7 +178,7 @@
       {:else}
       {#each visible as f (f.key)}
         <div class="tr" in:fadeIn out:fadeOut animate:flip={{ duration: ms(DUR.base) }}>
-          <div class="cell"><b class="mono">{f.key}</b><small>{f.description || 'No description'}</small></div>
+          <button class="cell flag-detail" type="button" onclick={() => openDetail(f)}><b class="mono">{f.key}</b><small>{f.description || 'No description'}</small></button>
           <div><span class="pill">{f.project}</span></div>
           {#each db.envs as e (e.key)}
             {@const on = !!f.environments[e.key]?.enabled}
@@ -166,6 +201,27 @@
       {/if}
     </div>
   </div>
+
+  {#if detail && detailState}
+    <section class="panel detail">
+      <div class="panel-head">
+        <div><b class="mono">{detail.key}</b><small>{detail.description || 'No description'}</small></div>
+        <button class="secondary" type="button" onclick={() => detail = null}>Close</button>
+      </div>
+      <div class="tabs">
+        {#each db.envs as env (env.key)}
+          <button type="button" aria-pressed={detailEnv === env.key} onclick={() => selectDetailEnv(env.key)}>{env.name || env.key}</button>
+        {/each}
+      </div>
+      <label><input type="checkbox" bind:checked={detailState.enabled} /> Enabled</label>
+      <label>Default JSON<input value={JSON.stringify(detailState?.default)} oninput={(e) => {
+        try { if (detailState) detailState.default = JSON.parse(e.currentTarget.value) } catch {}
+      }} /></label>
+      <RuleEditor bind:rules={detailState.rules} segments={db.segments} project={detail.project} />
+      {#if detailError}<p class="error" role="alert">{detailError}</p>{/if}
+      <div class="panel-foot"><button class="primary" type="button" onclick={saveDetail}>Save rules</button></div>
+    </section>
+  {/if}
 </div>
 
 <dialog bind:this={dialog} onclose={() => (pending = null)}>

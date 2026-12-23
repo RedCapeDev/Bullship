@@ -1,8 +1,13 @@
-export type Rule = { conditions: { attr: string; op: string; value: unknown }[]; value: unknown }
+export type Condition = { attr: string; op: string; value: unknown }
+export type Rollout = { percent: number; stickiness?: string }
+export type Variant = { value: unknown; weight: number }
+export type Rule = { conditions: Condition[]; segments?: string[]; value: unknown; rollout?: Rollout; variants?: Variant[] }
 export type State = { enabled: boolean; default: unknown; rules: Rule[] }
 export type FlagView = { key: string; description: string; project: string; environments: Record<string, State> }
 export type Project = { key: string; name: string; description: string }
 export type Env = { key: string; name: string }
+export type Segment = { key: string; name: string; description: string; project: string; conditions: Condition[] }
+export type SegmentUse = { flag: string; env: string; rule: number }
 
 export type KeyType = 'admin' | 'server' | 'client'
 
@@ -218,6 +223,13 @@ export const deleteEnv = async (key: string) => {
 export const putState = (env: string, flag: string, st: State) =>
   call<State>('PUT', `/api/environments/${encodeURIComponent(env)}/flags/${encodeURIComponent(flag)}`, st)
 
+export const evaluateFlag = (env: string, flag: string, ctx: unknown) =>
+  call<{ key: string; value: unknown; reason: string }>(
+    'POST',
+    `/api/environments/${encodeURIComponent(env)}/evaluate/${encodeURIComponent(flag)}`,
+    ctx,
+  )
+
 export const listProjects = () => call<Project[]>('GET', '/api/projects')
 export const putProject = (p: Project) =>
   call<Project>('PUT', `/api/projects/${encodeURIComponent(p.key)}`, { name: p.name, description: p.description })
@@ -225,12 +237,26 @@ export const deleteProject = async (key: string) => {
   await call('DELETE', `/api/projects/${encodeURIComponent(key)}`)
 }
 
+export const listSegments = () => call<Segment[]>('GET', '/api/segments')
+export const putSegment = (segment: Segment) =>
+  call<Segment>('PUT', `/api/segments/${encodeURIComponent(segment.key)}`, segment)
+export const deleteSegment = async (key: string) => {
+  await call('DELETE', `/api/segments/${encodeURIComponent(key)}`)
+}
+export const segmentUsage = (key: string) =>
+  call<SegmentUse[]>('GET', `/api/segments/${encodeURIComponent(key)}/usage`)
+
 export const listKeys = () => call<ApiKey[]>('GET', '/api/api-keys')
 export const createKey = (b: { name: string; type: KeyType; env?: string; projects?: string[] }) =>
   call<{ key: ApiKey; token: string }>('POST', '/api/api-keys', b)
 export const revokeKey = async (id: string) => {
   await call('DELETE', `/api/api-keys/${encodeURIComponent(id)}`)
 }
+
+export const login = (email: string, password: string) =>
+  call<{ id: number; email: string; name: string; root_role: string }>('POST', '/api/auth/login', { email, password })
+export const logout = () => call<{ ok: boolean }>('POST', '/api/auth/logout')
+export const me = () => call<{ id: string; name: string; root_role: string }>('GET', '/api/auth/me')
 
 const pid = (id: string) => `/api/pipelines/${encodeURIComponent(id)}`
 const rid = (id: string) => `/api/runs/${encodeURIComponent(id)}`

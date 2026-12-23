@@ -64,6 +64,7 @@ type Store struct {
 	defs     map[string]FlagDef
 	envs     map[string]Env
 	projects map[string]Project
+	segments map[string]SegmentDef
 	state    map[string]map[string]State // env key -> flag key -> state
 	Broker   *Broker                     // wakes the streams of an environment after a write
 	snaps    map[string]*envSnap
@@ -73,7 +74,7 @@ type Store struct {
 // New loads every row into memory. db must be open and migrated.
 func New(db *sql.DB) (*Store, error) {
 	s := &Store{
-		db: db, defs: map[string]FlagDef{}, projects: map[string]Project{}, envs: map[string]Env{},
+		db: db, defs: map[string]FlagDef{}, projects: map[string]Project{}, segments: map[string]SegmentDef{}, envs: map[string]Env{},
 		state: map[string]map[string]State{}, Broker: NewBroker(), snaps: map[string]*envSnap{}, versions: map[string]int64{},
 	}
 	rows, err := db.Query(`SELECT key, description, project FROM flags`)
@@ -105,6 +106,26 @@ func New(db *sql.DB) (*Store, error) {
 		s.projects[p.Key] = p
 	}
 	if err := prows.Err(); err != nil {
+		return nil, err
+	}
+
+	segrows, err := db.Query(`SELECT key, name, description, project, conditions FROM segments`)
+	if err != nil {
+		return nil, err
+	}
+	defer segrows.Close()
+	for segrows.Next() {
+		var d SegmentDef
+		var conditions string
+		if err := segrows.Scan(&d.Key, &d.Name, &d.Description, &d.Project, &conditions); err != nil {
+			return nil, err
+		}
+		if err := json.Unmarshal([]byte(conditions), &d.Conditions); err != nil {
+			return nil, fmt.Errorf("segment %s conditions: %w", d.Key, err)
+		}
+		s.segments[d.Key] = d
+	}
+	if err := segrows.Err(); err != nil {
 		return nil, err
 	}
 
@@ -171,9 +192,13 @@ func (s *Store) rebuild(env string) {
 		flags[key] = f
 		projects[key] = d.Project
 	}
+	segments := make(map[string]eval.Segment, len(s.segments))
+	for key, d := range s.segments {
+		segments[key] = eval.Segment{Key: key, Conditions: d.Conditions}
+	}
 	s.versions[env]++
 	s.snaps[env] = &envSnap{
-		cfg:     &eval.Config{Version: s.versions[env], Flags: flags},
+		cfg:     &eval.Config{Version: s.versions[env], Flags: flags, Segments: segments},
 		project: projects,
 	}
 }
@@ -221,12 +246,20 @@ func (s *Store) Config(env string, projects []string) (*eval.Config, bool) {
 		allowed[p] = struct{}{}
 	}
 	filtered := make(map[string]eval.Flag, len(sorted))
+	segments := make(map[string]eval.Segment)
 	for k, f := range snap.cfg.Flags {
 		if _, ok := allowed[snap.project[k]]; ok {
 			filtered[k] = f
+			for _, rule := range f.Rules {
+				for _, key := range rule.Segments {
+					if segment, ok := snap.cfg.Segments[key]; ok {
+						segments[key] = segment
+					}
+				}
+			}
 		}
 	}
-	cfg := &eval.Config{Version: snap.cfg.Version, Flags: filtered}
+	cfg := &eval.Config{Version: snap.cfg.Version, Flags: filtered, Segments: segments}
 	snap.views.Store(key, cfg)
 	return cfg, true
 }
@@ -333,6 +366,15 @@ func (s *Store) PutFlag(ctx context.Context, d FlagDef) error {
 	defer s.wmu.Unlock()
 	if _, ok := s.projects[d.Project]; !ok {
 		return fmt.Errorf("%w: project %s", ErrNotFound, d.Project)
+	}
+	if old, ok := s.defs[d.Key]; ok && old.Project != d.Project {
+		for env, m := range s.state {
+			if st, ok := m[d.Key]; ok {
+				if err := s.validateRuleSegments(d.Project, st.Rules); err != nil {
+					return fmt.Errorf("%w: %s in %s", err, d.Key, env)
+				}
+			}
+		}
 	}
 	err := s.tx(ctx, func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(ctx, `INSERT INTO flags(key,description,project) VALUES(?,?,?)
@@ -454,6 +496,11 @@ func (s *Store) PutState(ctx context.Context, env, key string, st State) error {
 	if st.Rules == nil {
 		st.Rules = []eval.Rule{}
 	}
+	for _, rule := range st.Rules {
+		if err := rule.Validate(); err != nil {
+			return fmt.Errorf("%w: %v", ErrInvalid, err)
+		}
+	}
 	rules, err := json.Marshal(st.Rules)
 	if err != nil {
 		return fmt.Errorf("%w: rules: %v", ErrInvalid, err)
@@ -465,6 +512,13 @@ func (s *Store) PutState(ctx context.Context, env, key string, st State) error {
 	}
 	if _, ok := s.defs[key]; !ok {
 		return fmt.Errorf("%w: flag %s", ErrNotFound, key)
+	}
+	project := s.defs[key].Project
+	s.mu.RLock()
+	err = s.validateRuleSegments(project, st.Rules)
+	s.mu.RUnlock()
+	if err != nil {
+		return err
 	}
 	err = s.tx(ctx, func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(ctx, `INSERT INTO flag_env(flag_key,env_key,enabled,def,rules) VALUES(?,?,?,?,?)

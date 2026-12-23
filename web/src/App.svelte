@@ -2,7 +2,7 @@
   import { onMount, tick } from 'svelte'
   import { fly } from 'svelte/transition'
   import { quintOut } from 'svelte/easing'
-  import { clearToken, getToken, onUnauthorized } from './api'
+  import { clearToken, getToken, logout, me, onUnauthorized } from './api'
   import type { Component } from 'svelte'
   import { db, go, refresh, toast, ui, type Page } from './store.svelte'
   import LayoutDashboard from '@lucide/svelte/icons/layout-dashboard'
@@ -20,6 +20,8 @@
   import CircleX from '@lucide/svelte/icons/circle-x'
   import RefreshCw from '@lucide/svelte/icons/refresh-cw'
   import Flags from './pages/Flags.svelte'
+  import Segments from './pages/Segments.svelte'
+  import Playground from './pages/Playground.svelte'
   import Environments from './pages/Environments.svelte'
   import Projects from './pages/Projects.svelte'
   import ApiKeys from './pages/ApiKeys.svelte'
@@ -43,6 +45,8 @@
       title: 'Feature flags',
       items: [
         { id: 'flags', label: 'Flags', icon: Flag, count: () => db.flags.length },
+        { id: 'segments', label: 'Segments', icon: Layers, count: () => db.segments.length },
+        { id: 'playground', label: 'Playground', icon: CirclePlay },
         { id: 'projects', label: 'Projects', icon: FolderKanban, count: () => db.projects.length },
         { id: 'environments', label: 'Environments', icon: Layers, count: () => db.envs.length },
       ],
@@ -60,7 +64,8 @@
   ]
 
   onMount(() => {
-    authed = !!getToken()
+    if (getToken()) authed = true
+    else me().then(() => authed = true).catch(() => authed = false)
     return onUnauthorized(() => (authed = false))
   })
 
@@ -84,6 +89,7 @@
 
   function signOut() {
     clearToken()
+    logout().catch(() => {})
     authed = false
   }
 </script>
@@ -132,6 +138,10 @@
       <div in:rise>
       {#if ui.page === 'flags'}
         <Flags />
+      {:else if ui.page === 'segments'}
+        <Segments />
+      {:else if ui.page === 'playground'}
+        <Playground />
       {:else if ui.page === 'projects'}
         <Projects />
       {:else if ui.page === 'environments'}

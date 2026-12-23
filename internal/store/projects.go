@@ -76,6 +76,11 @@ func (s *Store) DeleteProject(ctx context.Context, key string) error {
 			return fmt.Errorf("%w: project %s still has flags", ErrConflict, key)
 		}
 	}
+	for _, d := range s.segments {
+		if d.Project == key {
+			return fmt.Errorf("%w: project %s still has segments", ErrConflict, key)
+		}
+	}
 	err := s.tx(ctx, func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(ctx, `DELETE FROM projects WHERE key=?`, key)
 		return err

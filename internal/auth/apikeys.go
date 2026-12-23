@@ -33,16 +33,17 @@ const (
 
 // APIKey is the durable record of an API key. The full token is shown once at creation.
 type APIKey struct {
-	ID         string     `json:"id"`
-	Name       string     `json:"name"`
-	Type       KeyType    `json:"type"`
-	Env        string     `json:"env"`
-	Projects   []string   `json:"projects"`
-	Prefix     string     `json:"prefix"`
-	CreatedAt  time.Time  `json:"created_at"`
-	LastUsedAt *time.Time `json:"last_used_at"`
-	RevokedAt  *time.Time `json:"revoked_at"`
-	Static     bool       `json:"static"` // from BULLSHIP_KEYS: no database row, cannot be revoked here
+	ID               string     `json:"id"`
+	Name             string     `json:"name"`
+	Type             KeyType    `json:"type"`
+	Env              string     `json:"env"`
+	Projects         []string   `json:"projects"`
+	Prefix           string     `json:"prefix"`
+	CreatedAt        time.Time  `json:"created_at"`
+	LastUsedAt       *time.Time `json:"last_used_at"`
+	RevokedAt        *time.Time `json:"revoked_at"`
+	Static           bool       `json:"static"` // from BULLSHIP_KEYS: no database row, cannot be revoked here
+	ServiceAccountID int64      `json:"service_account_id"`
 }
 
 type keyEntry struct {
@@ -55,6 +56,7 @@ type keyEntry struct {
 // Auth holds the in-memory API-key map and the optional BULLSHIP_ADMIN_TOKEN hash.
 type Auth struct {
 	db         *sql.DB
+	authz      *Authz
 	mu         sync.RWMutex
 	byID       map[string]*keyEntry
 	byHash     map[string]*keyEntry
@@ -67,7 +69,7 @@ type Auth struct {
 
 // New loads the API keys from db. adminToken is BULLSHIP_ADMIN_TOKEN and can be
 // empty when the database holds an active admin key.
-func New(db *sql.DB, adminToken string) (*Auth, error) {
+func New(db *sql.DB, adminToken string, authzs ...*Authz) (*Auth, error) {
 	a := &Auth{
 		db:         db,
 		byID:       map[string]*keyEntry{},
@@ -76,10 +78,13 @@ func New(db *sql.DB, adminToken string) (*Auth, error) {
 		stop:       make(chan struct{}),
 		done:       make(chan struct{}),
 	}
+	if len(authzs) > 0 {
+		a.authz = authzs[0]
+	}
 	if adminToken != "" {
 		a.adminHash = sha256.Sum256([]byte(adminToken))
 	}
-	rows, err := db.Query(`SELECT id, name, type, env, projects, prefix, hash, created_at, last_used_at, revoked_at FROM api_keys`)
+	rows, err := db.Query(`SELECT id, name, type, env, projects, prefix, hash, created_at, last_used_at, revoked_at, service_account_id FROM api_keys`)
 	if err != nil {
 		return nil, err
 	}
@@ -89,7 +94,7 @@ func New(db *sql.DB, adminToken string) (*Auth, error) {
 		var projects, hash string
 		var created int64
 		var lastUsed, revoked sql.NullInt64
-		if err := rows.Scan(&k.ID, &k.Name, &k.Type, &k.Env, &projects, &k.Prefix, &hash, &created, &lastUsed, &revoked); err != nil {
+		if err := rows.Scan(&k.ID, &k.Name, &k.Type, &k.Env, &projects, &k.Prefix, &hash, &created, &lastUsed, &revoked, &k.ServiceAccountID); err != nil {
 			return nil, err
 		}
 		if err := json.Unmarshal([]byte(projects), &k.Projects); err != nil {
@@ -303,8 +308,23 @@ func (a *Auth) Close() error {
 }
 
 // CreateKey creates a new API key and returns its record plus the full token.
-func (a *Auth) CreateKey(ctx context.Context, name string, t KeyType, env string, projects []string) (APIKey, string, error) {
+func (a *Auth) CreateKey(ctx context.Context, name string, t KeyType, env string, projects []string, serviceAccountIDs ...int64) (APIKey, string, error) {
 	var zero APIKey
+	serviceAccountID := int64(0)
+	if len(serviceAccountIDs) > 0 {
+		serviceAccountID = serviceAccountIDs[0]
+	}
+	if serviceAccountID != 0 {
+		if a.authz == nil {
+			return zero, "", fmt.Errorf("%w: identity unavailable", store.ErrInvalid)
+		}
+		if _, ok := a.authz.ServiceAccount(serviceAccountID); !ok {
+			return zero, "", fmt.Errorf("%w: service account %d", store.ErrNotFound, serviceAccountID)
+		}
+		t = KeyAdmin
+		env = ""
+		projects = []string{"*"}
+	}
 	if len(name) == 0 || len(name) > 100 {
 		return zero, "", fmt.Errorf("%w: name must be 1-100 characters", store.ErrInvalid)
 	}
@@ -362,21 +382,22 @@ func (a *Auth) CreateKey(ctx context.Context, name string, t KeyType, env string
 	hashStr := hex.EncodeToString(hash[:])
 	now := time.Now()
 	k := APIKey{
-		ID:        id,
-		Name:      name,
-		Type:      t,
-		Env:       env,
-		Projects:  projects,
-		Prefix:    prefix,
-		CreatedAt: now,
+		ID:               id,
+		Name:             name,
+		Type:             t,
+		Env:              env,
+		Projects:         projects,
+		Prefix:           prefix,
+		CreatedAt:        now,
+		ServiceAccountID: serviceAccountID,
 	}
 	projectsJSON, err := json.Marshal(projects)
 	if err != nil {
 		return zero, "", err
 	}
 
-	_, err = a.db.ExecContext(ctx, `INSERT INTO api_keys(id,name,type,env,projects,prefix,hash,created_at) VALUES(?,?,?,?,?,?,?,?)`,
-		id, name, string(t), env, string(projectsJSON), prefix, hashStr, now.Unix())
+	_, err = a.db.ExecContext(ctx, `INSERT INTO api_keys(id,name,type,env,projects,prefix,hash,created_at,service_account_id) VALUES(?,?,?,?,?,?,?,?,?)`,
+		id, name, string(t), env, string(projectsJSON), prefix, hashStr, now.Unix(), serviceAccountID)
 	if err != nil {
 		return zero, "", err
 	}
@@ -423,6 +444,27 @@ func (a *Auth) RevokeKey(ctx context.Context, id string) error {
 // RevokeEnv revokes every database key that is bound to env. Static keys stay:
 // they have no row to revoke, and the start log warns about a static key whose
 // environment does not exist.
+func (a *Auth) RevokeServiceAccountKeys(ctx context.Context, id int64) error {
+	now := time.Now().Unix()
+	if _, err := a.db.ExecContext(ctx, `UPDATE api_keys SET revoked_at=? WHERE service_account_id=? AND revoked_at IS NULL`, now, id); err != nil {
+		return err
+	}
+	a.mu.Lock()
+	for _, e := range a.byHash {
+		if e.ServiceAccountID == id && e.RevokedAt == nil {
+			t := time.Unix(now, 0)
+			e.RevokedAt = &t
+		}
+	}
+	for hash, e := range a.byHash {
+		if e.ServiceAccountID == id {
+			delete(a.byHash, hash)
+		}
+	}
+	a.mu.Unlock()
+	return nil
+}
+
 func (a *Auth) RevokeEnv(ctx context.Context, env string) error {
 	now := time.Now().Unix()
 	if _, err := a.db.ExecContext(ctx, `UPDATE api_keys SET revoked_at=? WHERE env=? AND revoked_at IS NULL`, now, env); err != nil {

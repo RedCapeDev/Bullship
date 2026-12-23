@@ -49,6 +49,8 @@
 
 ## M3: Segments
 
+> **Status: IMPLEMENTED** (M3).
+
 **Goal.** Reusable targeting groups, plus rule editing in the UI.
 
 - A segment is `{key, name, description, project?, conditions[]}`. A segment with `project` set can be used only by flags in that project. Without it, the segment is global.
@@ -81,6 +83,8 @@
 - Kept forever. Retention arrives in B6.
 
 ## M5: Percentage rollouts and A/B variants
+
+> **Status: IMPLEMENTED.**
 
 **Goal.** Release to a growing share of users, and split traffic between values.
 

@@ -15,7 +15,15 @@ type Condition struct {
 
 type Rule struct {
 	Conditions []Condition     `json:"conditions"` // AND
+	Segments   []string        `json:"segments,omitempty"`
 	Value      json.RawMessage `json:"value"`
+	Rollout    *Rollout        `json:"rollout,omitempty"`
+	Variants   []Variant       `json:"variants,omitempty"`
+}
+
+type Segment struct {
+	Key        string      `json:"key"`
+	Conditions []Condition `json:"conditions"`
 }
 
 type Flag struct {
@@ -56,22 +64,42 @@ func (c Condition) match(ctx map[string]any) bool {
 	return false
 }
 
+func (r Rule) matches(ctx map[string]any, segments map[string]Segment) bool {
+	for _, c := range r.Conditions {
+		if !c.match(ctx) {
+			return false
+		}
+	}
+	for _, key := range r.Segments {
+		segment, ok := segments[key]
+		if !ok {
+			return false
+		}
+		for _, c := range segment.Conditions {
+			if !c.match(ctx) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 // Evaluate returns the value for ctx and why it was chosen.
 // ponytail: no percentage rollouts / regex / semver ops yet; add as new Condition ops.
 func (f Flag) Evaluate(ctx map[string]any) (json.RawMessage, string) {
+	return f.evaluate(ctx, nil)
+}
+
+func (f Flag) evaluate(ctx map[string]any, segments map[string]Segment) (json.RawMessage, string) {
 	if !f.Enabled {
 		return f.Default, "disabled"
 	}
 	for i, r := range f.Rules {
-		all := true
-		for _, c := range r.Conditions {
-			if !c.match(ctx) {
-				all = false
-				break
+		if r.matches(ctx, segments) {
+			value, suffix, ok := r.pick(f.Key, ctx)
+			if ok {
+				return value, "rule:" + strconv.Itoa(i) + suffix
 			}
-		}
-		if all {
-			return r.Value, "rule:" + strconv.Itoa(i)
 		}
 	}
 	return f.Default, "default"

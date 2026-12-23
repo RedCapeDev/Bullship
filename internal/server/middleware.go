@@ -18,8 +18,31 @@ func (a *App) require(types ...auth.KeyType) func(http.Handler) http.Handler {
 				reply(w, nil, err)
 				return
 			}
+			if p.Kind == "user" && r.Header.Get("Origin") != "" {
+				origin := r.Header.Get("Origin")
+				if r.Method == http.MethodPost || r.Method == http.MethodPut || r.Method == http.MethodPatch || r.Method == http.MethodDelete {
+					// A same-origin browser request has Origin == scheme://host.
+					uOrigin := strings.TrimSuffix(origin, "/")
+					scheme := "http"
+					if r.TLS != nil {
+						scheme = "https"
+					}
+					if uOrigin != scheme+"://"+r.Host {
+						reply(w, nil, fmt.Errorf("%w: cross-origin cookie request", auth.ErrForbidden))
+						return
+					}
+				}
+			}
 			if c, ok := r.Context().Value(callerKey{}).(*caller); ok {
 				c.Principal, c.adminRoute = p, len(types) == 0
+			}
+			if p.Kind == "user" {
+				if len(types) == 0 && p.RootRole != "admin" {
+					reply(w, nil, fmt.Errorf("%w: admin required", auth.ErrForbidden))
+					return
+				}
+				next.ServeHTTP(w, r.WithContext(auth.WithPrincipal(r.Context(), p)))
+				return
 			}
 			if p.KeyType == auth.KeyAdmin {
 				next.ServeHTTP(w, r.WithContext(auth.WithPrincipal(r.Context(), p)))

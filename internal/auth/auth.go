@@ -20,6 +20,7 @@ type Principal struct {
 	ID       string    `json:"id"`
 	Name     string    `json:"name"`
 	KeyType  KeyType   `json:"type"`
+	RootRole string    `json:"root_role,omitempty"`
 	Env      string    `json:"env,omitempty"`
 	Projects []string  `json:"projects"`
 	At       time.Time `json:"at"`
@@ -55,6 +56,14 @@ func (a *Auth) Authenticate(r *http.Request) (Principal, error) {
 	} else if strings.HasSuffix(r.URL.Path, "/stream") {
 		token, fromQuery = r.URL.Query().Get("key"), true
 	}
+	if token == "" && a.authz != nil {
+		if cookie, err := r.Cookie("bullship_session"); err == nil {
+			if p, ok := a.authz.PrincipalForSession(cookie.Value); ok {
+				return p, nil
+			}
+			return Principal{}, fmt.Errorf("%w: invalid or expired session", ErrUnauthorized)
+		}
+	}
 	if token == "" {
 		return Principal{}, fmt.Errorf("%w: missing token", ErrUnauthorized)
 	}
@@ -89,6 +98,15 @@ func (a *Auth) Authenticate(r *http.Request) (Principal, error) {
 	now := time.Now().Unix()
 	e.lastUsed.Store(now)
 	e.dirty.Store(true)
+	if e.ServiceAccountID != 0 && a.authz != nil {
+		if sa, ok := a.authz.ServiceAccount(e.ServiceAccountID); ok {
+			return Principal{
+				Kind: "service_account", ID: fmt.Sprintf("%d", sa.ID), Name: sa.Name,
+				KeyType: KeyAdmin, RootRole: sa.RootRole, Projects: []string{"*"}, At: time.Now(),
+			}, nil
+		}
+		return Principal{}, fmt.Errorf("%w: service account revoked", ErrUnauthorized)
+	}
 	return Principal{
 		Kind:     "apikey",
 		ID:       e.ID,

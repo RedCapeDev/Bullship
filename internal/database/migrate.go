@@ -10,7 +10,7 @@ import (
 // once released; PRAGMA user_version records how many have run.
 type migration func(tx *sql.Tx) error
 
-var migrations = []migration{migration0, migration1, migration2, migration3}
+var migrations = []migration{migration0, migration1, migration2, migration3, migration4, migration5}
 
 func migrate(db *sql.DB) error { return runMigrations(db, migrations) }
 
@@ -174,6 +174,61 @@ CREATE TABLE events (
 );
 CREATE INDEX events_type_at ON events(type, at);
 CREATE INDEX events_target_at ON events(target, at);`)
+	return err
+}
+
+func migration4(tx *sql.Tx) error {
+	_, err := tx.Exec(`CREATE TABLE segments (
+		key         TEXT PRIMARY KEY,
+		name        TEXT NOT NULL,
+		description TEXT NOT NULL DEFAULT '',
+		project     TEXT NOT NULL DEFAULT '',
+		conditions  TEXT NOT NULL
+	) WITHOUT ROWID`)
+	return err
+}
+
+func migration5(tx *sql.Tx) error {
+	_, err := tx.Exec(`
+CREATE TABLE users (
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	email TEXT NOT NULL UNIQUE COLLATE NOCASE,
+	name TEXT NOT NULL,
+	root_role TEXT NOT NULL,
+	password_hash TEXT,
+	disabled INTEGER NOT NULL DEFAULT 0,
+	created_at INTEGER NOT NULL
+);
+CREATE TABLE sessions (
+	token_hash TEXT PRIMARY KEY,
+	user_id INTEGER NOT NULL,
+	expires_at INTEGER NOT NULL,
+	ip TEXT NOT NULL DEFAULT '',
+	user_agent TEXT NOT NULL DEFAULT ''
+) WITHOUT ROWID;
+CREATE TABLE service_accounts (
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	name TEXT NOT NULL UNIQUE,
+	root_role TEXT NOT NULL,
+	created_at INTEGER NOT NULL
+);
+CREATE TABLE login_events (
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	at INTEGER NOT NULL,
+	email TEXT NOT NULL,
+	user_id INTEGER,
+	method TEXT NOT NULL,
+	ok INTEGER NOT NULL,
+	reason TEXT NOT NULL DEFAULT '',
+	ip TEXT NOT NULL DEFAULT '',
+	user_agent TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX login_events_at ON login_events(at);
+CREATE TABLE settings (
+	key TEXT PRIMARY KEY,
+	value TEXT NOT NULL
+) WITHOUT ROWID;
+ALTER TABLE api_keys ADD COLUMN service_account_id INTEGER NOT NULL DEFAULT 0`)
 	return err
 }
 

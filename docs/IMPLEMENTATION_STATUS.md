@@ -1,0 +1,23 @@
+# Bullship implementation status
+
+This file tracks the product roadmap in build order. Update it after each milestone reaches passing tests.
+
+## Installed engineering skills
+
+- `borghei/Claude-Skills@feature-flags-architect`
+- `borghei/Claude-Skills@tdd-guide`
+- `borghei/Claude-Skills@spec-driven-workflow`
+- `borghei/Claude-Skills@api-test-suite-builder`
+
+## Roadmap
+
+| # | Milestone | Status | Scope |
+|---|---|---|---|
+| 1 | M3 Segments | implemented | Reusable targeting groups, segment editor, rule editor and playground |
+| 2 | M5 Rollouts and variants | implemented | Percentage rollouts and A/B variants |
+| 3 | B4 Identity and OIDC | implemented | Users, OIDC, service accounts and login history |
+| 4 | B5 RBAC | next | Roles, groups, private projects and authorization |
+| 5 | M4 and B6 Audit/timeline | pending | Basic audit plus retention, timeline and export |
+| 6 | B7 Change requests | pending | Approvals and scheduled changes |
+| 7 | B8 Analytics | pending | Evaluation counts, stale flags and connected clients |
+| 8 | B9 and B10 Automation/release templates | pending | Signals, actions and safeguarded release progression |
