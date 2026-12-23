@@ -205,6 +205,49 @@ func TestSchedulerScheduleRollsBackWithCaller(t *testing.T) {
 	}
 }
 
+func TestAfterCommitCallbacksRunOnlyAfterSuccessfulJobCommit(t *testing.T) {
+	s, db, clock := newSchedForTest(t)
+	var committed, rolledBack int
+	s.Handle("hook.ok", func(_ context.Context, tx *sql.Tx, _ string) error {
+		s.AfterCommit(tx, func() { committed++ })
+		return nil
+	})
+	s.Handle("hook.fail", func(_ context.Context, tx *sql.Tx, _ string) error {
+		s.AfterCommit(tx, func() { rolledBack++ })
+		return errors.New("expected failure")
+	})
+	schedule(t, s, db, clock, "hook.ok", "ok", clock.Now())
+	schedule(t, s, db, clock, "hook.fail", "fail", clock.Now())
+	s.tick(context.Background())
+	if committed != 1 || rolledBack != 0 {
+		t.Fatalf("callbacks committed=%d rolledBack=%d, want 1/0", committed, rolledBack)
+	}
+}
+
+func TestAfterCommitRegistryCanTruncateSavepointCallbacks(t *testing.T) {
+	s, db, _ := newSchedForTest(t)
+	tx, err := db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	var ran int
+	s.AfterCommit(tx, func() { ran++ })
+	savepointLen := s.AfterCommitLen(tx)
+	s.AfterCommit(tx, func() { ran += 10 })
+	s.TruncateAfterCommit(tx, savepointLen)
+	if got := s.AfterCommitLen(tx); got != savepointLen {
+		t.Fatalf("callback count=%d, want %d", got, savepointLen)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	s.RunAfterCommit(tx)
+	if ran != 1 {
+		t.Fatalf("callbacks ran %d, want 1", ran)
+	}
+}
+
 func TestSchedulerEvery(t *testing.T) {
 	s, _, clock := newSchedForTest(t)
 	calls := 0

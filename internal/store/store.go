@@ -67,20 +67,23 @@ type envSnap struct {
 // or stalled disk never blocks an evaluation. A writer holding wmu may read the maps
 // without mu, because nothing else mutates them.
 type Store struct {
-	db         *sql.DB
-	wmu        sync.Mutex
-	mu         sync.RWMutex
-	defs       map[string]FlagDef
-	envs       map[string]Env
-	projects   map[string]Project
-	segments   map[string]SegmentDef
-	state      map[string]map[string]State // env key -> flag key -> state
-	crSettings map[[2]string]CRSettings
-	crHooks    []func(context.Context, *sql.Tx, ChangeRequest)
-	Broker     *Broker // wakes the streams of an environment after a write
-	snaps      map[string]*envSnap
-	versions   map[string]int64
-	crNow      func() time.Time
+	db          *sql.DB
+	wmu         sync.Mutex
+	mu          sync.RWMutex
+	defs        map[string]FlagDef
+	envs        map[string]Env
+	projects    map[string]Project
+	segments    map[string]SegmentDef
+	state       map[string]map[string]State // env key -> flag key -> state
+	crSettings  map[[2]string]CRSettings
+	crHooks     []func(context.Context, *sql.Tx, ChangeRequest)
+	sched       CRScheduler
+	afterMu     sync.Mutex
+	afterCommit map[*sql.Tx][]func()
+	Broker      *Broker // wakes the streams of an environment after a write
+	snaps       map[string]*envSnap
+	versions    map[string]int64
+	crNow       func() time.Time
 }
 
 // New loads every row into memory. db must be open and migrated.
@@ -88,7 +91,8 @@ func New(db *sql.DB) (*Store, error) {
 	s := &Store{
 		db: db, defs: map[string]FlagDef{}, projects: map[string]Project{}, segments: map[string]SegmentDef{}, envs: map[string]Env{},
 		state: map[string]map[string]State{}, crSettings: map[[2]string]CRSettings{},
-		Broker: NewBroker(), snaps: map[string]*envSnap{}, versions: map[string]int64{}, crNow: time.Now,
+		afterCommit: map[*sql.Tx][]func(){},
+		Broker:      NewBroker(), snaps: map[string]*envSnap{}, versions: map[string]int64{}, crNow: time.Now,
 	}
 	rows, err := db.Query(`SELECT key, description, project FROM flags`)
 	if err != nil {
@@ -399,7 +403,21 @@ func (s *Store) tx(ctx context.Context, fn func(*sql.Tx) error) error {
 func (s *Store) WithTx(ctx context.Context, fn func(*sql.Tx) error) error {
 	s.wmu.Lock()
 	defer s.wmu.Unlock()
-	return s.tx(ctx, fn)
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	if err := fn(tx); err != nil {
+		tx.Rollback()
+		s.discardAfterCommit(tx)
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		s.discardAfterCommit(tx)
+		return err
+	}
+	s.runAfterCommit(tx)
+	return nil
 }
 
 // PutFlag creates a flag or updates its description and project (empty means
@@ -626,6 +644,12 @@ func (s *Store) DeleteEnv(ctx context.Context, key string) error {
 
 // PutState sets a flag's state in one environment; both must exist.
 func (s *Store) PutState(ctx context.Context, env, key string, st State) error {
+	return s.WithTx(ctx, func(tx *sql.Tx) error {
+		return s.PutStateTx(ctx, tx, env, key, st)
+	})
+}
+
+func (s *Store) PutStateTx(ctx context.Context, tx *sql.Tx, env, key string, st State) error {
 	for _, k := range []string{env, key} {
 		if !ValidKey(k) {
 			return fmt.Errorf("%w: key %q", ErrInvalid, k)
@@ -637,24 +661,20 @@ func (s *Store) PutState(ctx context.Context, env, key string, st State) error {
 	if st.Rules == nil {
 		st.Rules = []eval.Rule{}
 	}
-	for _, rule := range st.Rules {
-		if err := rule.Validate(); err != nil {
-			return fmt.Errorf("%w: %v", ErrInvalid, err)
-		}
+	project, ok := s.FlagProject(key)
+	if !ok {
+		return fmt.Errorf("%w: flag %s", ErrNotFound, key)
+	}
+	if err := s.ValidateState(project, st); err != nil {
+		return err
 	}
 	rules, err := json.Marshal(st.Rules)
 	if err != nil {
 		return fmt.Errorf("%w: rules: %v", ErrInvalid, err)
 	}
-	s.wmu.Lock()
-	defer s.wmu.Unlock()
-	if _, ok := s.envs[env]; !ok {
+	if !s.HasEnv(env) {
 		return fmt.Errorf("%w: environment %s", ErrNotFound, env)
 	}
-	if _, ok := s.defs[key]; !ok {
-		return fmt.Errorf("%w: flag %s", ErrNotFound, key)
-	}
-	project := s.defs[key].Project
 	if s.crProtected(project, env) && !CRBypass(ctx) {
 		return fmt.Errorf("%w: change request required", ErrConflict)
 	}
@@ -664,52 +684,65 @@ func (s *Store) PutState(ctx context.Context, env, key string, st State) error {
 	if err != nil {
 		return err
 	}
-	err = s.tx(ctx, func(tx *sql.Tx) error {
-		before := json.RawMessage("null")
-		var currentEnabled bool
-		var currentDefault, currentRules string
-		var currentVersion int64
-		if err := tx.QueryRowContext(ctx, `SELECT enabled, def, rules, version FROM flag_env WHERE flag_key=? AND env_key=?`, key, env).
-			Scan(&currentEnabled, &currentDefault, &currentRules, &currentVersion); err == nil {
-			current := State{Enabled: currentEnabled, Default: json.RawMessage(currentDefault), Rules: []eval.Rule{}}
-			current.Version = currentVersion
-			if err := json.Unmarshal([]byte(currentRules), &current.Rules); err != nil {
-				return fmt.Errorf("decode current state for %s/%s: %w", env, key, err)
-			}
-			before, err = json.Marshal(current)
-			if err != nil {
-				return err
-			}
-		} else if err != sql.ErrNoRows {
-			return err
+	before := json.RawMessage("null")
+	var currentEnabled bool
+	var currentDefault, currentRules string
+	var currentVersion int64
+	if err := tx.QueryRowContext(ctx, `SELECT enabled, def, rules, version FROM flag_env WHERE flag_key=? AND env_key=?`, key, env).
+		Scan(&currentEnabled, &currentDefault, &currentRules, &currentVersion); err == nil {
+		current := State{Enabled: currentEnabled, Default: json.RawMessage(currentDefault), Rules: []eval.Rule{}, Version: currentVersion}
+		if err := json.Unmarshal([]byte(currentRules), &current.Rules); err != nil {
+			return fmt.Errorf("decode current state for %s/%s: %w", env, key, err)
 		}
-		_, err := tx.ExecContext(ctx, `INSERT INTO flag_env(flag_key,env_key,enabled,def,rules,version) VALUES(?,?,?,?,?,1)
-			ON CONFLICT(flag_key,env_key) DO UPDATE SET enabled=excluded.enabled, def=excluded.def, rules=excluded.rules, version=flag_env.version+1`,
-			key, env, st.Enabled, string(st.Default), string(rules))
+		before, err = json.Marshal(current)
 		if err != nil {
 			return err
 		}
-		if err := tx.QueryRowContext(ctx, `SELECT version FROM flag_env WHERE flag_key=? AND env_key=?`, key, env).Scan(&st.Version); err != nil {
-			return err
-		}
-		data, err := json.Marshal(st)
-		if err != nil {
-			return err
-		}
-		return recordEvent(ctx, tx, Event{
-			Type: "state.updated", Project: project, Env: env, Flag: key,
-			Before: before, Data: data,
-		})
-	})
+	} else if err != sql.ErrNoRows {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, `INSERT INTO flag_env(flag_key,env_key,enabled,def,rules,version) VALUES(?,?,?,?,?,1)
+		ON CONFLICT(flag_key,env_key) DO UPDATE SET enabled=excluded.enabled, def=excluded.def, rules=excluded.rules, version=flag_env.version+1`,
+		key, env, st.Enabled, string(st.Default), string(rules))
 	if err != nil {
 		return err
 	}
-	s.mu.Lock()
-	s.state[env][key] = st
-	s.rebuild(env)
-	s.mu.Unlock()
-	s.Broker.Publish(env)
+	if err := tx.QueryRowContext(ctx, `SELECT version FROM flag_env WHERE flag_key=? AND env_key=?`, key, env).Scan(&st.Version); err != nil {
+		return err
+	}
+	data, err := json.Marshal(st)
+	if err != nil {
+		return err
+	}
+	if err := recordEvent(ctx, tx, Event{Type: "state.updated", Project: project, Env: env, Flag: key, Before: before, Data: data}); err != nil {
+		return err
+	}
+	stored := st
+	s.deferAfterCommit(tx, func() {
+		s.mu.Lock()
+		if states, exists := s.state[env]; exists {
+			states[key] = stored
+			s.rebuild(env)
+		}
+		s.mu.Unlock()
+		s.Broker.Publish(env)
+	})
 	return nil
+}
+
+func (s *Store) ValidateState(project string, st State) error {
+	if len(st.Default) > 0 && !json.Valid(st.Default) {
+		return fmt.Errorf("%w: invalid state default", ErrInvalid)
+	}
+	for _, rule := range st.Rules {
+		if err := rule.Validate(); err != nil {
+			return fmt.Errorf("%w: %v", ErrInvalid, err)
+		}
+	}
+	s.mu.RLock()
+	err := s.validateRuleSegments(project, st.Rules)
+	s.mu.RUnlock()
+	return err
 }
 
 // HasEnv reports whether an environment exists.
@@ -777,53 +810,58 @@ func (s *Store) PutCRSettings(ctx context.Context, setting CRSettings) error {
 
 // ClearState removes the persisted state for one flag/environment.
 func (s *Store) ClearState(ctx context.Context, env, key string) error {
+	return s.WithTx(ctx, func(tx *sql.Tx) error {
+		return s.ClearStateTx(ctx, tx, env, key)
+	})
+}
+
+func (s *Store) ClearStateTx(ctx context.Context, tx *sql.Tx, env, key string) error {
 	if !ValidKey(env) || !ValidKey(key) {
 		return fmt.Errorf("%w: invalid environment or flag key", ErrInvalid)
 	}
-	s.wmu.Lock()
-	defer s.wmu.Unlock()
-	if _, ok := s.envs[env]; !ok {
+	if !s.HasEnv(env) {
 		return fmt.Errorf("%w: environment %s", ErrNotFound, env)
 	}
-	def, ok := s.defs[key]
+	project, ok := s.FlagProject(key)
 	if !ok {
 		return fmt.Errorf("%w: flag %s", ErrNotFound, key)
 	}
-	if s.crProtected(def.Project, env) && !CRBypass(ctx) {
+	if s.crProtected(project, env) && !CRBypass(ctx) {
 		return fmt.Errorf("%w: change request required", ErrConflict)
 	}
-	err := s.tx(ctx, func(tx *sql.Tx) error {
-		before := json.RawMessage("null")
-		var current State
-		var defJSON, rules string
-		err := tx.QueryRowContext(ctx, `SELECT enabled,def,rules,version FROM flag_env WHERE flag_key=? AND env_key=?`, key, env).
-			Scan(&current.Enabled, &defJSON, &rules, &current.Version)
-		if err != nil && err != sql.ErrNoRows {
-			return err
-		}
-		if err == nil {
-			current.Default = json.RawMessage(defJSON)
-			if err := json.Unmarshal([]byte(rules), &current.Rules); err != nil {
-				return err
-			}
-			before, err = json.Marshal(current)
-			if err != nil {
-				return err
-			}
-		}
-		if _, err := tx.ExecContext(ctx, `DELETE FROM flag_env WHERE flag_key=? AND env_key=?`, key, env); err != nil {
-			return err
-		}
-		return recordEvent(ctx, tx, Event{Type: "state.updated", Project: def.Project, Env: env, Flag: key, Before: before, Data: json.RawMessage("null")})
-	})
-	if err != nil {
+	before := json.RawMessage("null")
+	var current State
+	var defJSON, rules string
+	err := tx.QueryRowContext(ctx, `SELECT enabled,def,rules,version FROM flag_env WHERE flag_key=? AND env_key=?`, key, env).
+		Scan(&current.Enabled, &defJSON, &rules, &current.Version)
+	if err != nil && err != sql.ErrNoRows {
 		return err
 	}
-	s.mu.Lock()
-	delete(s.state[env], key)
-	s.rebuild(env)
-	s.mu.Unlock()
-	s.Broker.Publish(env)
+	if err == nil {
+		current.Default = json.RawMessage(defJSON)
+		if err := json.Unmarshal([]byte(rules), &current.Rules); err != nil {
+			return err
+		}
+		before, err = json.Marshal(current)
+		if err != nil {
+			return err
+		}
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM flag_env WHERE flag_key=? AND env_key=?`, key, env); err != nil {
+		return err
+	}
+	if err := recordEvent(ctx, tx, Event{Type: "state.updated", Project: project, Env: env, Flag: key, Before: before, Data: json.RawMessage("null")}); err != nil {
+		return err
+	}
+	s.deferAfterCommit(tx, func() {
+		s.mu.Lock()
+		if states, exists := s.state[env]; exists {
+			delete(states, key)
+			s.rebuild(env)
+		}
+		s.mu.Unlock()
+		s.Broker.Publish(env)
+	})
 	return nil
 }
 

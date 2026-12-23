@@ -3,7 +3,6 @@ package server
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -82,13 +81,8 @@ func (a *App) validateCRChanges(project, env string, changes []Change) error {
 			if change.Payload == nil {
 				return fmt.Errorf("%w: set_state requires a payload", store.ErrInvalid)
 			}
-			if len(change.Payload.Default) > 0 && !json.Valid(change.Payload.Default) {
-				return fmt.Errorf("%w: invalid state default", store.ErrInvalid)
-			}
-			for _, rule := range change.Payload.Rules {
-				if err := rule.Validate(); err != nil {
-					return fmt.Errorf("%w: %v", store.ErrInvalid, err)
-				}
+			if err := a.store.ValidateState(project, *change.Payload); err != nil {
+				return err
 			}
 		case "clear_state":
 			if change.Payload != nil {
@@ -175,7 +169,7 @@ func (a *App) changeRequestRoutes(mux *http.ServeMux) {
 			return
 		}
 		var created store.ChangeRequest
-		err := a.store.WithTx(r.Context(), func(tx *sql.Tx) error {
+		err := a.withTx(r.Context(), func(tx *sql.Tx) error {
 			var err error
 			created, err = a.CreateChangeRequest(r.Context(), tx, cr)
 			return err

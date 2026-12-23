@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/bullship-industries/bullship/internal/store"
 )
@@ -317,6 +319,290 @@ func TestCRAuditEvents(t *testing.T) {
 			t.Errorf("missing event %s", typ)
 		}
 	}
+}
+
+func TestCRApplyAtomic(t *testing.T) {
+	a, srv := crSetup(t, 1)
+	put(t, srv, "/api/flags/g", `{"description":"second flag"}`)
+	alice, _ := newUser(t, a, "alice-apply-cr@example.test", "editor")
+	bob, _ := newUser(t, a, "bob-apply-cr@example.test", "admin")
+	body := `{"project":"default","env":"production","title":"both","changes":[` +
+		`{"op":"set_state","flag":"f","payload":{"enabled":true,"default":true}},{"op":"set_state","flag":"g","payload":{"enabled":true,"default":true}}]}`
+	cr := approved(t, srv, alice, bob, body)
+	if code, response := crAct(t, srv, alice, cr.ID, "apply", ""); code != 200 {
+		t.Fatalf("apply: %d %s", code, response)
+	}
+	for _, flag := range []string{"f", "g"} {
+		if state := stateOf(t, a, "production", flag); !state.Enabled || state.Version != 1 {
+			t.Fatalf("%s: %+v", flag, state)
+		}
+	}
+	if got := createGet(t, srv, cr.ID); got.State != "applied" {
+		t.Fatalf("state %q", got.State)
+	}
+	if code, _ := do(t, srv, http.MethodPut, "/api/environments/production/flags/f", `{"enabled":false}`); code != 409 {
+		t.Fatalf("direct write after apply: %d", code)
+	}
+	if code, _ := crAct(t, srv, alice, cr.ID, "apply", ""); code != 409 {
+		t.Fatalf("second apply: %d, want 409", code)
+	}
+}
+
+func TestCRApplyConflict(t *testing.T) {
+	a, srv := crSetup(t, 1)
+	alice, _ := newUser(t, a, "alice-conflict-cr@example.test", "editor")
+	bob, _ := newUser(t, a, "bob-conflict-cr@example.test", "admin")
+	first := approved(t, srv, alice, bob, crBody("f"))
+	second := approved(t, srv, alice, bob, crBody("f"))
+	if code, _ := crAct(t, srv, alice, first.ID, "apply", ""); code != 200 {
+		t.Fatalf("first apply: %d", code)
+	}
+	if code, _ := crAct(t, srv, alice, second.ID, "apply", ""); code != 409 {
+		t.Fatalf("second apply: %d, want 409", code)
+	}
+	got := createGet(t, srv, second.ID)
+	if got.State != "conflict" || !strings.Contains(got.Error, "f") {
+		t.Fatalf("%+v", got)
+	}
+	if state := stateOf(t, a, "production", "f"); state.Version != 1 {
+		t.Fatalf("conflicting change modified flag: %+v", state)
+	}
+}
+
+func TestCRApplyConflictAllOrNothing(t *testing.T) {
+	a, srv := crSetup(t, 1)
+	put(t, srv, "/api/flags/g", `{"description":"second flag"}`)
+	alice, _ := newUser(t, a, "alice-all-or-nothing@example.test", "editor")
+	bob, _ := newUser(t, a, "bob-all-or-nothing@example.test", "admin")
+	body := `{"project":"default","env":"production","title":"both","changes":[` +
+		`{"op":"set_state","flag":"f","payload":{"enabled":true,"default":true}},{"op":"set_state","flag":"g","payload":{"enabled":true,"default":true}}]}`
+	cr := approved(t, srv, alice, bob, body)
+	bypassPut(t, a, "production", "g", store.State{Default: json.RawMessage("false")})
+	if code, _ := crAct(t, srv, alice, cr.ID, "apply", ""); code != 409 {
+		t.Fatalf("apply: %d, want 409", code)
+	}
+	if state := stateOf(t, a, "production", "f"); state.Enabled || state.Version != 0 {
+		t.Fatalf("f changed: %+v", state)
+	}
+	if got := createGet(t, srv, cr.ID); got.State != "conflict" {
+		t.Fatalf("state %q", got.State)
+	}
+}
+
+func TestCRApplyFailureRollsBack(t *testing.T) {
+	a, srv := crSetup(t, 1)
+	put(t, srv, "/api/flags/g", `{"description":"second flag"}`)
+	alice, _ := newUser(t, a, "alice-fail-cr@example.test", "editor")
+	bob, _ := newUser(t, a, "bob-fail-cr@example.test", "admin")
+	body := `{"project":"default","env":"production","title":"both","changes":[` +
+		`{"op":"set_state","flag":"f","payload":{"enabled":true,"default":true}},{"op":"set_state","flag":"g","payload":{"enabled":true,"default":true}}]}`
+	cr := approved(t, srv, alice, bob, body)
+	if code, _ := do(t, srv, http.MethodDelete, "/api/flags/g", ""); code/100 != 2 {
+		t.Fatalf("delete g: %d", code)
+	}
+	if code, _ := crAct(t, srv, alice, cr.ID, "apply", ""); code != 409 {
+		t.Fatalf("apply: %d, want 409", code)
+	}
+	got := createGet(t, srv, cr.ID)
+	if got.State != "failed" || !strings.Contains(got.Error, "g") {
+		t.Fatalf("%+v", got)
+	}
+	if state := stateOf(t, a, "production", "f"); state.Enabled || state.Version != 0 {
+		t.Fatalf("f applied despite failure: %+v", state)
+	}
+}
+
+func TestCRScheduleAndRun(t *testing.T) {
+	a, srv := crSetup(t, 1)
+	alice, _ := newUser(t, a, "alice-schedule-cr@example.test", "editor")
+	bob, _ := newUser(t, a, "bob-schedule-cr@example.test", "admin")
+	cr := approved(t, srv, alice, bob, crBody("f"))
+	past := time.Now().Add(-time.Minute).UTC().Format(time.RFC3339)
+	if code, _ := crAct(t, srv, alice, cr.ID, "schedule", `{"scheduled_at":"`+past+`"}`); code != 400 {
+		t.Fatalf("past schedule: %d, want 400", code)
+	}
+	future := time.Now().Add(500 * time.Millisecond).UTC().Format(time.RFC3339Nano)
+	if code, body := crAct(t, srv, alice, cr.ID, "schedule", `{"scheduled_at":"`+future+`"}`); code != 200 {
+		t.Fatalf("schedule: %d %s", code, body)
+	}
+	scheduled := createGet(t, srv, cr.ID)
+	if scheduled.State != "scheduled" || scheduled.ScheduledAt == nil {
+		t.Fatalf("scheduled CR: %+v", scheduled)
+	}
+	var kind, jobState string
+	if err := a.db.QueryRow(`SELECT kind,state FROM jobs WHERE ref=?`, itoa(cr.ID)).Scan(&kind, &jobState); err != nil || kind != "cr.apply" || jobState != "pending" {
+		t.Fatalf("job kind/state=%q/%q err=%v", kind, jobState, err)
+	}
+	waitForCR(t, 5*time.Second, func() bool {
+		got, err := a.store.GetChangeRequest(cr.ID)
+		return err == nil && got.State == "applied"
+	})
+	if state := stateOf(t, a, "production", "f"); !state.Enabled || state.Version != 1 {
+		t.Fatalf("scheduled state: %+v", state)
+	}
+	if err := a.db.QueryRow(`SELECT state FROM jobs WHERE ref=?`, itoa(cr.ID)).Scan(&jobState); err != nil || jobState != "done" {
+		t.Fatalf("job state=%q err=%v", jobState, err)
+	}
+}
+
+func TestCRScheduledCancelCancelsJob(t *testing.T) {
+	a, srv := crSetup(t, 1)
+	alice, _ := newUser(t, a, "alice-cancel-scheduled@example.test", "editor")
+	bob, _ := newUser(t, a, "bob-cancel-scheduled@example.test", "admin")
+	cr := approved(t, srv, alice, bob, crBody("f"))
+	future := time.Now().Add(time.Hour).UTC().Format(time.RFC3339)
+	if code, body := crAct(t, srv, alice, cr.ID, "schedule", `{"scheduled_at":"`+future+`"}`); code != 200 {
+		t.Fatalf("schedule: %d %s", code, body)
+	}
+	if got := createGet(t, srv, cr.ID); got.State != "scheduled" {
+		t.Fatalf("scheduled state: %+v", got)
+	}
+	var jobID int64
+	if err := a.db.QueryRow(`SELECT job_id FROM change_requests WHERE id=?`, cr.ID).Scan(&jobID); err != nil || jobID == 0 {
+		t.Fatalf("job id=%d err=%v", jobID, err)
+	}
+	if code, body := crAct(t, srv, alice, cr.ID, "cancel", ""); code != 200 {
+		t.Fatalf("cancel: %d %s", code, body)
+	}
+	var jobState string
+	if err := a.db.QueryRow(`SELECT state FROM jobs WHERE id=?`, jobID).Scan(&jobState); err != nil || jobState != "cancelled" {
+		t.Fatalf("job state=%q err=%v", jobState, err)
+	}
+}
+
+func TestOnChangeRequestFiresInsideTransaction(t *testing.T) {
+	a, srv := crSetup(t, 1)
+	alice, _ := newUser(t, a, "alice-hook-cr@example.test", "editor")
+	bob, _ := newUser(t, a, "bob-hook-cr@example.test", "admin")
+	var got []string
+	a.OnChangeRequest(func(ctx context.Context, tx *sql.Tx, cr ChangeRequest) {
+		var state string
+		if err := tx.QueryRowContext(ctx, `SELECT state FROM change_requests WHERE id=?`, cr.ID).Scan(&state); err != nil || state != cr.State {
+			t.Errorf("hook saw state %q, CR state %q, err=%v", state, cr.State, err)
+		}
+		got = append(got, cr.State)
+	})
+	rejected := createCR(t, srv, alice, crBody("f"))
+	crAct(t, srv, alice, rejected.ID, "submit", "")
+	crAct(t, srv, bob, rejected.ID, "reject", "")
+	applied := approved(t, srv, alice, bob, crBody("f"))
+	crAct(t, srv, alice, applied.ID, "apply", "")
+	if strings.Join(got, ",") != "rejected,applied" {
+		t.Fatalf("hook states %v", got)
+	}
+}
+
+func TestAppCreateChangeRequestInReview(t *testing.T) {
+	a, _ := crSetup(t, 1)
+	var cr ChangeRequest
+	err := a.withTx(context.Background(), func(tx *sql.Tx) error {
+		var err error
+		cr, err = a.CreateChangeRequest(context.Background(), tx, ChangeRequest{
+			Project: "default", Env: "production", Title: "direct create", State: "in_review",
+			Changes: []Change{{Op: "set_state", Flag: "f", Payload: &store.State{Enabled: true, Default: json.RawMessage("true")}}},
+		})
+		return err
+	})
+	if err != nil || cr.ID == 0 || cr.State != "in_review" {
+		t.Fatalf("CR=%+v err=%v", cr, err)
+	}
+	err = a.withTx(context.Background(), func(tx *sql.Tx) error {
+		_, err := a.CreateChangeRequest(context.Background(), tx, ChangeRequest{Project: "default", Env: "production", Title: "invalid", State: "applied"})
+		return err
+	})
+	if !errors.Is(err, store.ErrInvalid) {
+		t.Fatalf("invalid initial state: %v", err)
+	}
+}
+
+func TestCRRunIgnoresNonScheduled(t *testing.T) {
+	a, srv := crSetup(t, 1)
+	alice, _ := newUser(t, a, "alice-nonscheduled-cr@example.test", "editor")
+	cr := createCR(t, srv, alice, crBody("f"))
+	if code, _ := crAct(t, srv, alice, cr.ID, "cancel", ""); code != 200 {
+		t.Fatalf("cancel: %d", code)
+	}
+	tx, err := a.db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	jobID, err := a.sched.Schedule(context.Background(), tx, "cr.apply", itoa(cr.ID), time.Now())
+	if err != nil {
+		tx.Rollback()
+		t.Fatal(err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	waitForCR(t, 5*time.Second, func() bool {
+		state, _ := queryJobState(a, jobID)
+		return state == "done"
+	})
+	if got := createGet(t, srv, cr.ID); got.State != "cancelled" {
+		t.Fatalf("CR state: %+v", got)
+	}
+	if state := stateOf(t, a, "production", "f"); state.Enabled {
+		t.Fatal("cancelled CR was applied")
+	}
+}
+
+func queryJobState(a *App, id int64) (string, error) {
+	var state string
+	err := a.db.QueryRow(`SELECT state FROM jobs WHERE id=?`, id).Scan(&state)
+	return state, err
+}
+
+func TestAppWithTxAfterCommitOnly(t *testing.T) {
+	a, _ := newTestApp(t)
+	var ran int
+	err := a.withTx(context.Background(), func(tx *sql.Tx) error {
+		a.sched.AfterCommit(tx, func() { ran++ })
+		if ran != 0 {
+			t.Fatal("callback ran before commit")
+		}
+		return nil
+	})
+	if err != nil || ran != 1 {
+		t.Fatalf("commit err=%v callbacks=%d", err, ran)
+	}
+	err = a.withTx(context.Background(), func(tx *sql.Tx) error {
+		a.sched.AfterCommit(tx, func() { ran += 10 })
+		return errors.New("rollback")
+	})
+	if err == nil || ran != 1 {
+		t.Fatalf("rollback err=%v callbacks=%d", err, ran)
+	}
+}
+
+func approved(t *testing.T, srv *httptest.Server, authorToken, approverToken, body string) ChangeRequest {
+	t.Helper()
+	cr := createCR(t, srv, authorToken, body)
+	if code, response := crAct(t, srv, authorToken, cr.ID, "submit", ""); code != 200 {
+		t.Fatalf("submit: %d %s", code, response)
+	}
+	if code, response := crAct(t, srv, approverToken, cr.ID, "approve", ""); code != 200 {
+		t.Fatalf("approve: %d %s", code, response)
+	}
+	return createGet(t, srv, cr.ID)
+}
+
+func bypassPut(t *testing.T, a *App, env, flag string, state store.State) {
+	t.Helper()
+	if err := a.store.PutState(withCRBypass(context.Background()), env, flag, state); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func waitForCR(t *testing.T, timeout time.Duration, condition func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		if condition() {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("condition not met before timeout")
 }
 
 func crSetup(t *testing.T, approvals int) (*App, *httptest.Server) {

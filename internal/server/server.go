@@ -93,7 +93,6 @@ func New(cfg config.Config) (*App, error) {
 	now := time.Now
 	pipes := pipeline.NewRepo(db, now)
 	a := &App{cfg: cfg, db: db, lock: lock, store: st, auth: au, authz: authz, pipes: pipes, kube: kubeClient(cfg), now: now}
-	st.SetCRClock(func() time.Time { return a.now() })
 	if cfg.PrometheusURL != "" {
 		a.prom = monitor.NewProm(cfg.PrometheusURL)
 	}
@@ -106,8 +105,13 @@ func New(cfg config.Config) (*App, error) {
 	a.ops.started = time.Now()
 	a.sched = scheduler.New(db, func() time.Time { return a.now() })
 	a.sched.Every("audit.purge", 24*time.Hour, a.purgeAudit)
+	st.InitCR(a.sched, func() time.Time { return a.now() })
 	a.sched.Start(context.Background())
 	return a, nil
+}
+
+func (a *App) withTx(ctx context.Context, fn func(*sql.Tx) error) error {
+	return a.store.WithTx(ctx, fn)
 }
 
 // Handler is the HTTP API and the embedded UI.

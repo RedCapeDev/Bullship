@@ -12,7 +12,7 @@ import (
 	"github.com/bullship-industries/bullship/internal/store"
 )
 
-type Handler func(context.Context, *sql.Tx, string) error
+type Handler = func(context.Context, *sql.Tx, string) error
 
 type periodicTask struct {
 	interval time.Duration
@@ -25,9 +25,11 @@ type Scheduler struct {
 	now func() time.Time
 
 	mu       sync.Mutex
+	afterMu  sync.Mutex
 	tickMu   sync.Mutex
 	handlers map[string]Handler
 	periodic map[string]*periodicTask
+	after    map[*sql.Tx][]func()
 	wake     chan struct{}
 	cancel   context.CancelFunc
 	done     chan struct{}
@@ -40,7 +42,7 @@ func New(db *sql.DB, now func() time.Time) *Scheduler {
 	}
 	return &Scheduler{
 		db: db, now: now,
-		handlers: make(map[string]Handler), periodic: make(map[string]*periodicTask),
+		handlers: make(map[string]Handler), periodic: make(map[string]*periodicTask), after: make(map[*sql.Tx][]func()),
 		wake: make(chan struct{}, 1),
 	}
 }
@@ -87,6 +89,56 @@ func (s *Scheduler) Cancel(ctx context.Context, tx *sql.Tx, id int64) error {
 		return err
 	}
 	return fmt.Errorf("%w: scheduler job %d is %s", store.ErrConflict, id, state)
+}
+
+func (s *Scheduler) AfterCommit(tx *sql.Tx, fn func()) {
+	if tx == nil || fn == nil {
+		return
+	}
+	s.afterMu.Lock()
+	s.after[tx] = append(s.after[tx], fn)
+	s.afterMu.Unlock()
+}
+
+func (s *Scheduler) AfterCommitLen(tx *sql.Tx) int {
+	s.afterMu.Lock()
+	defer s.afterMu.Unlock()
+	return len(s.after[tx])
+}
+
+func (s *Scheduler) TruncateAfterCommit(tx *sql.Tx, n int) {
+	s.afterMu.Lock()
+	if n <= 0 {
+		delete(s.after, tx)
+	} else if callbacks := s.after[tx]; len(callbacks) > n {
+		s.after[tx] = callbacks[:n]
+	}
+	s.afterMu.Unlock()
+}
+
+func (s *Scheduler) RunAfterCommit(tx *sql.Tx) {
+	s.afterMu.Lock()
+	callbacks := s.after[tx]
+	delete(s.after, tx)
+	s.afterMu.Unlock()
+	for _, fn := range callbacks {
+		callAfterCommit(fn)
+	}
+}
+
+func (s *Scheduler) DiscardAfterCommit(tx *sql.Tx) {
+	s.afterMu.Lock()
+	delete(s.after, tx)
+	s.afterMu.Unlock()
+}
+
+func callAfterCommit(fn func()) {
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			slog.Error("scheduler: after-commit callback panicked", "err", recovered)
+		}
+	}()
+	fn()
 }
 
 func (s *Scheduler) Every(name string, interval time.Duration, fn func(context.Context) error) {
@@ -248,10 +300,12 @@ func (s *Scheduler) runDue(ctx context.Context, now time.Time) error {
 		}
 		if ctx.Err() != nil {
 			tx.Rollback()
+			s.DiscardAfterCommit(tx)
 			return nil
 		}
 		if err != nil {
 			tx.Rollback()
+			s.DiscardAfterCommit(tx)
 			if markErr := s.markFailed(ctx, id, err); markErr != nil {
 				return markErr
 			}
@@ -260,11 +314,14 @@ func (s *Scheduler) runDue(ctx context.Context, now time.Time) error {
 		}
 		if _, err := tx.ExecContext(ctx, `UPDATE jobs SET state='done',error='' WHERE id=? AND state='pending'`, id); err != nil {
 			tx.Rollback()
+			s.DiscardAfterCommit(tx)
 			return err
 		}
 		if err := tx.Commit(); err != nil {
+			s.DiscardAfterCommit(tx)
 			return err
 		}
+		s.RunAfterCommit(tx)
 	}
 	return nil
 }

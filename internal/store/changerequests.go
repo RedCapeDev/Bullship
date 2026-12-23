@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"time"
 )
 
@@ -33,6 +34,18 @@ type ChangeRequest struct {
 	Error       string     `json:"error,omitempty"`
 	CreatedAt   time.Time  `json:"created_at"`
 	UpdatedAt   time.Time  `json:"updated_at"`
+	JobID       int64      `json:"-"`
+}
+
+type CRScheduler interface {
+	Handle(string, func(context.Context, *sql.Tx, string) error)
+	Schedule(context.Context, *sql.Tx, string, string, time.Time) (int64, error)
+	Cancel(context.Context, *sql.Tx, int64) error
+	AfterCommit(*sql.Tx, func())
+	RunAfterCommit(*sql.Tx)
+	DiscardAfterCommit(*sql.Tx)
+	AfterCommitLen(*sql.Tx) int
+	TruncateAfterCommit(*sql.Tx, int)
 }
 
 type CRActor struct {
@@ -73,12 +86,12 @@ func WithCRActor(ctx context.Context, actor CRActor) context.Context {
 }
 
 func (s *Store) GetChangeRequest(id int64) (ChangeRequest, error) {
-	return scanChangeRequest(s.db.QueryRow(`SELECT id,project,env,title,state,author_id,changes,approvals,scheduled_at,error,created_at,updated_at
+	return scanChangeRequest(s.db.QueryRow(`SELECT id,project,env,title,state,author_id,changes,approvals,scheduled_at,error,created_at,updated_at,job_id
 		FROM change_requests WHERE id=?`, id))
 }
 
 func (s *Store) ChangeRequests(project, env, state string) ([]ChangeRequest, error) {
-	rows, err := s.db.Query(`SELECT id,project,env,title,state,author_id,changes,approvals,scheduled_at,error,created_at,updated_at
+	rows, err := s.db.Query(`SELECT id,project,env,title,state,author_id,changes,approvals,scheduled_at,error,created_at,updated_at,job_id
 		FROM change_requests
 		WHERE (?='' OR project=?) AND (?='' OR env=?) AND (?='' OR state=?)
 		ORDER BY id DESC`, project, project, env, env, state, state)
@@ -105,12 +118,16 @@ func scanChangeRequest(row rowScanner) (ChangeRequest, error) {
 	var cr ChangeRequest
 	var changes, approvals, created, updated string
 	var scheduled sql.NullString
+	var jobID sql.NullInt64
 	if err := row.Scan(&cr.ID, &cr.Project, &cr.Env, &cr.Title, &cr.State, &cr.AuthorID,
-		&changes, &approvals, &scheduled, &cr.Error, &created, &updated); err != nil {
+		&changes, &approvals, &scheduled, &cr.Error, &created, &updated, &jobID); err != nil {
 		if err == sql.ErrNoRows {
 			return ChangeRequest{}, fmt.Errorf("%w: change request", ErrNotFound)
 		}
 		return ChangeRequest{}, err
+	}
+	if jobID.Valid {
+		cr.JobID = jobID.Int64
 	}
 	if err := json.Unmarshal([]byte(changes), &cr.Changes); err != nil {
 		return ChangeRequest{}, fmt.Errorf("decode change request %d changes: %w", cr.ID, err)
@@ -195,7 +212,7 @@ func (s *Store) UpdateChangeRequest(ctx context.Context, id int64, title string,
 	defer s.wmu.Unlock()
 	var updated ChangeRequest
 	err := s.tx(ctx, func(tx *sql.Tx) error {
-		cr, err := scanChangeRequest(tx.QueryRowContext(ctx, `SELECT id,project,env,title,state,author_id,changes,approvals,scheduled_at,error,created_at,updated_at
+		cr, err := scanChangeRequest(tx.QueryRowContext(ctx, `SELECT id,project,env,title,state,author_id,changes,approvals,scheduled_at,error,created_at,updated_at,job_id
 			FROM change_requests WHERE id=?`, id))
 		if err != nil {
 			return err
@@ -246,16 +263,31 @@ func (s *Store) UpdateChangeRequest(ctx context.Context, id int64, title string,
 }
 
 func (s *Store) CRAction(ctx context.Context, id int64, action string, at *time.Time) (ChangeRequest, error) {
+	if action == "apply" {
+		var updated ChangeRequest
+		err := s.WithTx(ctx, func(tx *sql.Tx) error {
+			var err error
+			updated, err = s.applyCRTx(ctx, tx, id, action)
+			return err
+		})
+		if err != nil {
+			return updated, err
+		}
+		if updated.State != "applied" {
+			return updated, fmt.Errorf("%w: %s", ErrConflict, updated.Error)
+		}
+		return updated, nil
+	}
 	s.wmu.Lock()
 	defer s.wmu.Unlock()
 	var updated ChangeRequest
 	err := s.tx(ctx, func(tx *sql.Tx) error {
-		cr, err := scanChangeRequest(tx.QueryRowContext(ctx, `SELECT id,project,env,title,state,author_id,changes,approvals,scheduled_at,error,created_at,updated_at
+		cr, err := scanChangeRequest(tx.QueryRowContext(ctx, `SELECT id,project,env,title,state,author_id,changes,approvals,scheduled_at,error,created_at,updated_at,job_id
 			FROM change_requests WHERE id=?`, id))
 		if err != nil {
 			return err
 		}
-		if action == "apply" || action == "schedule" || action == "run" || action == "edit" {
+		if action == "run" || action == "edit" {
 			return fmt.Errorf("%w: unsupported change request action %s", ErrInvalid, action)
 		}
 		actor, _ := ctx.Value(crActorKey{}).(CRActor)
@@ -277,36 +309,73 @@ func (s *Store) CRAction(ctx context.Context, id int64, action string, at *time.
 		if err != nil {
 			return err
 		}
+		var jobID int64
+		var scheduledAt *time.Time
+		if action == "schedule" {
+			if at == nil || !at.After(s.crNow()) {
+				return fmt.Errorf("%w: scheduled_at must be in the future", ErrInvalid)
+			}
+			if s.sched == nil {
+				return fmt.Errorf("change request scheduler is not configured")
+			}
+			jobID, err = s.sched.Schedule(ctx, tx, "cr.apply", fmt.Sprintf("%d", id), *at)
+			if err != nil {
+				return err
+			}
+			scheduledAt = at
+		}
+		if cr.State == "scheduled" && (action == "cancel" || action == "reject") {
+			if s.sched == nil || cr.JobID == 0 {
+				return fmt.Errorf("scheduled change request has no scheduler job")
+			}
+			if err := s.sched.Cancel(ctx, tx, cr.JobID); err != nil {
+				return err
+			}
+		}
 		if action == "approve" {
-			when := time.Now().UTC()
+			when := s.crNow().UTC()
 			if at != nil {
 				when = at.UTC()
-			} else if s.crNow != nil {
-				when = s.crNow().UTC()
 			}
 			cr.Approvals = append(cr.Approvals, Approval{UserID: actor.UserID, At: when})
 		}
-		now := time.Now().UTC()
-		if s.crNow != nil {
-			now = s.crNow().UTC()
-		}
+		now := s.crNow().UTC()
 		encodedApprovals, err := json.Marshal(cr.Approvals)
 		if err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE change_requests SET state=?,approvals=?,updated_at=? WHERE id=?`,
-			next, string(encodedApprovals), now.Format(time.RFC3339Nano), id); err != nil {
+		var scheduledValue any
+		if scheduledAt != nil {
+			scheduledValue = scheduledAt.UTC().Format(time.RFC3339Nano)
+		} else if cr.ScheduledAt != nil {
+			scheduledValue = cr.ScheduledAt.UTC().Format(time.RFC3339Nano)
+		}
+		var jobValue any
+		if jobID != 0 {
+			jobValue = jobID
+		} else if cr.JobID != 0 {
+			jobValue = cr.JobID
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE change_requests SET state=?,approvals=?,scheduled_at=?,job_id=?,updated_at=? WHERE id=?`,
+			next, string(encodedApprovals), scheduledValue, jobValue, now.Format(time.RFC3339Nano), id); err != nil {
 			return err
 		}
 		updated = cr
 		updated.State, updated.UpdatedAt = next, now
+		updated.JobID = cr.JobID
+		if jobID != 0 {
+			updated.JobID = jobID
+		}
+		if scheduledAt != nil {
+			updated.ScheduledAt = scheduledAt
+		}
 		data, err := crEventData(updated)
 		if err != nil {
 			return err
 		}
 		eventType := map[string]string{
 			"submit": "cr.submitted", "approve": "cr.approved",
-			"reject": "cr.rejected", "cancel": "cr.cancelled",
+			"reject": "cr.rejected", "cancel": "cr.cancelled", "schedule": "cr.scheduled",
 		}[action]
 		if err := recordEvent(ctx, tx, Event{Type: eventType, Project: cr.Project, Env: cr.Env, Data: data}); err != nil {
 			return err
@@ -317,6 +386,126 @@ func (s *Store) CRAction(ctx context.Context, id int64, action string, at *time.
 		return nil
 	})
 	return updated, err
+}
+
+func (s *Store) applyCRTx(ctx context.Context, tx *sql.Tx, id int64, action string) (ChangeRequest, error) {
+	cr, err := scanChangeRequest(tx.QueryRowContext(ctx, `SELECT id,project,env,title,state,author_id,changes,approvals,scheduled_at,error,created_at,updated_at,job_id
+		FROM change_requests WHERE id=?`, id))
+	if err != nil {
+		return ChangeRequest{}, err
+	}
+	next, err := NextCRState(cr.State, action, len(cr.Approvals), s.CRSettings(cr.Project, cr.Env).RequiredApprovals)
+	if err != nil {
+		return ChangeRequest{}, err
+	}
+	for _, change := range cr.Changes {
+		var current int64
+		err := tx.QueryRowContext(ctx, `SELECT version FROM flag_env WHERE flag_key=? AND env_key=?`, change.Flag, cr.Env).Scan(&current)
+		if err != nil && err != sql.ErrNoRows {
+			return ChangeRequest{}, err
+		}
+		if current != change.BaseVersion {
+			cr.State = "conflict"
+			cr.Error = fmt.Sprintf("version moved: %s (%d -> %d)", change.Flag, change.BaseVersion, current)
+			cr.UpdatedAt = s.crNow().UTC()
+			if err := s.persistCROutcome(ctx, tx, cr, "cr.conflict", action == "run"); err != nil {
+				return ChangeRequest{}, err
+			}
+			return cr, nil
+		}
+	}
+
+	savepointLen := s.afterCommitLen(tx)
+	if _, err := tx.ExecContext(ctx, `SAVEPOINT cr_apply`); err != nil {
+		return ChangeRequest{}, err
+	}
+	for _, change := range cr.Changes {
+		switch change.Op {
+		case "set_state":
+			if change.Payload == nil {
+				err = fmt.Errorf("missing state payload")
+			} else {
+				err = s.PutStateTx(WithCRBypass(ctx), tx, cr.Env, change.Flag, *change.Payload)
+			}
+		case "clear_state":
+			err = s.ClearStateTx(WithCRBypass(ctx), tx, cr.Env, change.Flag)
+		default:
+			err = fmt.Errorf("unsupported operation %q", change.Op)
+		}
+		if err != nil {
+			if _, rollbackErr := tx.ExecContext(ctx, `ROLLBACK TO cr_apply`); rollbackErr != nil {
+				return ChangeRequest{}, rollbackErr
+			}
+			if _, releaseErr := tx.ExecContext(ctx, `RELEASE cr_apply`); releaseErr != nil {
+				return ChangeRequest{}, releaseErr
+			}
+			s.truncateAfterCommit(tx, savepointLen)
+			cr.State = "failed"
+			cr.Error = fmt.Sprintf("%s: %v", change.Flag, err)
+			cr.UpdatedAt = s.crNow().UTC()
+			if persistErr := s.persistCROutcome(ctx, tx, cr, "cr.failed", action == "run"); persistErr != nil {
+				return ChangeRequest{}, persistErr
+			}
+			return cr, nil
+		}
+	}
+	if _, err := tx.ExecContext(ctx, `RELEASE cr_apply`); err != nil {
+		return ChangeRequest{}, err
+	}
+	cr.State, cr.Error, cr.UpdatedAt = next, "", s.crNow().UTC()
+	if err := s.persistCROutcome(ctx, tx, cr, "cr.applied", action == "run"); err != nil {
+		return ChangeRequest{}, err
+	}
+	return cr, nil
+}
+
+func (s *Store) persistCROutcome(ctx context.Context, tx *sql.Tx, cr ChangeRequest, eventType string, scheduled bool) error {
+	if _, err := tx.ExecContext(ctx, `UPDATE change_requests SET state=?,error=?,updated_at=? WHERE id=?`,
+		cr.State, cr.Error, cr.UpdatedAt.Format(time.RFC3339Nano), cr.ID); err != nil {
+		return err
+	}
+	data, err := json.Marshal(struct {
+		ID        int64      `json:"id"`
+		Title     string     `json:"title"`
+		Approvals []Approval `json:"approvals"`
+		Error     string     `json:"error,omitempty"`
+		Scheduled bool       `json:"scheduled,omitempty"`
+	}{cr.ID, cr.Title, cr.Approvals, cr.Error, scheduled})
+	if err != nil {
+		return err
+	}
+	if err := recordEvent(ctx, tx, Event{Type: eventType, Project: cr.Project, Env: cr.Env, Data: data}); err != nil {
+		return err
+	}
+	s.notifyCR(ctx, tx, cr)
+	return nil
+}
+
+func (s *Store) runCR(ctx context.Context, tx *sql.Tx, ref string) error {
+	id, err := strconv.ParseInt(ref, 10, 64)
+	if err != nil || id < 1 {
+		return fmt.Errorf("%w: invalid change request job reference", ErrInvalid)
+	}
+	cr, err := scanChangeRequest(tx.QueryRowContext(ctx, `SELECT id,project,env,title,state,author_id,changes,approvals,scheduled_at,error,created_at,updated_at,job_id
+		FROM change_requests WHERE id=?`, id))
+	if err != nil {
+		return err
+	}
+	if cr.State != "scheduled" {
+		return nil
+	}
+	_, err = s.applyCRTx(ctx, tx, id, "run")
+	return err
+}
+
+func (s *Store) InitCR(scheduler CRScheduler, now func() time.Time) {
+	s.sched = scheduler
+	if now != nil {
+		s.crNow = now
+	}
+	if scheduler != nil {
+		scheduler.Handle("cr.apply", s.runCR)
+	}
 }
 
 func crAuthor(actor CRActor, authorID int64) bool {
@@ -349,4 +538,61 @@ func (s *Store) notifyCR(ctx context.Context, tx *sql.Tx, cr ChangeRequest) {
 	for _, fn := range s.crHooks {
 		fn(ctx, tx, cr)
 	}
+}
+
+func (s *Store) deferAfterCommit(tx *sql.Tx, fn func()) {
+	if s.sched != nil {
+		s.sched.AfterCommit(tx, fn)
+		return
+	}
+	s.afterMu.Lock()
+	s.afterCommit[tx] = append(s.afterCommit[tx], fn)
+	s.afterMu.Unlock()
+}
+
+func (s *Store) afterCommitLen(tx *sql.Tx) int {
+	if s.sched != nil {
+		return s.sched.AfterCommitLen(tx)
+	}
+	s.afterMu.Lock()
+	defer s.afterMu.Unlock()
+	return len(s.afterCommit[tx])
+}
+
+func (s *Store) truncateAfterCommit(tx *sql.Tx, n int) {
+	if s.sched != nil {
+		s.sched.TruncateAfterCommit(tx, n)
+		return
+	}
+	s.afterMu.Lock()
+	if n <= 0 {
+		delete(s.afterCommit, tx)
+	} else if callbacks := s.afterCommit[tx]; len(callbacks) > n {
+		s.afterCommit[tx] = callbacks[:n]
+	}
+	s.afterMu.Unlock()
+}
+
+func (s *Store) runAfterCommit(tx *sql.Tx) {
+	if s.sched != nil {
+		s.sched.RunAfterCommit(tx)
+		return
+	}
+	s.afterMu.Lock()
+	callbacks := s.afterCommit[tx]
+	delete(s.afterCommit, tx)
+	s.afterMu.Unlock()
+	for _, fn := range callbacks {
+		fn()
+	}
+}
+
+func (s *Store) discardAfterCommit(tx *sql.Tx) {
+	if s.sched != nil {
+		s.sched.DiscardAfterCommit(tx)
+		return
+	}
+	s.afterMu.Lock()
+	delete(s.afterCommit, tx)
+	s.afterMu.Unlock()
 }
