@@ -106,6 +106,7 @@ func New(cfg config.Config) (*App, error) {
 func (a *App) Handler() http.Handler {
 	mux := http.NewServeMux()
 	a.identityRoutes(mux)
+	a.rbacRoutes(mux)
 	a.flagRoutes(mux)
 	a.envRoutes(mux)
 	a.projectRoutes(mux)
@@ -129,9 +130,17 @@ func (a *App) Handler() http.Handler {
 func (a *App) apiKeyRoutes(mux *http.ServeMux) {
 	admin := a.require()
 	mux.Handle("GET /api/api-keys", admin(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := a.authorize(r, auth.PermAPIKeyManage, "", ""); err != nil {
+			reply(w, nil, err)
+			return
+		}
 		reply(w, a.auth.Keys(), nil)
 	})))
 	mux.Handle("POST /api/api-keys", admin(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := a.authorize(r, auth.PermAPIKeyManage, "", ""); err != nil {
+			reply(w, nil, err)
+			return
+		}
 		var body struct {
 			Name     string       `json:"name"`
 			Type     auth.KeyType `json:"type"`
@@ -153,6 +162,10 @@ func (a *App) apiKeyRoutes(mux *http.ServeMux) {
 		}{k, token}, nil)
 	})))
 	mux.Handle("DELETE /api/api-keys/{id}", admin(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := a.authorize(r, auth.PermAPIKeyManage, "", ""); err != nil {
+			reply(w, nil, err)
+			return
+		}
 		err := a.auth.RevokeKey(r.Context(), r.PathValue("id"))
 		if err == nil {
 			// A stream is authenticated only when it opens. End them all, so the

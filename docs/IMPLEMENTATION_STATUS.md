@@ -16,7 +16,7 @@ This file tracks the product roadmap in build order. Update it after each milest
 | 1 | M3 Segments | implemented | Reusable targeting groups, segment editor, rule editor and playground |
 | 2 | M5 Rollouts and variants | implemented | Percentage rollouts and A/B variants |
 | 3 | B4 Identity and OIDC | implemented | Users, OIDC, service accounts and login history |
-| 4 | B5 RBAC | next | Roles, groups, private projects and authorization |
+| 4 | B5 RBAC | implemented | Roles, groups, private projects and authorization |
 | 5 | M4 and B6 Audit/timeline | pending | Basic audit plus retention, timeline and export |
 | 6 | B7 Change requests | pending | Approvals and scheduled changes |
 | 7 | B8 Analytics | pending | Evaluation counts, stale flags and connected clients |

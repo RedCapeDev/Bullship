@@ -93,14 +93,14 @@ func New(db *sql.DB) (*Store, error) {
 		return nil, err
 	}
 
-	prows, err := db.Query(`SELECT key, name, description FROM projects`)
+	prows, err := db.Query(`SELECT key, name, description, visibility FROM projects`)
 	if err != nil {
 		return nil, err
 	}
 	defer prows.Close()
 	for prows.Next() {
 		var p Project
-		if err := prows.Scan(&p.Key, &p.Name, &p.Description); err != nil {
+		if err := prows.Scan(&p.Key, &p.Name, &p.Description, &p.Visibility); err != nil {
 			return nil, err
 		}
 		s.projects[p.Key] = p
@@ -285,6 +285,14 @@ func (s *Store) Get(env, key string) (eval.Flag, bool) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	return s.merged(env, key)
+}
+
+// FlagProject returns the project owning a flag without reading SQLite.
+func (s *Store) FlagProject(key string) (string, bool) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	d, ok := s.defs[key]
+	return d.Project, ok
 }
 
 // StateOf returns the effective state of key in env; false when env or flag is unknown.

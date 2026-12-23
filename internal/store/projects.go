@@ -12,6 +12,7 @@ type Project struct {
 	Key         string `json:"key"`
 	Name        string `json:"name"`
 	Description string `json:"description"`
+	Visibility  string `json:"visibility"`
 }
 
 // HasProject reports whether the project exists.
@@ -39,14 +40,20 @@ func (s *Store) PutProject(ctx context.Context, p Project) error {
 	if !ValidKey(p.Key) {
 		return fmt.Errorf("%w: project key %q", ErrInvalid, p.Key)
 	}
+	if p.Visibility == "" {
+		p.Visibility = "open"
+	}
+	if p.Visibility != "open" && p.Visibility != "protected" && p.Visibility != "private" {
+		return fmt.Errorf("%w: project visibility %q", ErrInvalid, p.Visibility)
+	}
 	if p.Name == "" {
 		p.Name = p.Key
 	}
 	s.wmu.Lock()
 	defer s.wmu.Unlock()
 	err := s.tx(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, `INSERT INTO projects(key,name,description) VALUES(?,?,?)
-			ON CONFLICT(key) DO UPDATE SET name=excluded.name, description=excluded.description`, p.Key, p.Name, p.Description)
+		_, err := tx.ExecContext(ctx, `INSERT INTO projects(key,name,description,visibility) VALUES(?,?,?,?)
+			ON CONFLICT(key) DO UPDATE SET name=excluded.name, description=excluded.description, visibility=excluded.visibility`, p.Key, p.Name, p.Description, p.Visibility)
 		return err
 	})
 	if err != nil {

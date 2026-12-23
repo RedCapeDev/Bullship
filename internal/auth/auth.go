@@ -16,14 +16,16 @@ import (
 
 // Principal is the authenticated caller placed in the request context.
 type Principal struct {
-	Kind     string    `json:"-"`
-	ID       string    `json:"id"`
-	Name     string    `json:"name"`
-	KeyType  KeyType   `json:"type"`
-	RootRole string    `json:"root_role,omitempty"`
-	Env      string    `json:"env,omitempty"`
-	Projects []string  `json:"projects"`
-	At       time.Time `json:"at"`
+	Kind             string    `json:"-"`
+	ID               string    `json:"id"`
+	Name             string    `json:"name"`
+	KeyType          KeyType   `json:"type"`
+	UserID           int64     `json:"-"`
+	ServiceAccountID int64     `json:"-"`
+	RootRole         string    `json:"root_role,omitempty"`
+	Env              string    `json:"env,omitempty"`
+	Projects         []string  `json:"projects"`
+	At               time.Time `json:"at"`
 }
 
 var (
@@ -102,7 +104,7 @@ func (a *Auth) Authenticate(r *http.Request) (Principal, error) {
 		if sa, ok := a.authz.ServiceAccount(e.ServiceAccountID); ok {
 			return Principal{
 				Kind: "service_account", ID: fmt.Sprintf("%d", sa.ID), Name: sa.Name,
-				KeyType: KeyAdmin, RootRole: sa.RootRole, Projects: []string{"*"}, At: time.Now(),
+				KeyType: KeyAdmin, ServiceAccountID: sa.ID, RootRole: sa.RootRole, Projects: []string{"*"}, At: time.Now(),
 			}, nil
 		}
 		return Principal{}, fmt.Errorf("%w: service account revoked", ErrUnauthorized)

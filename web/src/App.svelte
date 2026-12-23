@@ -14,6 +14,7 @@
   import Rocket from '@lucide/svelte/icons/rocket'
   import ScrollText from '@lucide/svelte/icons/scroll-text'
   import KeyRound from '@lucide/svelte/icons/key-round'
+  import UsersRound from '@lucide/svelte/icons/users-round'
   import LogOut from '@lucide/svelte/icons/log-out'
   import CircleCheck from '@lucide/svelte/icons/circle-check'
   import CircleMinus from '@lucide/svelte/icons/circle-minus'
@@ -25,6 +26,7 @@
   import Environments from './pages/Environments.svelte'
   import Projects from './pages/Projects.svelte'
   import ApiKeys from './pages/ApiKeys.svelte'
+  import Roles from './pages/Roles.svelte'
   import Login from './pages/Login.svelte'
   import Pipelines from './pages/Pipelines.svelte'
   import Runs from './pages/Runs.svelte'
@@ -60,7 +62,13 @@
         { id: 'audit', label: 'Audit', icon: ScrollText },
       ],
     },
-    { title: 'Admin', items: [{ id: 'apikeys', label: 'API keys', icon: KeyRound, count: () => db.keys.length }] },
+    {
+      title: 'Admin',
+      items: [
+        { id: 'apikeys', label: 'API keys', icon: KeyRound, count: () => db.keys.length },
+        { id: 'roles', label: 'Roles & groups', icon: UsersRound },
+      ],
+    },
   ]
 
   onMount(() => {
@@ -170,6 +178,8 @@
         {/await}
       {:else if ui.page === 'apikeys'}
         <ApiKeys />
+      {:else if ui.page === 'roles'}
+        <Roles />
       {/if}
       </div>
       {/key}

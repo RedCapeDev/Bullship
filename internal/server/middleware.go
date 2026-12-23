@@ -37,8 +37,8 @@ func (a *App) require(types ...auth.KeyType) func(http.Handler) http.Handler {
 				c.Principal, c.adminRoute = p, len(types) == 0
 			}
 			if p.Kind == "user" {
-				if len(types) == 0 && p.RootRole != "admin" {
-					reply(w, nil, fmt.Errorf("%w: admin required", auth.ErrForbidden))
+				if len(types) != 0 {
+					reply(w, nil, fmt.Errorf("%w: API key required", auth.ErrForbidden))
 					return
 				}
 				next.ServeHTTP(w, r.WithContext(auth.WithPrincipal(r.Context(), p)))
@@ -72,6 +72,20 @@ func (a *App) require(types ...auth.KeyType) func(http.Handler) http.Handler {
 			}
 			next.ServeHTTP(w, r.WithContext(auth.WithPrincipal(r.Context(), p)))
 		})
+	}
+}
+
+func (a *App) requireRootAdmin() func(http.Handler) http.Handler {
+	requireAuthenticated := a.require()
+	return func(next http.Handler) http.Handler {
+		return requireAuthenticated(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			p, _ := auth.PrincipalFrom(r.Context())
+			if p.Kind == "user" && p.RootRole != "admin" {
+				reply(w, nil, fmt.Errorf("%w: admin required", auth.ErrForbidden))
+				return
+			}
+			next.ServeHTTP(w, r)
+		}))
 	}
 }
 

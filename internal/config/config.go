@@ -35,6 +35,7 @@ type Config struct {
 	OIDCClientID     string
 	OIDCClientSecret string
 	OIDCRedirectURL  string
+	OIDCGroupsClaim  string
 
 	KubeAPI            string
 	KubeTokenFile      string
@@ -69,6 +70,7 @@ func FromEnv() (Config, error) {
 		OIDCClientID:     os.Getenv("BULLSHIP_OIDC_CLIENT_ID"),
 		OIDCClientSecret: os.Getenv("BULLSHIP_OIDC_CLIENT_SECRET"),
 		OIDCRedirectURL:  os.Getenv("BULLSHIP_OIDC_REDIRECT_URL"),
+		OIDCGroupsClaim:  os.Getenv("BULLSHIP_OIDC_GROUPS_CLAIM"),
 
 		KubeAPI:            os.Getenv("BULLSHIP_KUBE_API"),
 		KubeTokenFile:      os.Getenv("BULLSHIP_KUBE_TOKEN_FILE"),
@@ -79,6 +81,9 @@ func FromEnv() (Config, error) {
 	}
 	if c.StepNamespace == "" {
 		c.StepNamespace = "default"
+	}
+	if c.OIDCGroupsClaim == "" {
+		c.OIDCGroupsClaim = "groups"
 	}
 	if c.PrometheusURL != "" {
 		u, err := url.Parse(c.PrometheusURL)

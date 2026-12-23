@@ -10,7 +10,7 @@ import (
 // once released; PRAGMA user_version records how many have run.
 type migration func(tx *sql.Tx) error
 
-var migrations = []migration{migration0, migration1, migration2, migration3, migration4, migration5}
+var migrations = []migration{migration0, migration1, migration2, migration3, migration4, migration5, migration6}
 
 func migrate(db *sql.DB) error { return runMigrations(db, migrations) }
 
@@ -229,6 +229,40 @@ CREATE TABLE settings (
 	value TEXT NOT NULL
 ) WITHOUT ROWID;
 ALTER TABLE api_keys ADD COLUMN service_account_id INTEGER NOT NULL DEFAULT 0`)
+	return err
+}
+
+func migration6(tx *sql.Tx) error {
+	_, err := tx.Exec(`
+CREATE TABLE roles (
+	key TEXT PRIMARY KEY,
+	name TEXT NOT NULL,
+	type TEXT NOT NULL CHECK(type IN ('root','project')),
+	builtin INTEGER NOT NULL DEFAULT 0,
+	grants TEXT NOT NULL DEFAULT '[]'
+) WITHOUT ROWID;
+CREATE TABLE groups (
+	key TEXT PRIMARY KEY,
+	name TEXT NOT NULL,
+	oidc_claim_value TEXT NOT NULL DEFAULT ''
+) WITHOUT ROWID;
+CREATE TABLE group_members (
+	group_key TEXT NOT NULL,
+	user_id INTEGER NOT NULL,
+	PRIMARY KEY(group_key, user_id)
+) WITHOUT ROWID;
+CREATE TABLE assignments (
+	project TEXT NOT NULL,
+	principal_type TEXT NOT NULL,
+	principal_id TEXT NOT NULL,
+	role TEXT NOT NULL,
+	PRIMARY KEY(project, principal_type, principal_id, role)
+) WITHOUT ROWID;
+ALTER TABLE projects ADD COLUMN visibility TEXT NOT NULL DEFAULT 'open';
+INSERT INTO roles(key,name,type,builtin,grants) VALUES
+('admin','Administrator','root',1,'[{"perm":"flag.create"},{"perm":"flag.update"},{"perm":"flag.delete"},{"perm":"state.write"},{"perm":"project.manage"},{"perm":"env.manage"},{"perm":"segment.manage"},{"perm":"apikey.manage"},{"perm":"user.manage"},{"perm":"changerequest.approve"},{"perm":"audit.read"}]'),
+('editor','Editor','root',1,'[{"perm":"flag.create"},{"perm":"flag.update"},{"perm":"flag.delete"},{"perm":"state.write"},{"perm":"segment.manage"}]'),
+('viewer','Viewer','root',1,'[]')`)
 	return err
 }
 

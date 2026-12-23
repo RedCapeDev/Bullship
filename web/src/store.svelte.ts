@@ -1,6 +1,6 @@
 import { listEnvs, listFlags, listKeys, listProjects, listSegments, type ApiKey, type Env, type FlagView, type Project, type Segment } from './api'
 
-export type Page = 'flags' | 'segments' | 'playground' | 'projects' | 'environments' | 'apikeys' | 'pipelines' | 'runs' | 'releases' | 'audit' | 'monitoring'
+export type Page = 'flags' | 'segments' | 'playground' | 'projects' | 'environments' | 'apikeys' | 'roles' | 'pipelines' | 'runs' | 'releases' | 'audit' | 'monitoring'
 
 // Seeded by migration0. Toggles here ask for confirmation and the environment cannot be deleted from the UI.
 // ponytail: client-side guard only; move to a server-side `protected` column when more environments need it.
@@ -32,14 +32,23 @@ export function notify(msg: string, tone: typeof toast.tone = 'on') {
   timer = setTimeout(() => (toast.msg = ''), 2600)
 }
 
+function hasStatus(error: unknown, status: number): boolean {
+  return typeof error === 'object' && error !== null && 'status' in error && error.status === status
+}
+
 export async function refresh() {
   try {
-    const [f, p, s, e, k] = await Promise.all([listFlags(), listProjects(), listSegments(), listEnvs(), listKeys()])
+    const [f, p, s, e] = await Promise.all([listFlags(), listProjects(), listSegments(), listEnvs()])
     db.flags = f
     db.projects = p
     db.segments = s
     db.envs = e
-    db.keys = k.filter((x) => !x.revoked_at)
+    try {
+      db.keys = (await listKeys()).filter((x) => !x.revoked_at)
+    } catch (error) {
+      if (!hasStatus(error, 403)) throw error
+      db.keys = []
+    }
   } catch (e) {
     notify(errMsg(e), 'err')
   }

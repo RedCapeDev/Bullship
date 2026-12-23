@@ -68,6 +68,10 @@ func (a *App) identityRoutes(mux *http.ServeMux) {
 		reply(w, a.authz.Settings(), nil)
 	})))
 	mux.Handle("PUT /api/settings/{key}", admin(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := a.authorize(r, auth.PermUserManage, "", ""); err != nil {
+			reply(w, nil, err)
+			return
+		}
 		var value json.RawMessage
 		if err := decode(w, r, &value); err != nil {
 			reply(w, nil, err)
@@ -84,7 +88,16 @@ func (a *App) identityRoutes(mux *http.ServeMux) {
 		reply(w, a.authz.Users(), nil)
 	})))
 	mux.Handle("POST /api/users", admin(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var body struct{ Email, Name, Password, RootRole string }
+		if err := a.authorize(r, auth.PermUserManage, "", ""); err != nil {
+			reply(w, nil, err)
+			return
+		}
+		var body struct {
+			Email    string `json:"email"`
+			Name     string `json:"name"`
+			Password string `json:"password"`
+			RootRole string `json:"root_role"`
+		}
 		if err := decode(w, r, &body); err != nil {
 			reply(w, nil, err)
 			return
@@ -93,6 +106,10 @@ func (a *App) identityRoutes(mux *http.ServeMux) {
 		reply(w, u, err)
 	})))
 	mux.Handle("PUT /api/users/{id}", admin(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := a.authorize(r, auth.PermUserManage, "", ""); err != nil {
+			reply(w, nil, err)
+			return
+		}
 		id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 		if err != nil {
 			reply(w, nil, fmt.Errorf("%w: user id", store.ErrInvalid))
@@ -107,6 +124,10 @@ func (a *App) identityRoutes(mux *http.ServeMux) {
 		reply(w, u, err)
 	})))
 	mux.Handle("DELETE /api/users/{id}", admin(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := a.authorize(r, auth.PermUserManage, "", ""); err != nil {
+			reply(w, nil, err)
+			return
+		}
 		id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 		if err != nil {
 			reply(w, nil, fmt.Errorf("%w: user id", store.ErrInvalid))
@@ -119,7 +140,14 @@ func (a *App) identityRoutes(mux *http.ServeMux) {
 		reply(w, a.authz.ServiceAccounts(), nil)
 	})))
 	mux.Handle("POST /api/service-accounts", admin(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var body struct{ Name, RootRole string }
+		if err := a.authorize(r, auth.PermUserManage, "", ""); err != nil {
+			reply(w, nil, err)
+			return
+		}
+		var body struct {
+			Name     string `json:"name"`
+			RootRole string `json:"root_role"`
+		}
 		if err := decode(w, r, &body); err != nil {
 			reply(w, nil, err)
 			return
@@ -128,6 +156,10 @@ func (a *App) identityRoutes(mux *http.ServeMux) {
 		reply(w, s, err)
 	})))
 	mux.Handle("DELETE /api/service-accounts/{id}", admin(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := a.authorize(r, auth.PermUserManage, "", ""); err != nil {
+			reply(w, nil, err)
+			return
+		}
 		id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 		if err != nil {
 			reply(w, nil, fmt.Errorf("%w: service account id", store.ErrInvalid))
@@ -140,6 +172,10 @@ func (a *App) identityRoutes(mux *http.ServeMux) {
 		reply(w, map[string]bool{"ok": true}, err)
 	})))
 	mux.Handle("POST /api/service-accounts/{id}/keys", admin(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := a.authorize(r, auth.PermUserManage, "", ""); err != nil {
+			reply(w, nil, err)
+			return
+		}
 		id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 		if err != nil {
 			reply(w, nil, fmt.Errorf("%w: service account id", store.ErrInvalid))
@@ -159,6 +195,10 @@ func (a *App) identityRoutes(mux *http.ServeMux) {
 		}{k, token}, err)
 	})))
 	mux.Handle("GET /api/admin/login-history", admin(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := a.authorize(r, auth.PermUserManage, "", ""); err != nil {
+			reply(w, nil, err)
+			return
+		}
 		limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
 		reply(w, a.authz.LoginEvents(limit), nil)
 	})))
@@ -293,22 +333,25 @@ func (a *App) oidcCallback(w http.ResponseWriter, r *http.Request) {
 		reply(w, nil, fmt.Errorf("%w: OIDC nonce mismatch", store.ErrInvalid))
 		return
 	}
-	var claims struct {
-		Email         string `json:"email"`
-		EmailVerified bool   `json:"email_verified"`
-		Name          string `json:"name"`
-	}
+	var claims map[string]any
 	if err := idToken.Claims(&claims); err != nil {
 		reply(w, nil, fmt.Errorf("%w: invalid OIDC claims", store.ErrInvalid))
 		return
 	}
-	if claims.Email == "" || !claims.EmailVerified {
-		a.authz.RecordOIDCLogin(r.Context(), claims.Email, nil, false, "email not verified", clientIP(r), r.UserAgent())
+	email, _ := claims["email"].(string)
+	name, _ := claims["name"].(string)
+	emailVerified, _ := claims["email_verified"].(bool)
+	if email == "" || !emailVerified {
+		a.authz.RecordOIDCLogin(r.Context(), email, nil, false, "email not verified", clientIP(r), r.UserAgent())
 		reply(w, nil, fmt.Errorf("%w: OIDC email not verified", store.ErrInvalid))
 		return
 	}
-	user, err := a.authz.UpsertOIDCUser(r.Context(), claims.Email, claims.Name)
+	user, err := a.authz.UpsertOIDCUser(r.Context(), email, name)
 	if err != nil {
+		reply(w, nil, err)
+		return
+	}
+	if err := a.authz.SyncOIDCGroups(r.Context(), user.ID, auth.GroupsFromClaims(claims, a.cfg.OIDCGroupsClaim)); err != nil {
 		reply(w, nil, err)
 		return
 	}

@@ -79,11 +79,11 @@ type Authz struct {
 	usersByEmail    map[string]*User
 	serviceAccounts map[int64]*ServiceAccount
 	sessions        map[string]session
+	roles           map[string]Role
+	groups          map[string]Group
+	assign          map[string][]Assignment
+	vis             map[string]string
 	setupToken      string
-}
-
-func validRootRole(role string) bool {
-	return role == "admin" || role == "editor" || role == "viewer"
 }
 
 func NewAuthz(db *sql.DB) (*Authz, error) {
@@ -91,6 +91,7 @@ func NewAuthz(db *sql.DB) (*Authz, error) {
 		db: db, now: time.Now,
 		usersByID: map[int64]*User{}, usersByEmail: map[string]*User{},
 		serviceAccounts: map[int64]*ServiceAccount{}, sessions: map[string]session{},
+		roles: map[string]Role{}, groups: map[string]Group{}, assign: map[string][]Assignment{}, vis: map[string]string{},
 	}
 	if err := z.loadUsers(); err != nil {
 		return nil, err
@@ -99,6 +100,9 @@ func NewAuthz(db *sql.DB) (*Authz, error) {
 		return nil, err
 	}
 	if err := z.loadSessions(); err != nil {
+		return nil, err
+	}
+	if err := z.loadRBAC(); err != nil {
 		return nil, err
 	}
 	if len(z.usersByID) == 0 {
@@ -206,7 +210,7 @@ func (z *Authz) CreateUser(ctx context.Context, email, name, password, rootRole 
 	if _, err := mail.ParseAddress(email); err != nil || !strings.Contains(email, "@") {
 		return User{}, fmt.Errorf("%w: invalid email", store.ErrInvalid)
 	}
-	if !validRootRole(rootRole) {
+	if !z.RootRoleExists(rootRole) {
 		return User{}, fmt.Errorf("%w: invalid root role", storeErrInvalid)
 	}
 	var hash *string
@@ -223,6 +227,9 @@ func (z *Authz) CreateUser(ctx context.Context, email, name, password, rootRole 
 	}
 	z.mu.Lock()
 	defer z.mu.Unlock()
+	if role, ok := z.roles[rootRole]; !ok || role.Type != "root" {
+		return User{}, fmt.Errorf("%w: invalid root role", storeErrInvalid)
+	}
 	if _, exists := z.usersByEmail[email]; exists {
 		return User{}, fmt.Errorf("%w: email %s", storeErrConflict, email)
 	}
@@ -275,7 +282,7 @@ func (z *Authz) UpdateUser(ctx context.Context, id int64, u UserUpdate) (User, e
 		next.Name = *u.Name
 	}
 	if u.RootRole != nil {
-		if !validRootRole(*u.RootRole) {
+		if role, ok := z.roles[*u.RootRole]; !ok || role.Type != "root" {
 			return User{}, fmt.Errorf("%w: invalid root role", storeErrInvalid)
 		}
 		next.RootRole = *u.RootRole
@@ -330,7 +337,7 @@ func (z *Authz) DeleteUser(ctx context.Context, id int64) error {
 	z.dropSessionsLocked(id)
 	delete(z.usersByID, id)
 	delete(z.usersByEmail, u.Email)
-	return nil
+	return z.dropPrincipalLocked(ctx, "user", fmt.Sprintf("%d", id))
 }
 
 func boolInt(v bool) int {
@@ -349,7 +356,7 @@ func (z *Authz) Setting(key string) (json.RawMessage, error) {
 	case "default_root_role":
 		if value.Valid {
 			var role string
-			if json.Unmarshal([]byte(value.String), &role) == nil && validRootRole(role) {
+			if json.Unmarshal([]byte(value.String), &role) == nil && z.RootRoleExists(role) {
 				return []byte(value.String), nil
 			}
 		}
@@ -364,8 +371,13 @@ func (z *Authz) SetSetting(ctx context.Context, key string, value json.RawMessag
 		return fmt.Errorf("%w: setting %s", storeErrNotFound, key)
 	}
 	var role string
-	if err := json.Unmarshal(value, &role); err != nil || !validRootRole(role) {
-		return fmt.Errorf("%w: default_root_role must be admin, editor or viewer", storeErrInvalid)
+	if err := json.Unmarshal(value, &role); err != nil {
+		return fmt.Errorf("%w: default_root_role must name an existing root role", storeErrInvalid)
+	}
+	z.mu.Lock()
+	defer z.mu.Unlock()
+	if roleDef, ok := z.roles[role]; !ok || roleDef.Type != "root" {
+		return fmt.Errorf("%w: default_root_role must name an existing root role", storeErrInvalid)
 	}
 	_, err := z.db.ExecContext(ctx, `INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`, key, string(value))
 	return err
@@ -402,11 +414,14 @@ func (z *Authz) CreateServiceAccount(ctx context.Context, name, rootRole string)
 	if name == "" || len(name) > 64 {
 		return ServiceAccount{}, fmt.Errorf("%w: invalid service account name", storeErrInvalid)
 	}
-	if !validRootRole(rootRole) {
+	if !z.RootRoleExists(rootRole) {
 		return ServiceAccount{}, fmt.Errorf("%w: invalid root role", storeErrInvalid)
 	}
 	z.mu.Lock()
 	defer z.mu.Unlock()
+	if role, ok := z.roles[rootRole]; !ok || role.Type != "root" {
+		return ServiceAccount{}, fmt.Errorf("%w: invalid root role", storeErrInvalid)
+	}
 	for _, s := range z.serviceAccounts {
 		if strings.EqualFold(s.Name, name) {
 			return ServiceAccount{}, fmt.Errorf("%w: service account %s", storeErrConflict, name)
@@ -454,7 +469,7 @@ func (z *Authz) DeleteServiceAccount(ctx context.Context, id int64) error {
 		return err
 	}
 	delete(z.serviceAccounts, id)
-	return nil
+	return z.dropPrincipalLocked(ctx, "service_account", fmt.Sprintf("%d", id))
 }
 
 func (z *Authz) dropSessionsLocked(userID int64) {
@@ -539,7 +554,7 @@ func (z *Authz) PrincipalForSession(token string) (Principal, bool) {
 		z.mu.RUnlock()
 		return Principal{}, false
 	}
-	p := Principal{Kind: "user", ID: fmt.Sprintf("%d", u.ID), Name: u.Name, KeyType: KeyAdmin, RootRole: u.RootRole, At: z.now()}
+	p := Principal{Kind: "user", ID: fmt.Sprintf("%d", u.ID), Name: u.Name, KeyType: KeyAdmin, UserID: u.ID, RootRole: u.RootRole, At: z.now()}
 	z.mu.RUnlock()
 	return p, true
 }

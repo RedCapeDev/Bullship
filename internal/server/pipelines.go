@@ -40,7 +40,7 @@ func queryInt(r *http.Request, name string) (int, error) {
 }
 
 func (a *App) pipelineRoutes(mux *http.ServeMux) {
-	admin := a.require()
+	admin := a.requireRootAdmin()
 	handle := func(pattern string, h http.HandlerFunc) { mux.Handle(pattern, admin(h)) }
 	empty := struct{}{}
 
