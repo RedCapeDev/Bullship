@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/http"
 
+	"github.com/bullship-industries/bullship/internal/auth"
 	"github.com/bullship-industries/bullship/internal/store"
 )
 
@@ -16,12 +17,24 @@ func (a *App) flagRoutes(mux *http.ServeMux) {
 				reply(w, nil, fmt.Errorf("%w: project key %q", store.ErrInvalid, project))
 				return
 			}
+			if err := a.requireVisible(r, project); err != nil {
+				reply(w, nil, err)
+				return
+			}
 			if !a.store.HasProject(project) {
 				reply(w, nil, fmt.Errorf("%w: project %s", store.ErrNotFound, project))
 				return
 			}
 		}
-		reply(w, a.store.List(project), nil)
+		p, _ := auth.PrincipalFrom(r.Context())
+		flags := a.store.List(project)
+		visible := make([]store.FlagView, 0, len(flags))
+		for _, flag := range flags {
+			if a.authz.CanSeeProject(p, flag.Project) {
+				visible = append(visible, flag)
+			}
+		}
+		reply(w, visible, nil)
 	})))
 	mux.Handle("PUT /api/flags/{key}", admin(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var body struct {
@@ -36,6 +49,21 @@ func (a *App) flagRoutes(mux *http.ServeMux) {
 		if d.Project == "" {
 			d.Project = "default"
 		}
+		if oldProject, exists := a.store.FlagProject(d.Key); exists {
+			if err := a.authorize(r, auth.PermFlagUpdate, oldProject, ""); err != nil {
+				reply(w, nil, err)
+				return
+			}
+			if oldProject != d.Project {
+				if err := a.authorize(r, auth.PermFlagCreate, d.Project, ""); err != nil {
+					reply(w, nil, err)
+					return
+				}
+			}
+		} else if err := a.authorize(r, auth.PermFlagCreate, d.Project, ""); err != nil {
+			reply(w, nil, err)
+			return
+		}
 		if err := a.store.PutFlag(r.Context(), d); err != nil {
 			reply(w, nil, err)
 			return
@@ -43,6 +71,12 @@ func (a *App) flagRoutes(mux *http.ServeMux) {
 		reply(w, d, nil)
 	})))
 	mux.Handle("DELETE /api/flags/{key}", admin(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if project, exists := a.store.FlagProject(r.PathValue("key")); exists {
+			if err := a.authorize(r, auth.PermFlagDelete, project, ""); err != nil {
+				reply(w, nil, err)
+				return
+			}
+		}
 		reply(w, map[string]bool{"ok": true}, a.store.DeleteFlag(r.Context(), r.PathValue("key")))
 	})))
 }

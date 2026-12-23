@@ -271,16 +271,17 @@ func TestAuditRowForAdminChange(t *testing.T) {
 	put(t, srv, "/api/projects/p1", `{"name":"P1"}`)
 	var at int64
 	var typ, target, id, name, data string
-	if err := app.db.QueryRow(`SELECT at, type, target, actor_id, actor_name, data FROM events`).Scan(&at, &typ, &target, &id, &name, &data); err != nil {
+	var actorType string
+	if err := app.db.QueryRow(`SELECT at, type, target, actor_type, actor_id, actor_name, data FROM events`).Scan(&at, &typ, &target, &actorType, &id, &name, &data); err != nil {
 		t.Fatal(err)
 	}
 	if at < 1e12 {
 		t.Fatalf("at = %d, want unix milliseconds", at)
 	}
-	if typ != "http.PUT" || target != "/api/projects/p1" || id != "env-token" || name != "BULLSHIP_ADMIN_TOKEN" {
-		t.Fatalf("row = %q %q %q %q", typ, target, id, name)
+	if typ != "project.created" || target != "p1" || actorType != "api_key" || id != "env-token" || name != "BULLSHIP_ADMIN_TOKEN" {
+		t.Fatalf("row = %q %q %q %q %q", typ, target, actorType, id, name)
 	}
-	if !strings.Contains(data, `"route"`) || !strings.Contains(data, `"status":200`) {
+	if !strings.Contains(data, `"name":"P1"`) {
 		t.Fatalf("data = %s", data)
 	}
 }

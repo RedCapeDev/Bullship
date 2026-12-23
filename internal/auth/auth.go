@@ -12,17 +12,22 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/bullship-industries/bullship/internal/audit"
 )
 
 // Principal is the authenticated caller placed in the request context.
 type Principal struct {
-	Kind     string    `json:"-"`
-	ID       string    `json:"id"`
-	Name     string    `json:"name"`
-	KeyType  KeyType   `json:"type"`
-	Env      string    `json:"env,omitempty"`
-	Projects []string  `json:"projects"`
-	At       time.Time `json:"at"`
+	Kind             string    `json:"-"`
+	ID               string    `json:"id"`
+	Name             string    `json:"name"`
+	KeyType          KeyType   `json:"type"`
+	UserID           int64     `json:"-"`
+	ServiceAccountID int64     `json:"-"`
+	RootRole         string    `json:"root_role,omitempty"`
+	Env              string    `json:"env,omitempty"`
+	Projects         []string  `json:"projects"`
+	At               time.Time `json:"at"`
 }
 
 var (
@@ -34,7 +39,17 @@ type principalKey struct{}
 
 // WithPrincipal returns ctx with the authenticated caller in it.
 func WithPrincipal(ctx context.Context, p Principal) context.Context {
-	return context.WithValue(ctx, principalKey{}, p)
+	ctx = context.WithValue(ctx, principalKey{}, p)
+	actor := audit.Actor{Type: p.Kind, ID: p.ID, Name: p.Name}
+	switch p.Kind {
+	case "user":
+		actor.ID = fmt.Sprintf("%d", p.UserID)
+	case "service_account":
+		actor.ID = fmt.Sprintf("%d", p.ServiceAccountID)
+	case "apikey":
+		actor.Type = "api_key"
+	}
+	return audit.WithActor(ctx, actor)
 }
 
 // PrincipalFrom returns the caller that WithPrincipal put in ctx.
@@ -54,6 +69,14 @@ func (a *Auth) Authenticate(r *http.Request) (Principal, error) {
 		token = strings.TrimPrefix(auth, "Bearer ")
 	} else if strings.HasSuffix(r.URL.Path, "/stream") {
 		token, fromQuery = r.URL.Query().Get("key"), true
+	}
+	if token == "" && a.authz != nil {
+		if cookie, err := r.Cookie("bullship_session"); err == nil {
+			if p, ok := a.authz.PrincipalForSession(cookie.Value); ok {
+				return p, nil
+			}
+			return Principal{}, fmt.Errorf("%w: invalid or expired session", ErrUnauthorized)
+		}
 	}
 	if token == "" {
 		return Principal{}, fmt.Errorf("%w: missing token", ErrUnauthorized)
@@ -89,6 +112,15 @@ func (a *Auth) Authenticate(r *http.Request) (Principal, error) {
 	now := time.Now().Unix()
 	e.lastUsed.Store(now)
 	e.dirty.Store(true)
+	if e.ServiceAccountID != 0 && a.authz != nil {
+		if sa, ok := a.authz.ServiceAccount(e.ServiceAccountID); ok {
+			return Principal{
+				Kind: "service_account", ID: fmt.Sprintf("%d", sa.ID), Name: sa.Name,
+				KeyType: KeyAdmin, ServiceAccountID: sa.ID, RootRole: sa.RootRole, Projects: []string{"*"}, At: time.Now(),
+			}, nil
+		}
+		return Principal{}, fmt.Errorf("%w: service account revoked", ErrUnauthorized)
+	}
 	return Principal{
 		Kind:     "apikey",
 		ID:       e.ID,

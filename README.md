@@ -107,10 +107,20 @@ Open http://localhost:8080 and sign in with the token in `admin-token`.
 The server reads environment variables only. A value it cannot use stops it at
 start, with a message that says why.
 
+Bullship seeds `admin`, `editor` and `viewer` root roles. Custom root roles and
+project roles can be managed in **Admin → Roles & groups**. Projects can be open
+(readable by all authenticated users), protected (readable by all, writable by
+members), or private (visible only to members and admins). Project access is
+granted to users, groups, or service accounts. OIDC group membership is synced
+at login from the configured groups claim.
+
 | Variable | Default | Meaning |
 |---|---|---|
 | `BULLSHIP_ADMIN_TOKEN_FILE` | | File with the admin token, 16 characters or more. Required, or `BULLSHIP_ADMIN_TOKEN`, unless the database already has an active admin API key. |
 | `BULLSHIP_ADMIN_TOKEN` | | The admin token itself. Use the file in production: a variable shows in the process environment. |
+| `BULLSHIP_ADMIN_EMAIL` / `BULLSHIP_ADMIN_PASSWORD` | | Optional first-admin account credentials. Set both together. |
+| `BULLSHIP_OIDC_ISSUER` / `BULLSHIP_OIDC_CLIENT_ID` / `BULLSHIP_OIDC_CLIENT_SECRET` / `BULLSHIP_OIDC_REDIRECT_URL` | | Optional OIDC login configuration. Set all four together. |
+| `BULLSHIP_OIDC_GROUPS_CLAIM` | `groups` | ID token claim containing OIDC group names for membership synchronization. |
 | `BULLSHIP_DB` | `bullship.db` (`/data/bullship.db` in the image) | The SQLite database. |
 | `BULLSHIP_ADDR` | `:8080` | Address for the UI, the API and the probes `/livez` and `/readyz`. |
 | `BULLSHIP_METRICS_ADDR` | off | Address for Prometheus metrics at `/metrics`, for example `:9090`. It has no authentication. |

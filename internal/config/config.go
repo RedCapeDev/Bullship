@@ -29,6 +29,14 @@ type Config struct {
 	MaxStreams  int        // open streams allowed at one time; 0: no cap. FromEnv gives DefaultMaxStreams
 	StaticKeys  string     // BULLSHIP_KEYS; loadStatic reads it
 
+	AdminEmail       string
+	AdminPassword    string
+	OIDIssuer        string
+	OIDCClientID     string
+	OIDCClientSecret string
+	OIDCRedirectURL  string
+	OIDCGroupsClaim  string
+
 	KubeAPI            string
 	KubeTokenFile      string
 	StepServiceAccount string
@@ -51,11 +59,18 @@ func DBPathFromEnv() string {
 // so a bad setting stops the pod at start instead of at the first request.
 func FromEnv() (Config, error) {
 	c := Config{
-		DBPath:      DBPathFromEnv(),
-		Addr:        os.Getenv("BULLSHIP_ADDR"),
-		MetricsAddr: os.Getenv("BULLSHIP_METRICS_ADDR"),
-		AdminToken:  os.Getenv("BULLSHIP_ADMIN_TOKEN"),
-		StaticKeys:  os.Getenv("BULLSHIP_KEYS"),
+		DBPath:           DBPathFromEnv(),
+		Addr:             os.Getenv("BULLSHIP_ADDR"),
+		MetricsAddr:      os.Getenv("BULLSHIP_METRICS_ADDR"),
+		AdminToken:       os.Getenv("BULLSHIP_ADMIN_TOKEN"),
+		StaticKeys:       os.Getenv("BULLSHIP_KEYS"),
+		AdminEmail:       os.Getenv("BULLSHIP_ADMIN_EMAIL"),
+		AdminPassword:    os.Getenv("BULLSHIP_ADMIN_PASSWORD"),
+		OIDIssuer:        os.Getenv("BULLSHIP_OIDC_ISSUER"),
+		OIDCClientID:     os.Getenv("BULLSHIP_OIDC_CLIENT_ID"),
+		OIDCClientSecret: os.Getenv("BULLSHIP_OIDC_CLIENT_SECRET"),
+		OIDCRedirectURL:  os.Getenv("BULLSHIP_OIDC_REDIRECT_URL"),
+		OIDCGroupsClaim:  os.Getenv("BULLSHIP_OIDC_GROUPS_CLAIM"),
 
 		KubeAPI:            os.Getenv("BULLSHIP_KUBE_API"),
 		KubeTokenFile:      os.Getenv("BULLSHIP_KUBE_TOKEN_FILE"),
@@ -66,6 +81,9 @@ func FromEnv() (Config, error) {
 	}
 	if c.StepNamespace == "" {
 		c.StepNamespace = "default"
+	}
+	if c.OIDCGroupsClaim == "" {
+		c.OIDCGroupsClaim = "groups"
 	}
 	if c.PrometheusURL != "" {
 		u, err := url.Parse(c.PrometheusURL)
@@ -124,6 +142,25 @@ func FromEnv() (Config, error) {
 		c.MaxStreams = n
 	}
 	c.CORSOrigins = splitList(os.Getenv("BULLSHIP_CORS_ORIGINS"))
+	if (c.AdminEmail == "") != (c.AdminPassword == "") {
+		return c, errors.New("BULLSHIP_ADMIN_EMAIL and BULLSHIP_ADMIN_PASSWORD must be set together")
+	}
+	oidcValues := []string{c.OIDIssuer, c.OIDCClientID, c.OIDCClientSecret, c.OIDCRedirectURL}
+	set := 0
+	for _, v := range oidcValues {
+		if v != "" {
+			set++
+		}
+	}
+	if set != 0 && set != 4 {
+		return c, errors.New("all BULLSHIP_OIDC_* variables must be set together")
+	}
+	if c.OIDCRedirectURL != "" {
+		u, err := url.Parse(c.OIDCRedirectURL)
+		if err != nil || u.Scheme == "" || u.Host == "" {
+			return c, fmt.Errorf("BULLSHIP_OIDC_REDIRECT_URL %q is not an absolute URL", c.OIDCRedirectURL)
+		}
+	}
 	return c, nil
 }
 

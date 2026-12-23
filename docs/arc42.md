@@ -111,15 +111,16 @@ Convention: simplifications with a known ceiling are marked in code with a `pony
 | Entry point | `cmd/bullship/main.go` | `main()`: subcommands (`version`, `healthcheck`, `backup`, `restore`), JSON logs, Go memory limit from the cgroup, the build version |
 | Config | `internal/config/` | `Config`, `FromEnv`: every `BULLSHIP_*` variable, checked at start |
 | Database | `internal/database/db.go` | `Lock` (one server per file) and `Open`: pragmas, single connection, then the migrations |
-| Migrations | `internal/database/migrate.go` | `migrations` (step 0 = M1 schema + seed, step 1 = projects, step 2 = api_keys), `runMigrations` (`PRAGMA user_version`) |
+| Migrations | `internal/database/migrate.go` | Append-only migrations through step 7; step 7 extends the shared pipeline events table with domain audit fields |
 | Backup and restore | `internal/database/backup.go` | `Backup` (`VACUUM INTO`), `StageRestore`, and `ApplyRestore` at the next start |
 | Store | `internal/store/store.go` | In-memory definitions, environments, per-environment state and immutable `eval.Config` snapshots. Writers take `wmu` across the SQLite write; the `RWMutex` is held only for the in-memory swap, so reads never wait on the disk |
+| Audit events | `internal/audit/`, `internal/store/audit.go` | Actor context, transactional event writes, event queries and shared audit/pipeline event storage |
 | Projects | `internal/store/projects.go` | `Project` and the Store methods `Projects`, `PutProject`, `DeleteProject` |
 | Broker | `internal/store/broker.go` | `Broker`: wake-up channels per environment, the stream cap |
 | Domain errors | `internal/store/errors.go` | `ErrInvalid`, `ErrNotFound`, `ErrConflict`, `ValidKey` |
-| Auth & API keys | `internal/auth/` | `Auth`: in-memory hash lookup, `Authenticate`, the admin token, database keys and static keys; `ErrUnauthorized`, `ErrForbidden` |
+| Auth & API keys | `internal/auth/` | `Auth`: in-memory hash lookup, `Authenticate`, database/static keys; `Authz`: users, OIDC, service accounts, roles, groups and project assignments |
 | App and serve | `internal/server/server.go`, `serve.go` | `App` wires the database, Store and Auth; `Handler()` registers the routes and serves the embedded UI; `Serve` runs it with graceful shutdown on SIGTERM |
-| Routes | `internal/server/flags.go`, `envs.go`, `projects.go` | Flag definition, environment, per-environment state, evaluate, config and project routes; the API key routes are in `server.go` |
+| Routes | `internal/server/flags.go`, `envs.go`, `projects.go`, `audit.go` | Flag, environment, state, project and audit routes; `GET /api/events` requires `audit.read` |
 | Middleware and JSON helpers | `internal/server/middleware.go`, `respond.go` | `require` (key type and environment binding), CORS, `reply` (maps the errors to status codes), `decode` |
 | Operations | `internal/server/ops.go` | Probes, the hand-written Prometheus endpoint, the access log |
 | Live streams | `internal/server/stream.go` | `serveSSE`, `streamHandler` (flags stream) and `configStreamHandler` (config stream) |
@@ -132,7 +133,7 @@ Convention: simplifications with a known ceiling are marked in code with a `pony
 | Pipeline routes | `internal/server/pipelines.go` | `/api/pipelines/...` routes (admin key), including `GET /api/pipelines/export` |
 | Monitoring | `internal/monitor/`, `internal/server/monitor.go` | Prometheus range queries and pod parsing; `/api/monitor/...` routes (admin key) for the Monitoring page |
 | Helm chart | `charts/bullship/` | StatefulSet with one replica and a PVC, Pod Security "restricted", optional Ingress, HTTPRoute, NetworkPolicy, ServiceMonitor; with `pipelines.enabled`, a Role and RoleBinding for Jobs per namespace and an optional Git export CronJob |
-| Web UI | `web/src/` | Svelte 5 app: Flags, Projects, Environments and API keys pages are live; Login with admin token; Settings and Segments on mock data (`web/src/mock.ts`) |
+| Web UI | `web/src/` | Svelte 5 app: Flags, Projects, Environments, API keys, Roles and Audit pages are live; login supports API keys and OIDC |
 
 ### 5.3 Evaluation model
 - A flag has `enabled`, a `default` (any JSON value) and an ordered list of `rules`; these live in the flag's state for one environment.
@@ -142,7 +143,7 @@ Convention: simplifications with a known ceiling are marked in code with a `pony
 - Not yet supported: percentage rollouts, regex, semver, segments *(planned)*.
 
 ### 5.4 Data model
-A flag is a global **definition** (`key`, `description`, `project`) plus one **state** per environment (`enabled`, `default`, `rules`). `Store` keeps `defs`, `projects`, `envs` and `state` maps under one `RWMutex`; `Store.Get(env, key)` merges definition and state into a `Flag`, so the evaluation engine is unaware of environments. Design spec: [milestone-1-flags-environments.md](milestone-1-flags-environments.md). API keys are stored in `api_keys` and mirrored in `Auth` (see 5.2). Pipelines add their own tables (migration 3) and the `events` table that records each admin change. Design spec: [design/2026-12-06-pipelines-design.md](design/2026-12-06-pipelines-design.md). Monitoring design: [design/2026-12-06-monitoring-design.md](design/2026-12-06-monitoring-design.md). Further blocks to add: segments.
+A flag is a global **definition** (`key`, `description`, `project`) plus one **state** per environment (`enabled`, `default`, `rules`). `Store` keeps `defs`, `projects`, `envs` and `state` maps under one `RWMutex`; `Store.Get(env, key)` merges definition and state into a `Flag`, so the evaluation engine is unaware of environments. Design spec: [milestone-1-flags-environments.md](milestone-1-flags-environments.md). API keys are stored in `api_keys` and mirrored in `Auth`; RBAC state is stored in roles, groups, memberships and assignments. Pipeline and domain audit events share the `events` table, with project/environment/flag metadata and actor type added by migration 7. Domain changes and their events commit atomically. Design specs: [pipelines](design/2026-12-06-pipelines-design.md) and [core milestones](design/2026-10-20-core-milestones-m2-m5-design.md).
 
 Roadmap beyond Unleash OSS (features Unleash reserves for Enterprise: streaming, projects, dependencies, SSO, RBAC, change requests, analytics, signals, release templates): [design/2026-10-20-beyond-unleash-oss-design.md](design/2026-10-20-beyond-unleash-oss-design.md) *(proposed)*.
 
@@ -160,7 +161,7 @@ Roadmap beyond Unleash OSS (features Unleash reserves for Enterprise: streaming,
 
 ### 6.2 Change a flag
 1. `PUT /api/environments/{env}/flags/{key}` with `{enabled, default, rules}` (omitted `default` becomes `false`, omitted `rules` becomes `[]`). Environment and flag must exist.
-2. Store takes the write lock, upserts into SQLite in a transaction, and **only on success** updates the in-memory map (SQLite first, memory second).
+2. Store takes the write lock and upserts the state and its audit event in one SQLite transaction; **only after commit** does it update the in-memory map and publish to the broker.
 3. Response returns the stored state.
 
 Definitions (`PUT /api/flags/{key}`) and environments (`PUT /api/environments/{env}`) follow the same write order; redefining a flag or renaming an environment never touches state.
@@ -228,7 +229,7 @@ TBD: TLS termination guidance (the chart leaves it to the Ingress or Gateway).
 | Concurrency | Many readers, writes serialised: writer mutex `wmu` across the SQLite write, `RWMutex` only for the in-memory swap, single DB connection |
 | Durability | WAL with `synchronous(FULL)`: an acknowledged write survives a power loss of the node |
 | Error handling | Sentinel errors (`ErrInvalid`, `ErrNotFound`, `ErrConflict`) wrapped with detail; `reply` maps them to 400/404/409, everything else to 500, as plain text |
-| Security | Bearer tokens for API keys (`bs_<type>_<26 base32>`); only SHA-256 hash is stored. Management routes require admin key; server/client keys are environment- and project-scoped. `?key=` only on stream routes and only for client keys. Static keys come from Secret files and cannot be revoked in the UI. CORS allow-list via `BULLSHIP_CORS_ORIGINS`. Request bodies capped at 1 MiB, request headers at 32 KiB, stream context at 8 KiB, open streams at `BULLSHIP_MAX_STREAMS`. The admin token is never generated or logged. Every response carries a Content-Security-Policy (scripts from the server only, no framing), `X-Content-Type-Options`, `X-Frame-Options` and `Referrer-Policy`; API answers are `no-store`. Each change by an admin writes an `audit` log line with the key id. Deleting an environment revokes its keys. |
+| Security | Bearer tokens for API keys (`bs_<type>_<26 base32>`); only SHA-256 hash is stored. Management routes use server-side RBAC; server/client keys remain environment- and project-scoped. `?key=` only on stream routes and only for client keys. Static keys come from Secret files and cannot be revoked in the UI. CORS allow-list via `BULLSHIP_CORS_ORIGINS`. Request bodies capped at 1 MiB, request headers at 32 KiB, stream context at 8 KiB, open streams at `BULLSHIP_MAX_STREAMS`. The admin token is never generated or logged. Every response carries a Content-Security-Policy (scripts from the server only, no framing), `X-Content-Type-Options`, `X-Frame-Options` and `Referrer-Policy`; API answers are `no-store`. Successful domain changes record actor and after-state in the same transaction, excluding credentials and hashes. Deleting an environment revokes its keys. |
 | Logging | `log/slog` JSON on stdout; one access-log line per request (probes excluded) |
 | Observability | `/livez`, `/readyz`; Prometheus text on `BULLSHIP_METRICS_ADDR`: `bullship_build_info`, `bullship_http_requests_total`, `bullship_stream_clients`, `bullship_stream_clients_max` |
 | Configuration | Environment variables only, checked at start; `_FILE` variant for the admin token |
@@ -236,7 +237,7 @@ TBD: TLS termination guidance (the chart leaves it to the Ingress or Gateway).
 | Simplifications | Marked in code with `ponytail:` comments (ceiling plus upgrade path) |
 | UI | Svelte 5 runes; generic table renderer; static assets embedded |
 
-TBD: API versioning, audit event format.
+The audit event format is `{id, at, actor_type, actor_id, actor_name, type, project, env, flag, target, data}`. `data` contains the public after-state or JSON `null` for deletes; it excludes credentials and password/token hashes. Pipeline events retain their existing fields in the same table. The log is retained until B6 adds retention.
 
 ---
 
@@ -275,7 +276,7 @@ Lightweight ADR log. Add a row (or split into `docs/adr/`) when a decision is ma
 | 27 | The Kubernetes API is called with `net/http` and the service account token; no `client-go` (D5) | Accepted | Same reason as ADR 1 and 21: no large dependency for four calls. The chart grants Roles per namespace, never cluster-wide rights |
 | 28 | A pipeline version is immutable; saving creates version N+1 (D7) | Accepted | A run and a subflow block name a version, so a running pipeline never changes under it |
 | 29 | One engine goroutine per run; step state is in SQLite (D9) | Accepted | One replica (ADR 16). After a restart the engine resumes runs and re-attaches to Jobs by name |
-| 30 | The `observe` middleware writes each admin change to table `events` (D11) | Accepted | One audit path for the whole application, not only pipelines |
+| 30 | Domain audit events commit atomically with the change | Accepted | A failed event insert rolls back the mutation; pipeline and domain events share the `events` table |
 
 ---
 
@@ -307,6 +308,7 @@ Targets marked TBD need load testing once SDKs exist.
 | Open write API | Resolved (M2) | All `/api/` endpoints require API keys; server/client keys scoped to environments/projects |
 | Dataset must fit in RAM | Debt | Fine for thousands of flags; add paging/LRU if needed |
 | Single instance, single writer | Risk | No HA by design (ADR 16, 18). Writes stop while the pod restarts; SDKs keep their flags. Litestream gives continuous backup ([operations.md](operations.md)) |
+| Audit event table grows until retention ships | Risk | M4 keeps events indefinitely; B6 adds configurable retention and export |
 | UI on mock data | Debt | Replaced page by page as milestones land |
 | MVP scope very broad | Risk | Order milestones, define out-of-scope list (see PRD open questions) |
 | Problem validation | Risk | PRD evidence is an assumption so far |
@@ -328,6 +330,8 @@ Targets marked TBD need load testing once SDKs exist.
 | Flag definition | Global part of a flag: key, description and project; one per flag |
 | Project | Named group of flags (`key`, `name`, `description`); `default` always exists and cannot be deleted; a project with flags cannot be deleted |
 | Migration step | One element of the ordered `migrations` list in `internal/database/migrate.go`; `PRAGMA user_version` counts the applied steps |
+| Audit event | A timestamped domain or pipeline change with actor metadata; domain writes store the after-state in the same transaction |
+| Actor | The authenticated API key, user or service account responsible for a change; startup work is `system` |
 | Flag state | Per-environment part of a flag: `enabled`, `default`, `rules`; a flag without stored state in an environment is disabled with default `false` |
 | Rule | Ordered list of conditions (AND) plus the value returned when all match |
 | Condition | Test on a context attribute using an operator (`eq`, `in`, ...) |

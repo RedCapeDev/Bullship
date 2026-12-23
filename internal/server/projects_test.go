@@ -14,7 +14,7 @@ import (
 func TestProjectsSeededWithDefault(t *testing.T) {
 	app, _ := newTestApp(t)
 	got := app.store.Projects()
-	if len(got) != 1 || got[0] != (store.Project{Key: "default", Name: "Default"}) {
+	if len(got) != 1 || got[0] != (store.Project{Key: "default", Name: "Default", Visibility: "open"}) {
 		t.Fatalf("%+v", got)
 	}
 }
@@ -121,7 +121,7 @@ func TestProjectsSurviveReopen(t *testing.T) {
 
 func TestProjectRoutes(t *testing.T) {
 	_, srv := newTestApp(t)
-	if c, b := do(t, srv, "GET", "/api/projects", ""); c != 200 || b != `[{"key":"default","name":"Default","description":""}]`+"\n" {
+	if c, b := do(t, srv, "GET", "/api/projects", ""); c != 200 || b != `[{"key":"default","name":"Default","description":"","visibility":"open"}]`+"\n" {
 		t.Fatalf("%d %q", c, b)
 	}
 	if c, _ := do(t, srv, "PUT", "/api/projects/web", `{"name":"Web","description":"site"}`); c != 200 {

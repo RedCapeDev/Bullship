@@ -1,10 +1,13 @@
 <script lang="ts">
-  import { clearToken, listKeys, setToken } from '../api'
+  import { clearToken, listKeys, login, setToken } from '../api'
   import Spinner from '../Spinner.svelte'
   import LogIn from '@lucide/svelte/icons/log-in'
 
   let { onsuccess }: { onsuccess?: () => void } = $props()
   let token = $state('')
+  let email = $state('')
+  let password = $state('')
+  let mode = $state<'password' | 'token'>('password')
   let error = $state('')
   let busy = $state(false)
 
@@ -12,6 +15,17 @@
     ev.preventDefault()
     error = ''
     busy = true
+    if (mode === 'password') {
+      try {
+        await login(email.trim(), password)
+        onsuccess?.()
+      } catch (e) {
+        error = e instanceof Error ? e.message : 'Invalid credentials'
+      } finally {
+        busy = false
+      }
+      return
+    }
     setToken(token.trim())
     try {
       await listKeys()
@@ -33,21 +47,24 @@
     </div>
     <div class="intro">
       <h1>Sign in</h1>
-      <p>Use an admin token to manage flags, pipelines and releases.</p>
+        <p>Use a Bullship account or an admin token.</p>
     </div>
-    <div class="fields">
-      <label
-        >Admin token
-        <input
-          class="mono"
-          type="password"
-          placeholder="bs_admin_..."
-          bind:value={token}
-          required
-          autocomplete="current-password"
-        /></label
-      >
-    </div>
+      <div class="tabs">
+        <button type="button" aria-pressed={mode === 'password'} onclick={() => mode = 'password'}>Account</button>
+        <button type="button" aria-pressed={mode === 'token'} onclick={() => mode = 'token'}>Admin token</button>
+      </div>
+      {#if mode === 'password'}
+        <div class="fields">
+          <label>Email<input type="email" bind:value={email} required autocomplete="username" /></label>
+          <label>Password<input type="password" bind:value={password} required autocomplete="current-password" /></label>
+        </div>
+      {:else}
+        <div class="fields">
+          <label>Admin token
+            <input class="mono" type="password" placeholder="bs_admin_..." bind:value={token} required autocomplete="current-password" />
+          </label>
+        </div>
+      {/if}
     <div class="panel-foot">
       <span class="error" role="alert">{error}</span>
       <button class="primary" type="submit" disabled={busy} aria-busy={busy}>{#if busy}<Spinner />{/if}<LogIn size={16} />Sign in</button>

@@ -58,7 +58,7 @@ Each plan's precondition is that every earlier row has merged.
 | `authz.go`, `users.go`, `oidc.go`, `settings.go` | B4 | identity, sessions, OIDC, settings |
 | `rbac.go` | B5 | roles, groups, assignments, `Authorize` |
 | `segments.go` | M3 | segment store + handlers |
-| `audit.go` | M4 | events |
+| `internal/audit/audit.go`, `internal/store/audit.go` | M4 | shared audit events, transactional recording and queries |
 | `scheduler.go` | B6 | `Scheduler` |
 | `changerequests.go` | B7 | change requests |
 | `insights.go` | B8 | counters, client tracker, insights handlers |
@@ -266,13 +266,14 @@ UI: `pages/Segments.svelte`, `pages/Playground.svelte`, and `components/RuleEdit
 
 ### M4: produces
 ```go
-type Event struct { ID int64; At time.Time; ActorType, ActorID, ActorName, Type, Project, Env, Flag string; Data json.RawMessage }
-func recordEvent(ctx context.Context, tx *sql.Tx, e Event) error // fills At and actor from principalFrom(ctx); "system" if none
-type EventQuery struct { Limit int; Before int64 }
+type Event struct { ID int64; At time.Time; ActorType, ActorID, ActorName, Type, Project, Env, Flag, Target string; Data json.RawMessage }
+type EventQuery struct { Limit int; Before int64; Type, Target string }
 func (s *Store) Events(q EventQuery) ([]Event, error)
 // every Store / Auth / Authz write runs its SQL and recordEvent in one tx
 ```
-Route: `GET /api/events`. UI: `pages/AuditLog.svelte`.
+`internal/audit.WithTx` and `internal/audit.Record` write domain events in the mutation transaction. Request principals supply actor metadata through context; absent an actor, the event is `system`. Existing pipeline events remain in the shared table.
+
+Route: `GET /api/events` (requires `audit.read`; returns a bare JSON array). UI: `web/src/pages/Audit.svelte`.
 
 ### B6: produces
 ```go
@@ -412,7 +413,7 @@ Every plan's `## Contract deviations` section is the long form. This list is the
   - roles: `role.created|updated|deleted`
   - groups: `group.created|updated|deleted`
   - access: `access.updated`
-- Service-account tokens record `apikey.created`. Private `withTx` lives in `audit.go` until B7 moves the shared one to `Store.withTx`.
+- Service-account tokens record `apikey.created`. `internal/audit.WithTx` is the shared auth transaction helper; Store retains its existing writer transaction helper.
 
 **B6**
 - `Cancel` returns `ErrNotFound` for an unknown job and `ErrConflict` for a job that is not pending.

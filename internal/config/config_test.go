@@ -10,13 +10,22 @@ import (
 func TestConfigFromEnv(t *testing.T) {
 	t.Setenv("BULLSHIP_DB", "")
 	t.Setenv("BULLSHIP_ADDR", "")
-	if c, err := FromEnv(); err != nil || c.DBPath != "bullship.db" || c.Addr != ":8080" {
+	t.Setenv("BULLSHIP_OIDC_GROUPS_CLAIM", "")
+	if c, err := FromEnv(); err != nil || c.DBPath != "bullship.db" || c.Addr != ":8080" || c.OIDCGroupsClaim != "groups" {
 		t.Fatalf("defaults: %+v %v", c, err)
 	}
 	t.Setenv("BULLSHIP_DB", "/tmp/x.db")
 	t.Setenv("BULLSHIP_ADDR", ":9")
 	if c, err := FromEnv(); err != nil || c.DBPath != "/tmp/x.db" || c.Addr != ":9" {
 		t.Fatalf("env: %+v %v", c, err)
+	}
+}
+
+func TestConfigOIDCGroupsClaim(t *testing.T) {
+	t.Setenv("BULLSHIP_OIDC_GROUPS_CLAIM", "roles")
+	c, err := FromEnv()
+	if err != nil || c.OIDCGroupsClaim != "roles" {
+		t.Fatalf("OIDC groups claim: %+v %v", c, err)
 	}
 }
 

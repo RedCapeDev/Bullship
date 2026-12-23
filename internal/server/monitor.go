@@ -40,7 +40,7 @@ func (a *App) monitorPods(r *http.Request, ns string) ([]monitor.Pod, error) {
 }
 
 func (a *App) monitorRoutes(mux *http.ServeMux) {
-	admin := a.require()
+	admin := a.requireRootAdmin()
 	handle := func(pattern string, h func(w http.ResponseWriter, r *http.Request, ns string)) {
 		mux.Handle(pattern, admin(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			ns, err := a.monitorNamespace(r)

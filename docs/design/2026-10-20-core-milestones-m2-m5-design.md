@@ -49,6 +49,8 @@
 
 ## M3: Segments
 
+> **Status: IMPLEMENTED** (M3).
+
 **Goal.** Reusable targeting groups, plus rule editing in the UI.
 
 - A segment is `{key, name, description, project?, conditions[]}`. A segment with `project` set can be used only by flags in that project. Without it, the segment is global.
@@ -63,6 +65,8 @@
 
 ## M4: Audit log (basic)
 
+**Status: IMPLEMENTED.**
+
 **Goal.** Every change is recorded with who made it and when.
 
 - An event is `{id, at, actor_type, actor_id, actor_name, type, project, env, flag, data}`. `data` is the stored object after the change, or `null` for deletes.
@@ -75,12 +79,15 @@
   - projects: `project.created`, `project.updated`, `project.deleted`
   - segments: `segment.created`, `segment.updated`, `segment.deleted`
   - API keys: `apikey.created`, `apikey.revoked`
-- Later milestones add their own types with the same `<object>.<verb>` shape.
-- `GET /api/events?limit=50&before=<id>` (admin) returns newest first.
+- Identity and RBAC: `user.*`, `service_account.*`, `role.*`, `group.*`, `access.updated`, `setting.updated`
+- Pipeline events keep their existing fields in the same event table.
+- `GET /api/events?limit=50&before=<id>` requires `audit.read` and returns newest first.
 - UI: a new "Audit log" page under Admin.
 - Kept forever. Retention arrives in B6.
 
 ## M5: Percentage rollouts and A/B variants
+
+> **Status: IMPLEMENTED.**
 
 **Goal.** Release to a growing share of users, and split traffic between values.
 

@@ -24,7 +24,11 @@ type runRequest struct {
 
 func actor(r *http.Request) pipeline.Actor {
 	p, _ := auth.PrincipalFrom(r.Context())
-	return pipeline.Actor{ID: p.ID, Name: p.Name}
+	kind := p.Kind
+	if kind == "apikey" {
+		kind = "api_key"
+	}
+	return pipeline.Actor{Type: kind, ID: p.ID, Name: p.Name}
 }
 
 func queryInt(r *http.Request, name string) (int, error) {
@@ -40,7 +44,7 @@ func queryInt(r *http.Request, name string) (int, error) {
 }
 
 func (a *App) pipelineRoutes(mux *http.ServeMux) {
-	admin := a.require()
+	admin := a.requireRootAdmin()
 	handle := func(pattern string, h http.HandlerFunc) { mux.Handle(pattern, admin(h)) }
 	empty := struct{}{}
 
@@ -142,16 +146,6 @@ func (a *App) pipelineRoutes(mux *http.ServeMux) {
 	handle("GET /api/releases", func(w http.ResponseWriter, r *http.Request) {
 		rels, err := a.pipes.Releases(r.Context())
 		reply(w, map[string]any{"envs": a.store.Envs(), "releases": rels}, err)
-	})
-	handle("GET /api/events", func(w http.ResponseWriter, r *http.Request) {
-		limit, err := queryInt(r, "limit")
-		if err != nil {
-			reply(w, nil, err)
-			return
-		}
-		q := r.URL.Query()
-		evs, err := a.pipes.Events(r.Context(), q.Get("type"), q.Get("target"), limit)
-		reply(w, evs, err)
 	})
 }
 

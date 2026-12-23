@@ -16,6 +16,10 @@ func (a *App) envRoutes(mux *http.ServeMux) {
 		reply(w, a.store.Envs(), nil)
 	})))
 	mux.Handle("PUT /api/environments/{env}", admin(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := a.authorize(r, auth.PermEnvManage, "", ""); err != nil {
+			reply(w, nil, err)
+			return
+		}
 		var body struct {
 			Name string `json:"name"`
 		}
@@ -34,6 +38,10 @@ func (a *App) envRoutes(mux *http.ServeMux) {
 		reply(w, e, nil)
 	})))
 	mux.Handle("DELETE /api/environments/{env}", admin(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := a.authorize(r, auth.PermEnvManage, "", ""); err != nil {
+			reply(w, nil, err)
+			return
+		}
 		env := r.PathValue("env")
 		err := a.store.DeleteEnv(r.Context(), env)
 		if err == nil {
@@ -45,6 +53,12 @@ func (a *App) envRoutes(mux *http.ServeMux) {
 	})))
 	mux.Handle("PUT /api/environments/{env}/flags/{key}", admin(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		env, key := r.PathValue("env"), r.PathValue("key")
+		if project, exists := a.store.FlagProject(key); exists {
+			if err := a.authorize(r, auth.PermStateWrite, project, env); err != nil {
+				reply(w, nil, err)
+				return
+			}
+		}
 		var st *store.State
 		if err := decode(w, r, &st); err != nil {
 			reply(w, nil, err)

@@ -1,10 +1,38 @@
-export type Rule = { conditions: { attr: string; op: string; value: unknown }[]; value: unknown }
+export type Condition = { attr: string; op: string; value: unknown }
+export type Rollout = { percent: number; stickiness?: string }
+export type Variant = { value: unknown; weight: number }
+export type Rule = { conditions: Condition[]; segments?: string[]; value: unknown; rollout?: Rollout; variants?: Variant[] }
 export type State = { enabled: boolean; default: unknown; rules: Rule[] }
 export type FlagView = { key: string; description: string; project: string; environments: Record<string, State> }
-export type Project = { key: string; name: string; description: string }
+export type Project = { key: string; name: string; description: string; visibility: 'open' | 'protected' | 'private' }
 export type Env = { key: string; name: string }
+export type Segment = { key: string; name: string; description: string; project: string; conditions: Condition[] }
+export type SegmentUse = { flag: string; env: string; rule: number }
 
 export type KeyType = 'admin' | 'server' | 'client'
+export type Permission =
+  | 'flag.create'
+  | 'flag.update'
+  | 'flag.delete'
+  | 'state.write'
+  | 'project.manage'
+  | 'env.manage'
+  | 'segment.manage'
+  | 'apikey.manage'
+  | 'user.manage'
+  | 'changerequest.approve'
+  | 'audit.read'
+export type Grant = { perm: Permission; envs?: string[] }
+export type Role = { key: string; name: string; type: 'root' | 'project'; grants: Grant[]; builtin?: boolean }
+export type Group = { key: string; name: string; oidc_claim_value: string; members: number[] }
+export type Assignment = {
+  project: string
+  principal_type: 'user' | 'group' | 'service_account'
+  principal_id: string
+  role: string
+}
+export type User = { id: number; email: string; name: string; root_role: string; disabled: boolean }
+export type ServiceAccount = { id: number; name: string; root_role: string }
 
 export type Graph = { nodes: GNode[]; edges: GEdge[] }
 export type GNode = { id: string; type: string; label: string; params: Record<string, unknown>; position: { x: number; y: number } }
@@ -59,7 +87,19 @@ export type Run = {
   steps?: Step[]
 }
 export type Release = { pipeline_id: string; env: string; version: string; run_id: string; at: string }
-export type AuditEvent = { id: number; at: string; actor_id: string; actor_name: string; type: string; target: string; data: unknown }
+export type AuditEvent = {
+  id: number
+  at: string
+  actor_type: string
+  actor_id: string
+  actor_name: string
+  type: string
+  project: string
+  env: string
+  flag: string
+  target: string
+  data: unknown
+}
 export type RunRequest = { version?: number; params: Record<string, string> }
 
 export type MonitorStatus = { prometheus: boolean; kube: boolean; namespaces: string[] }
@@ -218,12 +258,49 @@ export const deleteEnv = async (key: string) => {
 export const putState = (env: string, flag: string, st: State) =>
   call<State>('PUT', `/api/environments/${encodeURIComponent(env)}/flags/${encodeURIComponent(flag)}`, st)
 
+export const evaluateFlag = (env: string, flag: string, ctx: unknown) =>
+  call<{ key: string; value: unknown; reason: string }>(
+    'POST',
+    `/api/environments/${encodeURIComponent(env)}/evaluate/${encodeURIComponent(flag)}`,
+    ctx,
+  )
+
 export const listProjects = () => call<Project[]>('GET', '/api/projects')
 export const putProject = (p: Project) =>
-  call<Project>('PUT', `/api/projects/${encodeURIComponent(p.key)}`, { name: p.name, description: p.description })
+  call<Project>('PUT', `/api/projects/${encodeURIComponent(p.key)}`, {
+    name: p.name,
+    description: p.description,
+    visibility: p.visibility,
+  })
 export const deleteProject = async (key: string) => {
   await call('DELETE', `/api/projects/${encodeURIComponent(key)}`)
 }
+
+export const listSegments = () => call<Segment[]>('GET', '/api/segments')
+export const putSegment = (segment: Segment) =>
+  call<Segment>('PUT', `/api/segments/${encodeURIComponent(segment.key)}`, segment)
+export const deleteSegment = async (key: string) => {
+  await call('DELETE', `/api/segments/${encodeURIComponent(key)}`)
+}
+export const segmentUsage = (key: string) =>
+  call<SegmentUse[]>('GET', `/api/segments/${encodeURIComponent(key)}/usage`)
+
+export const getRoles = () => call<Role[]>('GET', '/api/roles')
+export const putRole = (role: Role) => call<Role>('PUT', `/api/roles/${encodeURIComponent(role.key)}`, role)
+export const deleteRole = async (key: string) => {
+  await call('DELETE', `/api/roles/${encodeURIComponent(key)}`)
+}
+export const getGroups = () => call<Group[]>('GET', '/api/groups')
+export const putGroup = (group: Group) => call<Group>('PUT', `/api/groups/${encodeURIComponent(group.key)}`, group)
+export const deleteGroup = async (key: string) => {
+  await call('DELETE', `/api/groups/${encodeURIComponent(key)}`)
+}
+export const getAccess = (project: string) =>
+  call<Assignment[]>('GET', `/api/projects/${encodeURIComponent(project)}/access`)
+export const putAccess = (project: string, assignments: Assignment[]) =>
+  call<Assignment[]>('PUT', `/api/projects/${encodeURIComponent(project)}/access`, assignments)
+export const listUsers = () => call<User[]>('GET', '/api/users')
+export const listServiceAccounts = () => call<ServiceAccount[]>('GET', '/api/service-accounts')
 
 export const listKeys = () => call<ApiKey[]>('GET', '/api/api-keys')
 export const createKey = (b: { name: string; type: KeyType; env?: string; projects?: string[] }) =>
@@ -231,6 +308,11 @@ export const createKey = (b: { name: string; type: KeyType; env?: string; projec
 export const revokeKey = async (id: string) => {
   await call('DELETE', `/api/api-keys/${encodeURIComponent(id)}`)
 }
+
+export const login = (email: string, password: string) =>
+  call<{ id: number; email: string; name: string; root_role: string }>('POST', '/api/auth/login', { email, password })
+export const logout = () => call<{ ok: boolean }>('POST', '/api/auth/logout')
+export const me = () => call<{ id: string; name: string; root_role: string }>('GET', '/api/auth/me')
 
 const pid = (id: string) => `/api/pipelines/${encodeURIComponent(id)}`
 const rid = (id: string) => `/api/runs/${encodeURIComponent(id)}`
@@ -264,7 +346,7 @@ export const stepLog = async (run: string, node: string) =>
   (await call<{ log: string }>('GET', `${rid(run)}/steps/${encodeURIComponent(node)}/log`)).log
 
 export const listReleases = () => call<{ envs: Env[]; releases: Release[] }>('GET', '/api/releases')
-export const listEvents = (q: { type?: string; target?: string; limit?: number } = {}) =>
+export const listEvents = (q: { type?: string; target?: string; limit?: number; before?: number } = {}) =>
   call<AuditEvent[]>('GET', `/api/events${qs(q)}`)
 
 export const monitorStatus = (signal?: AbortSignal) => call<MonitorStatus>('GET', '/api/monitor/status', undefined, signal)

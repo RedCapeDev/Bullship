@@ -4,7 +4,21 @@
   import Skeleton from '../Skeleton.svelte'
   import { fadeOut, pop } from '../motion'
 
-  const types = ['pipeline.created', 'pipeline.saved', 'pipeline.deleted', 'run.started', 'run.finished', 'run.cancelled', 'step.approved', 'step.rejected', 'release.promoted', 'flag.set_by_pipeline', 'http.POST', 'http.PUT', 'http.PATCH', 'http.DELETE']
+  const types = [
+    'flag.created', 'flag.updated', 'flag.deleted', 'state.updated',
+    'env.created', 'env.updated', 'env.deleted',
+    'project.created', 'project.updated', 'project.deleted',
+    'segment.created', 'segment.updated', 'segment.deleted',
+    'setting.updated', 'apikey.created', 'apikey.revoked',
+    'user.created', 'user.updated', 'user.deleted',
+    'service_account.created', 'service_account.deleted',
+    'role.created', 'role.updated', 'role.deleted',
+    'group.created', 'group.updated', 'group.deleted', 'access.updated',
+    'pipeline.created', 'pipeline.saved', 'pipeline.deleted', 'run.started', 'run.finished',
+    'run.cancelled', 'step.approved', 'step.rejected', 'release.promoted', 'flag.set_by_pipeline',
+    'http.POST', 'http.PUT', 'http.PATCH', 'http.DELETE',
+  ]
+  const pageSize = 50
 
   type Saved = { before?: { nodes?: { id: string; label?: string; type?: string; params?: unknown }[] }; after?: { nodes?: { id: string; label?: string; type?: string; params?: unknown }[] } }
 
@@ -12,6 +26,8 @@
   let type = $state('')
   let shown = $state<number | null>(null)
   let loading = $state(true)
+  let loadingMore = $state(false)
+  let hasMore = $state(false)
 
   function diff(data: unknown) {
     const d = data as Saved
@@ -29,13 +45,37 @@
     const t = type
     shown = null
     loading = true
-    listEvents({ type: t || undefined, limit: 100 })
+    loadingMore = false
+    hasMore = false
+    events = []
+    listEvents({ type: t || undefined, limit: pageSize })
       .then(
-        (e) => t === type && (events = e),
-        (e) => notify(errMsg(e), 'err'),
+        (e) => {
+          if (t !== type) return
+          events = e
+          hasMore = e.length === pageSize
+        },
+        (e) => t === type && notify(errMsg(e), 'err'),
       )
       .finally(() => t === type && (loading = false))
   })
+
+  async function loadMore() {
+    const t = type
+    const before = events.at(-1)?.id
+    if (before === undefined || loadingMore) return
+    loadingMore = true
+    try {
+      const page = await listEvents({ type: t || undefined, limit: pageSize, before })
+      if (t !== type) return
+      events = [...events, ...page]
+      hasMore = page.length === pageSize
+    } catch (e) {
+      if (t === type) notify(errMsg(e), 'err')
+    } finally {
+      if (t === type) loadingMore = false
+    }
+  }
 </script>
 
 <div class="page">
@@ -59,7 +99,7 @@
       {#each events as e (e.id)}
         <div class="tr">
           <span class="dim">{new Date(e.at).toLocaleString()}</span>
-          <span>{e.actor_name}</span>
+          <span>{e.actor_name}<small class="dim">{e.actor_type}</small></span>
           <span class="mono dim">{e.type}</span>
           <button class="link mono" type="button" aria-expanded={shown === e.id} onclick={() => (shown = shown === e.id ? null : e.id)}>{e.target}</button>
         </div>
@@ -81,9 +121,17 @@
       {/if}
     </div>
   </div>
+  {#if hasMore && !loading}
+    <button class="secondary" type="button" disabled={loadingMore} onclick={loadMore}>
+      {loadingMore ? 'Loading…' : 'Load more'}
+    </button>
+  {/if}
 </div>
 
 <style>
+  .tr span small {
+    display: block;
+  }
   .detail {
     padding: 10px 18px;
     background: var(--panel);

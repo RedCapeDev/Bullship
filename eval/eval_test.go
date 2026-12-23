@@ -56,3 +56,57 @@ func TestEqualityOnArraysAndObjects(t *testing.T) {
 		}
 	}
 }
+
+func segCfg(rule Rule) *Config {
+	return &Config{
+		Segments: map[string]Segment{
+			"beta": {Key: "beta", Conditions: []Condition{{Attr: "plan", Op: "eq", Value: "pro"}}},
+			"eu":   {Key: "eu", Conditions: []Condition{{Attr: "country", Op: "in", Value: []any{"PL", "DE"}}}},
+		},
+		Flags: map[string]Flag{"f": {Key: "f", Enabled: true, Default: json.RawMessage("false"), Rules: []Rule{rule}}},
+	}
+}
+
+func TestRuleSegmentsAreANDedWithOwnConditions(t *testing.T) {
+	rule := Rule{
+		Conditions: []Condition{{Attr: "id", Op: "neq", Value: "banned"}},
+		Segments:   []string{"beta", "eu"},
+		Value:      json.RawMessage("true"),
+	}
+	cases := []struct {
+		name string
+		ctx  map[string]any
+		want string
+		why  string
+	}{
+		{"all match", map[string]any{"id": "u1", "plan": "pro", "country": "PL"}, "true", "rule:0"},
+		{"one segment fails", map[string]any{"id": "u1", "plan": "free", "country": "PL"}, "false", "default"},
+		{"other segment fails", map[string]any{"id": "u1", "plan": "pro", "country": "US"}, "false", "default"},
+		{"own condition fails", map[string]any{"id": "banned", "plan": "pro", "country": "PL"}, "false", "default"},
+	}
+	for _, c := range cases {
+		v, why, ok := segCfg(rule).Evaluate("f", c.ctx)
+		if !ok || string(v) != c.want || why != c.why {
+			t.Errorf("%s: got %s %q %v, want %s %q", c.name, v, why, ok, c.want, c.why)
+		}
+	}
+}
+
+func TestUnknownSegmentFailsClosed(t *testing.T) {
+	rule := Rule{Segments: []string{"gone"}, Value: json.RawMessage("true")}
+	v, why, _ := segCfg(rule).Evaluate("f", map[string]any{"plan": "pro"})
+	if string(v) != "false" || why != "default" {
+		t.Fatalf("got %s %q, want false default", v, why)
+	}
+}
+
+func TestConfigJSONCarriesSegments(t *testing.T) {
+	b, _ := json.Marshal(segCfg(Rule{Segments: []string{"beta"}, Value: json.RawMessage("true")}))
+	var back Config
+	if err := json.Unmarshal(b, &back); err != nil {
+		t.Fatal(err)
+	}
+	if len(back.Segments["beta"].Conditions) != 1 || back.Flags["f"].Rules[0].Segments[0] != "beta" {
+		t.Fatalf("round trip lost segments: %s", b)
+	}
+}

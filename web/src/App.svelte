@@ -2,7 +2,7 @@
   import { onMount, tick } from 'svelte'
   import { fly } from 'svelte/transition'
   import { quintOut } from 'svelte/easing'
-  import { clearToken, getToken, onUnauthorized } from './api'
+  import { clearToken, getToken, logout, me, onUnauthorized } from './api'
   import type { Component } from 'svelte'
   import { db, go, refresh, toast, ui, type Page } from './store.svelte'
   import LayoutDashboard from '@lucide/svelte/icons/layout-dashboard'
@@ -14,15 +14,19 @@
   import Rocket from '@lucide/svelte/icons/rocket'
   import ScrollText from '@lucide/svelte/icons/scroll-text'
   import KeyRound from '@lucide/svelte/icons/key-round'
+  import UsersRound from '@lucide/svelte/icons/users-round'
   import LogOut from '@lucide/svelte/icons/log-out'
   import CircleCheck from '@lucide/svelte/icons/circle-check'
   import CircleMinus from '@lucide/svelte/icons/circle-minus'
   import CircleX from '@lucide/svelte/icons/circle-x'
   import RefreshCw from '@lucide/svelte/icons/refresh-cw'
   import Flags from './pages/Flags.svelte'
+  import Segments from './pages/Segments.svelte'
+  import Playground from './pages/Playground.svelte'
   import Environments from './pages/Environments.svelte'
   import Projects from './pages/Projects.svelte'
   import ApiKeys from './pages/ApiKeys.svelte'
+  import Roles from './pages/Roles.svelte'
   import Login from './pages/Login.svelte'
   import Pipelines from './pages/Pipelines.svelte'
   import Runs from './pages/Runs.svelte'
@@ -43,6 +47,8 @@
       title: 'Feature flags',
       items: [
         { id: 'flags', label: 'Flags', icon: Flag, count: () => db.flags.length },
+        { id: 'segments', label: 'Segments', icon: Layers, count: () => db.segments.length },
+        { id: 'playground', label: 'Playground', icon: CirclePlay },
         { id: 'projects', label: 'Projects', icon: FolderKanban, count: () => db.projects.length },
         { id: 'environments', label: 'Environments', icon: Layers, count: () => db.envs.length },
       ],
@@ -56,11 +62,18 @@
         { id: 'audit', label: 'Audit', icon: ScrollText },
       ],
     },
-    { title: 'Admin', items: [{ id: 'apikeys', label: 'API keys', icon: KeyRound, count: () => db.keys.length }] },
+    {
+      title: 'Admin',
+      items: [
+        { id: 'apikeys', label: 'API keys', icon: KeyRound, count: () => db.keys.length },
+        { id: 'roles', label: 'Roles & groups', icon: UsersRound },
+      ],
+    },
   ]
 
   onMount(() => {
-    authed = !!getToken()
+    if (getToken()) authed = true
+    else me().then(() => authed = true).catch(() => authed = false)
     return onUnauthorized(() => (authed = false))
   })
 
@@ -84,6 +97,7 @@
 
   function signOut() {
     clearToken()
+    logout().catch(() => {})
     authed = false
   }
 </script>
@@ -132,6 +146,10 @@
       <div in:rise>
       {#if ui.page === 'flags'}
         <Flags />
+      {:else if ui.page === 'segments'}
+        <Segments />
+      {:else if ui.page === 'playground'}
+        <Playground />
       {:else if ui.page === 'projects'}
         <Projects />
       {:else if ui.page === 'environments'}
@@ -160,6 +178,8 @@
         {/await}
       {:else if ui.page === 'apikeys'}
         <ApiKeys />
+      {:else if ui.page === 'roles'}
+        <Roles />
       {/if}
       </div>
       {/key}

@@ -80,6 +80,26 @@ func TestStateSurvivesReopen(t *testing.T) {
 	}
 }
 
+func TestInvalidRolloutRejected(t *testing.T) {
+	st, _ := testStore(t)
+	mustNil(t, st.PutFlag(bg, FlagDef{Key: "f"}))
+	bad := State{
+		Enabled: true,
+		Default: json.RawMessage(`false`),
+		Rules: []eval.Rule{{
+			Value:   json.RawMessage(`true`),
+			Rollout: &eval.Rollout{Percent: 12.345},
+		}},
+	}
+	if err := st.PutState(bg, "production", "f", bad); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("invalid rollout = %v, want ErrInvalid", err)
+	}
+	stored, ok := st.StateOf("production", "f")
+	if ok && len(stored.Rules) != 0 {
+		t.Fatalf("invalid state changed store: %+v", stored)
+	}
+}
+
 func TestPutStateDefaults(t *testing.T) {
 	st, _ := testStore(t)
 	mustNil(t, st.PutFlag(bg, FlagDef{Key: "f"}))
