@@ -435,7 +435,11 @@ func TestCRScheduleAndRun(t *testing.T) {
 	}
 	waitForCR(t, 5*time.Second, func() bool {
 		got, err := a.store.GetChangeRequest(cr.ID)
-		return err == nil && got.State == "applied"
+		if err != nil || got.State != "applied" {
+			return false
+		}
+		state := stateOf(t, a, "production", "f")
+		return state.Enabled && state.Version == 1
 	})
 	if state := stateOf(t, a, "production", "f"); !state.Enabled || state.Version != 1 {
 		t.Fatalf("scheduled state: %+v", state)
