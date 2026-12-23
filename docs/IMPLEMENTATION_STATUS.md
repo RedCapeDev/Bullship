@@ -17,7 +17,7 @@ This file tracks the product roadmap in build order. Update it after each milest
 | 2 | M5 Rollouts and variants | implemented | Percentage rollouts and A/B variants |
 | 3 | B4 Identity and OIDC | implemented | Users, OIDC, service accounts and login history |
 | 4 | B5 RBAC | implemented | Roles, groups, private projects and authorization |
-| 5 | M4 and B6 Audit/timeline | M4 implemented; B6 next | B6 retention, timeline and export remain |
+| 5 | M4 and B6 Audit/timeline | implemented | Before-state audit, trusted request metadata, filters, cursor paging, NDJSON export, retention, shared scheduler, per-flag timeline and JSON diff |
 | 6 | B7 Change requests | pending | Approvals and scheduled changes |
 | 7 | B8 Analytics | pending | Evaluation counts, stale flags and connected clients |
 | 8 | B9 and B10 Automation/release templates | pending | Signals, actions and safeguarded release progression |

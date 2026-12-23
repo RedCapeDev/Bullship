@@ -10,7 +10,7 @@ import (
 // once released; PRAGMA user_version records how many have run.
 type migration func(tx *sql.Tx) error
 
-var migrations = []migration{migration0, migration1, migration2, migration3, migration4, migration5, migration6, migration7}
+var migrations = []migration{migration0, migration1, migration2, migration3, migration4, migration5, migration6, migration7, migration8, migration9}
 
 func migrate(db *sql.DB) error { return runMigrations(db, migrations) }
 
@@ -275,6 +275,31 @@ ALTER TABLE events ADD COLUMN flag TEXT NOT NULL DEFAULT '';
 CREATE INDEX events_project_at ON events(project, at);
 CREATE INDEX events_env_at ON events(env, at);
 CREATE INDEX events_flag_at ON events(flag, at);`)
+	return err
+}
+
+func migration8(tx *sql.Tx) error {
+	_, err := tx.Exec(`
+CREATE TABLE jobs (
+	id      INTEGER PRIMARY KEY AUTOINCREMENT,
+	kind    TEXT NOT NULL,
+	ref     TEXT NOT NULL,
+	due_at  INTEGER NOT NULL,
+	state   TEXT NOT NULL DEFAULT 'pending' CHECK(state IN ('pending','done','failed','cancelled')),
+	error   TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX jobs_due ON jobs(state, due_at);`)
+	return err
+}
+
+func migration9(tx *sql.Tx) error {
+	_, err := tx.Exec(`
+ALTER TABLE events ADD COLUMN before_state TEXT;
+ALTER TABLE events ADD COLUMN ip TEXT NOT NULL DEFAULT '';
+ALTER TABLE events ADD COLUMN user_agent TEXT NOT NULL DEFAULT '';
+CREATE INDEX events_flag_id ON events(flag, id);
+CREATE INDEX events_project_id ON events(project, id);
+CREATE INDEX events_env_id ON events(env, id);`)
 	return err
 }
 

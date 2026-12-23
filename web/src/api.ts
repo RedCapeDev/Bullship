@@ -93,11 +93,14 @@ export type AuditEvent = {
   actor_type: string
   actor_id: string
   actor_name: string
+  ip: string
+  user_agent: string
   type: string
   project: string
   env: string
   flag: string
   target: string
+  before: unknown
   data: unknown
 }
 export type RunRequest = { version?: number; params: Record<string, string> }
@@ -346,8 +349,23 @@ export const stepLog = async (run: string, node: string) =>
   (await call<{ log: string }>('GET', `${rid(run)}/steps/${encodeURIComponent(node)}/log`)).log
 
 export const listReleases = () => call<{ envs: Env[]; releases: Release[] }>('GET', '/api/releases')
-export const listEvents = (q: { type?: string; target?: string; limit?: number; before?: number } = {}) =>
+export type AuditQuery = {
+  type?: string
+  target?: string
+  project?: string
+  env?: string
+  flag?: string
+  actor?: string
+  from?: string
+  to?: string
+  limit?: number
+  cursor?: number
+  before?: number
+}
+export const listEvents = (q: AuditQuery = {}) =>
   call<AuditEvent[]>('GET', `/api/events${qs(q)}`)
+export const exportEvents = async (q: AuditQuery = {}) =>
+  (await send('GET', `/api/events/export${qs(q)}`)).blob()
 
 export const monitorStatus = (signal?: AbortSignal) => call<MonitorStatus>('GET', '/api/monitor/status', undefined, signal)
 export const monitorPods = (namespace: string, signal?: AbortSignal) =>

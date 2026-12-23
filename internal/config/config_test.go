@@ -1,6 +1,7 @@
 package config
 
 import (
+	"net/netip"
 	"os"
 	"path/filepath"
 	"slices"
@@ -125,6 +126,22 @@ func TestConfigMonitor(t *testing.T) {
 		if _, err := FromEnv(); err == nil {
 			t.Fatalf("accepted %q", u)
 		}
+	}
+}
+
+func TestConfigTrustedProxies(t *testing.T) {
+	t.Setenv("BULLSHIP_TRUSTED_PROXIES", "10.0.0.0/8, 2001:db8::/32")
+	c, err := FromEnv()
+	if err != nil || len(c.TrustedProxies) != 2 || !c.TrustedProxies[0].Contains(netip.MustParseAddr("10.1.2.3")) {
+		t.Fatalf("trusted proxies: %+v %v", c.TrustedProxies, err)
+	}
+	t.Setenv("BULLSHIP_TRUSTED_PROXIES", "10.0.0.1")
+	if c, err := FromEnv(); err != nil || len(c.TrustedProxies) != 1 {
+		t.Fatalf("bare proxy address: %+v %v", c.TrustedProxies, err)
+	}
+	t.Setenv("BULLSHIP_TRUSTED_PROXIES", "10.0.0.0/33")
+	if _, err := FromEnv(); err == nil {
+		t.Fatal("accepted an invalid CIDR mask")
 	}
 }
 

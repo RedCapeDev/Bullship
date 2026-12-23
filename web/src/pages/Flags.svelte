@@ -9,6 +9,7 @@
   import { flip } from 'svelte/animate'
   import { DUR, fadeIn, fadeOut, ms, pop } from '../motion'
   import RuleEditor from '../pipelines/RuleEditor.svelte'
+  import Timeline from '../components/Timeline.svelte'
 
   let q = $state('')
   let creating = $state(false)
@@ -18,6 +19,7 @@
   let pending: { flag: FlagView; env: Env; on: boolean } | null = $state(null)
   let dialog: HTMLDialogElement | undefined = $state()
   let detail = $state<FlagView | null>(null)
+  let showTimeline = $state(false)
   let detailEnv = $state('')
   let detailState = $state<State | null>(null)
   let detailError = $state('')
@@ -71,6 +73,7 @@
 
   function openDetail(flag: FlagView) {
     detail = flag
+    showTimeline = false
     detailEnv = db.envs[0]?.key ?? ''
     selectDetailEnv(detailEnv)
   }
@@ -219,7 +222,13 @@
       }} /></label>
       <RuleEditor bind:rules={detailState.rules} segments={db.segments} project={detail.project} />
       {#if detailError}<p class="error" role="alert">{detailError}</p>{/if}
-      <div class="panel-foot"><button class="primary" type="button" onclick={saveDetail}>Save rules</button></div>
+      <div class="panel-foot">
+        <button class="secondary" type="button" aria-expanded={showTimeline} onclick={() => showTimeline = !showTimeline}>
+          {showTimeline ? 'Hide timeline' : 'View timeline'}
+        </button>
+        <button class="primary" type="button" onclick={saveDetail}>Save rules</button>
+      </div>
+      {#if showTimeline && detail}<Timeline flag={detail.key} />{/if}
     </section>
   {/if}
 </div>

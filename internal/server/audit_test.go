@@ -3,12 +3,17 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
+	"net/netip"
+	"net/url"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/bullship-industries/bullship/internal/auth"
+	"github.com/bullship-industries/bullship/internal/config"
 	"github.com/bullship-industries/bullship/internal/store"
 )
 
@@ -237,6 +242,102 @@ func TestAuditAuthzEventsAndAtomicity(t *testing.T) {
 	var count int
 	if err := app.db.QueryRow(`SELECT count(*) FROM users WHERE email='rollback@example.com'`).Scan(&count); err != nil || count != 0 {
 		t.Fatalf("user persisted after audit failure: count=%d, err=%v", count, err)
+	}
+}
+
+func TestAuditTimelineFiltersRequestMetadataAndExportsNDJSON(t *testing.T) {
+	_, srv := newTestApp(t, func(c *config.Config) {
+		c.TrustedProxies = []netip.Prefix{netip.MustParsePrefix("127.0.0.0/8")}
+	})
+	put(t, srv, "/api/flags/timeline-flag", `{"description":"timeline"}`)
+	start := time.Now().UTC().Add(-time.Minute).Format(time.RFC3339Nano)
+	req, err := http.NewRequest(http.MethodPut, srv.URL+"/api/environments/production/flags/timeline-flag", strings.NewReader(`{"enabled":true,"default":true,"rules":[]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+testAdminToken)
+	req.Header.Set("X-Forwarded-For", "198.51.100.42")
+	req.Header.Set("User-Agent", "audit-test-agent")
+	res, err := srv.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	io.Copy(io.Discard, res.Body)
+	res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("put state: %d", res.StatusCode)
+	}
+	put(t, srv, "/api/environments/production/flags/timeline-flag", `{"enabled":false,"default":false,"rules":[]}`)
+	end := time.Now().UTC().Add(time.Minute).Format(time.RFC3339Nano)
+
+	q := url.Values{
+		"flag":    {"timeline-flag"},
+		"env":     {"production"},
+		"project": {"default"},
+		"actor":   {"env-token"},
+		"from":    {start},
+		"to":      {end},
+	}
+	code, body := do(t, srv, http.MethodGet, "/api/events?"+q.Encode(), "")
+	if code != http.StatusOK {
+		t.Fatalf("filtered events: %d %s", code, body)
+	}
+	var events []store.Event
+	if err := json.Unmarshal([]byte(body), &events); err != nil {
+		t.Fatal(err)
+	}
+	if len(events) != 2 || string(events[0].Before) != `{"enabled":true,"default":true,"rules":[]}` {
+		t.Fatalf("filtered timeline = %+v", events)
+	}
+	if events[1].IP != "198.51.100.42" || events[1].UserAgent != "audit-test-agent" {
+		t.Fatalf("request metadata = %q %q", events[1].IP, events[1].UserAgent)
+	}
+	exportReq, err := http.NewRequest(http.MethodGet, srv.URL+"/api/events/export?flag=timeline-flag", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	exportReq.Header.Set("Authorization", "Bearer "+testAdminToken)
+	export, err := srv.Client().Do(exportReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	exportBody, err := io.ReadAll(export.Body)
+	export.Body.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if export.StatusCode != http.StatusOK || export.Header.Get("Content-Type") != "application/x-ndjson" ||
+		!strings.Contains(string(exportBody), `"before"`) || !strings.Contains(string(exportBody), `"data"`) {
+		t.Fatalf("event export: %d %s", export.StatusCode, exportBody)
+	}
+}
+
+func TestClientIPTrustsOnlyConfiguredProxyChain(t *testing.T) {
+	trusted := []netip.Prefix{netip.MustParsePrefix("10.0.0.0/8")}
+	for _, tc := range []struct {
+		name, remote, forwarded, want string
+		trusted                       []netip.Prefix
+	}{
+		{name: "ignore untrusted forwarded header", remote: "192.0.2.5:1234", forwarded: "198.51.100.7", want: "192.0.2.5"},
+		{name: "rightmost untrusted hop beats spoofed left entry", remote: "10.1.2.3:1234", forwarded: "9.9.9.9, 198.51.100.7, 10.2.3.4", want: "198.51.100.7", trusted: trusted},
+		{name: "multiple header lines", remote: "10.1.2.3:1234", forwarded: "198.51.100.7", want: "198.51.100.7", trusted: trusted},
+		{name: "malformed forwarded header falls back", remote: "10.1.2.3:1234", forwarded: "not-an-ip", want: "10.1.2.3", trusted: trusted},
+		{name: "all hops trusted gives leftmost", remote: "10.1.2.3:1234", forwarded: "10.0.0.9, 10.0.0.5", want: "10.0.0.9", trusted: trusted},
+		{name: "ipv6 peer", remote: "[2001:db8::1]:80", want: "2001:db8::1"},
+		{name: "mapped ipv4 peer", remote: "[::ffff:10.1.2.3]:1234", forwarded: "198.51.100.7", want: "198.51.100.7", trusted: trusted},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := &http.Request{RemoteAddr: tc.remote, Header: make(http.Header)}
+			if tc.name == "multiple header lines" {
+				r.Header.Add("X-Forwarded-For", "9.9.9.9")
+				r.Header.Add("X-Forwarded-For", "198.51.100.7")
+			} else if tc.forwarded != "" {
+				r.Header.Set("X-Forwarded-For", tc.forwarded)
+			}
+			if got := clientIP(r, tc.trusted); got != tc.want {
+				t.Fatalf("clientIP = %q, want %q", got, tc.want)
+			}
+		})
 	}
 }
 

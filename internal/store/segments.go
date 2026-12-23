@@ -98,6 +98,23 @@ func (s *Store) PutSegment(ctx context.Context, d SegmentDef) error {
 		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM segments WHERE key=?`, d.Key).Scan(&count); err != nil {
 			return err
 		}
+		var before json.RawMessage
+		if count > 0 {
+			var old SegmentDef
+			var oldConditions string
+			if err := tx.QueryRowContext(ctx, `SELECT key,name,description,project,conditions FROM segments WHERE key=?`, d.Key).
+				Scan(&old.Key, &old.Name, &old.Description, &old.Project, &oldConditions); err != nil {
+				return err
+			}
+			if err := json.Unmarshal([]byte(oldConditions), &old.Conditions); err != nil {
+				return err
+			}
+			encoded, err := json.Marshal(old)
+			if err != nil {
+				return err
+			}
+			before = encoded
+		}
 		_, err := tx.ExecContext(ctx, `INSERT INTO segments(key,name,description,project,conditions) VALUES(?,?,?,?,?)
 			ON CONFLICT(key) DO UPDATE SET name=excluded.name, description=excluded.description, project=excluded.project, conditions=excluded.conditions`,
 			d.Key, d.Name, d.Description, d.Project, string(conditions))
@@ -112,7 +129,7 @@ func (s *Store) PutSegment(ctx context.Context, d SegmentDef) error {
 		if count == 0 {
 			typ = "segment.created"
 		}
-		return recordEvent(ctx, tx, Event{Type: typ, Project: d.Project, Target: d.Key, Data: data})
+		return recordEvent(ctx, tx, Event{Type: typ, Project: d.Project, Target: d.Key, Before: before, Data: data})
 	})
 	if err != nil {
 		return err
@@ -139,10 +156,23 @@ func (s *Store) DeleteSegment(ctx context.Context, key string) error {
 		return fmt.Errorf("%w: segment %s used by %s@%s#%d", ErrConflict, key, u.Flag, u.Env, u.Rule)
 	}
 	err := s.tx(ctx, func(tx *sql.Tx) error {
+		var before SegmentDef
+		var conditions string
+		if err := tx.QueryRowContext(ctx, `SELECT key,name,description,project,conditions FROM segments WHERE key=?`, key).
+			Scan(&before.Key, &before.Name, &before.Description, &before.Project, &conditions); err != nil {
+			return err
+		}
+		if err := json.Unmarshal([]byte(conditions), &before.Conditions); err != nil {
+			return err
+		}
+		beforeJSON, err := json.Marshal(before)
+		if err != nil {
+			return err
+		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM segments WHERE key=?`, key); err != nil {
 			return err
 		}
-		return recordEvent(ctx, tx, Event{Type: "segment.deleted", Project: s.segments[key].Project, Target: key})
+		return recordEvent(ctx, tx, Event{Type: "segment.deleted", Project: s.segments[key].Project, Target: key, Before: beforeJSON})
 	})
 	if err != nil {
 		return err

@@ -329,12 +329,16 @@ func (z *Authz) UpdateUser(ctx context.Context, id int64, u UserUpdate) (User, e
 	if err != nil {
 		return User{}, err
 	}
+	before, err := json.Marshal(*cur)
+	if err != nil {
+		return User{}, err
+	}
 	err = audit.WithTx(ctx, z.db, func(tx *sql.Tx) error {
 		if _, err := tx.ExecContext(ctx, `UPDATE users SET name=?,root_role=?,password_hash=?,disabled=? WHERE id=?`,
 			next.Name, next.RootRole, hash, boolInt(next.Disabled), id); err != nil {
 			return err
 		}
-		return audit.Record(ctx, tx, audit.Event{Type: "user.updated", Target: cur.Email, Data: data})
+		return audit.Record(ctx, tx, audit.Event{Type: "user.updated", Target: cur.Email, Before: before, Data: data})
 	})
 	if err != nil {
 		return User{}, err
@@ -360,6 +364,10 @@ func (z *Authz) DeleteUser(ctx context.Context, id int64) error {
 	if u.RootRole == "admin" && !u.Disabled && z.enabledAdminsLocked() <= 1 {
 		return fmt.Errorf("%w: cannot delete the last enabled admin", storeErrConflict)
 	}
+	before, err := json.Marshal(*u)
+	if err != nil {
+		return err
+	}
 	if err := audit.WithTx(ctx, z.db, func(tx *sql.Tx) error {
 		if _, err := tx.ExecContext(ctx, `DELETE FROM users WHERE id=?`, id); err != nil {
 			return err
@@ -373,7 +381,7 @@ func (z *Authz) DeleteUser(ctx context.Context, id int64) error {
 		if _, err := tx.ExecContext(ctx, `DELETE FROM group_members WHERE user_id=?`, id); err != nil {
 			return err
 		}
-		return audit.Record(ctx, tx, audit.Event{Type: "user.deleted", Target: u.Email})
+		return audit.Record(ctx, tx, audit.Event{Type: "user.deleted", Target: u.Email, Before: before})
 	}); err != nil {
 		return err
 	}
@@ -413,40 +421,78 @@ func (z *Authz) Setting(key string) (json.RawMessage, error) {
 			}
 		}
 		return json.RawMessage(`"viewer"`), nil
+	case "audit_retention_days":
+		if value.Valid {
+			var days int
+			if json.Unmarshal([]byte(value.String), &days) == nil && days >= 0 && days <= 36500 {
+				return []byte(value.String), nil
+			}
+		}
+		return json.RawMessage(`365`), nil
 	default:
 		return nil, fmt.Errorf("%w: setting %s", storeErrNotFound, key)
 	}
 }
 
 func (z *Authz) SetSetting(ctx context.Context, key string, value json.RawMessage) error {
-	if key != "default_root_role" {
+	if key != "default_root_role" && key != "audit_retention_days" {
 		return fmt.Errorf("%w: setting %s", storeErrNotFound, key)
-	}
-	var role string
-	if err := json.Unmarshal(value, &role); err != nil {
-		return fmt.Errorf("%w: default_root_role must name an existing root role", storeErrInvalid)
 	}
 	z.mu.Lock()
 	defer z.mu.Unlock()
-	if roleDef, ok := z.roles[role]; !ok || roleDef.Type != "root" {
-		return fmt.Errorf("%w: default_root_role must name an existing root role", storeErrInvalid)
+	switch key {
+	case "default_root_role":
+		var role string
+		if err := json.Unmarshal(value, &role); err != nil {
+			return fmt.Errorf("%w: default_root_role must name an existing root role", storeErrInvalid)
+		}
+		if roleDef, ok := z.roles[role]; !ok || roleDef.Type != "root" {
+			return fmt.Errorf("%w: default_root_role must name an existing root role", storeErrInvalid)
+		}
+	case "audit_retention_days":
+		if err := validRetention(value); err != nil {
+			return err
+		}
 	}
 	data, err := json.Marshal(map[string]any{"key": key, "value": json.RawMessage(value)})
 	if err != nil {
 		return err
 	}
 	return audit.WithTx(ctx, z.db, func(tx *sql.Tx) error {
+		before := json.RawMessage("null")
+		var old string
+		if err := tx.QueryRowContext(ctx, `SELECT value FROM settings WHERE key=?`, key).Scan(&old); err == nil {
+			before, err = json.Marshal(map[string]any{"key": key, "value": json.RawMessage(old)})
+			if err != nil {
+				return err
+			}
+		} else if !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`, key, string(value)); err != nil {
 			return err
 		}
-		return audit.Record(ctx, tx, audit.Event{Type: "setting.updated", Target: key, Data: data})
+		return audit.Record(ctx, tx, audit.Event{Type: "setting.updated", Target: key, Before: before, Data: data})
 	})
 }
 
+func validRetention(raw json.RawMessage) error {
+	var days int
+	if err := json.Unmarshal(raw, &days); err != nil || days < 0 || days > 36500 {
+		return fmt.Errorf("%w: audit_retention_days must be an integer from 0 to 36500", storeErrInvalid)
+	}
+	return nil
+}
+
 func (z *Authz) Settings() map[string]json.RawMessage {
-	out := map[string]json.RawMessage{}
-	if v, err := z.Setting("default_root_role"); err == nil {
-		out["default_root_role"] = v
+	out := map[string]json.RawMessage{
+		"default_root_role":    json.RawMessage(`"viewer"`),
+		"audit_retention_days": json.RawMessage(`365`),
+	}
+	for _, key := range []string{"default_root_role", "audit_retention_days"} {
+		if v, err := z.Setting(key); err == nil {
+			out[key] = v
+		}
 	}
 	return out
 }
@@ -540,6 +586,10 @@ func (z *Authz) DeleteServiceAccount(ctx context.Context, id int64) error {
 	if !ok {
 		return fmt.Errorf("%w: service account %d", storeErrNotFound, id)
 	}
+	before, err := json.Marshal(*account)
+	if err != nil {
+		return err
+	}
 	if err := audit.WithTx(ctx, z.db, func(tx *sql.Tx) error {
 		if _, err := tx.ExecContext(ctx, `DELETE FROM service_accounts WHERE id=?`, id); err != nil {
 			return err
@@ -547,7 +597,7 @@ func (z *Authz) DeleteServiceAccount(ctx context.Context, id int64) error {
 		if _, err := tx.ExecContext(ctx, `DELETE FROM assignments WHERE principal_type='service_account' AND principal_id=?`, fmt.Sprintf("%d", id)); err != nil {
 			return err
 		}
-		return audit.Record(ctx, tx, audit.Event{Type: "service_account.deleted", Target: account.Name})
+		return audit.Record(ctx, tx, audit.Event{Type: "service_account.deleted", Target: account.Name, Before: before})
 	}); err != nil {
 		return err
 	}

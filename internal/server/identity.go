@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"net/http"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/bullship-industries/bullship/internal/auth"
@@ -39,7 +38,7 @@ func (a *App) identityRoutes(mux *http.ServeMux) {
 			reply(w, nil, err)
 			return
 		}
-		token, user, err := a.authz.Login(r.Context(), body.Email, body.Password, clientIP(r), r.UserAgent())
+		token, user, err := a.authz.Login(r.Context(), body.Email, body.Password, clientIP(r, a.cfg.TrustedProxies), r.UserAgent())
 		if err != nil {
 			reply(w, nil, err)
 			return
@@ -207,14 +206,6 @@ func (a *App) identityRoutes(mux *http.ServeMux) {
 	mux.Handle("GET /api/auth/oidc/callback", http.HandlerFunc(a.oidcCallback))
 }
 
-func clientIP(r *http.Request) string {
-	host := r.RemoteAddr
-	if i := strings.LastIndex(host, ":"); i >= 0 {
-		host = host[:i]
-	}
-	return host
-}
-
 func setSessionCookie(w http.ResponseWriter, r *http.Request, token string) {
 	http.SetCookie(w, &http.Cookie{
 		Name: sessionCookie, Value: token, Path: "/", HttpOnly: true,
@@ -299,12 +290,12 @@ func (a *App) oidcCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.URL.Query().Get("state") == "" || r.URL.Query().Get("state") != stateCookie.Value {
-		a.authz.RecordOIDCLogin(r.Context(), "", nil, false, "state mismatch", clientIP(r), r.UserAgent())
+		a.authz.RecordOIDCLogin(r.Context(), "", nil, false, "state mismatch", clientIP(r, a.cfg.TrustedProxies), r.UserAgent())
 		reply(w, nil, fmt.Errorf("%w: OIDC state mismatch", store.ErrInvalid))
 		return
 	}
 	if r.URL.Query().Get("error") != "" {
-		a.authz.RecordOIDCLogin(r.Context(), "", nil, false, r.URL.Query().Get("error"), clientIP(r), r.UserAgent())
+		a.authz.RecordOIDCLogin(r.Context(), "", nil, false, r.URL.Query().Get("error"), clientIP(r, a.cfg.TrustedProxies), r.UserAgent())
 		reply(w, nil, fmt.Errorf("%w: OIDC provider error", store.ErrInvalid))
 		return
 	}
@@ -342,7 +333,7 @@ func (a *App) oidcCallback(w http.ResponseWriter, r *http.Request) {
 	name, _ := claims["name"].(string)
 	emailVerified, _ := claims["email_verified"].(bool)
 	if email == "" || !emailVerified {
-		a.authz.RecordOIDCLogin(r.Context(), email, nil, false, "email not verified", clientIP(r), r.UserAgent())
+		a.authz.RecordOIDCLogin(r.Context(), email, nil, false, "email not verified", clientIP(r, a.cfg.TrustedProxies), r.UserAgent())
 		reply(w, nil, fmt.Errorf("%w: OIDC email not verified", store.ErrInvalid))
 		return
 	}
@@ -355,12 +346,12 @@ func (a *App) oidcCallback(w http.ResponseWriter, r *http.Request) {
 		reply(w, nil, err)
 		return
 	}
-	session, err := a.authz.CreateSession(r.Context(), user.ID, clientIP(r), r.UserAgent())
+	session, err := a.authz.CreateSession(r.Context(), user.ID, clientIP(r, a.cfg.TrustedProxies), r.UserAgent())
 	if err != nil {
 		reply(w, nil, err)
 		return
 	}
-	a.authz.RecordOIDCLogin(r.Context(), user.Email, &user.ID, true, "", clientIP(r), r.UserAgent())
+	a.authz.RecordOIDCLogin(r.Context(), user.Email, &user.ID, true, "", clientIP(r, a.cfg.TrustedProxies), r.UserAgent())
 	setSessionCookie(w, r, session)
 	http.SetCookie(w, &http.Cookie{Name: "bullship_oidc_state", Value: "", Path: "/", MaxAge: -1, HttpOnly: true, Secure: r.TLS != nil, SameSite: http.SameSiteLaxMode})
 	http.SetCookie(w, &http.Cookie{Name: "bullship_oidc_nonce", Value: "", Path: "/", MaxAge: -1, HttpOnly: true, Secure: r.TLS != nil, SameSite: http.SameSiteLaxMode})

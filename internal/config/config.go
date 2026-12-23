@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"net/netip"
 	"net/url"
 	"os"
 	"slices"
@@ -44,6 +45,7 @@ type Config struct {
 
 	PrometheusURL     string
 	MonitorNamespaces []string
+	TrustedProxies    []netip.Prefix
 }
 
 // DBPathFromEnv is BULLSHIP_DB, else bullship.db in the working directory. The
@@ -95,6 +97,11 @@ func FromEnv() (Config, error) {
 	if len(c.MonitorNamespaces) == 0 {
 		c.MonitorNamespaces = []string{c.StepNamespace}
 	}
+	trustedProxies, err := parsePrefixes(os.Getenv("BULLSHIP_TRUSTED_PROXIES"))
+	if err != nil {
+		return c, fmt.Errorf("BULLSHIP_TRUSTED_PROXIES: %w", err)
+	}
+	c.TrustedProxies = trustedProxies
 	if c.KubeAPI != "" && c.KubeTokenFile == "" {
 		return c, errors.New("BULLSHIP_KUBE_API needs BULLSHIP_KUBE_TOKEN_FILE")
 	}
@@ -172,4 +179,30 @@ func splitList(v string) []string {
 		}
 	}
 	return out
+}
+
+func parsePrefixes(value string) ([]netip.Prefix, error) {
+	var out []netip.Prefix
+	for _, entry := range strings.Split(value, ",") {
+		entry = strings.TrimSpace(entry)
+		if entry == "" {
+			continue
+		}
+		if prefix, err := netip.ParsePrefix(entry); err == nil {
+			prefix = prefix.Masked()
+			if !slices.Contains(out, prefix) {
+				out = append(out, prefix)
+			}
+			continue
+		}
+		addr, err := netip.ParseAddr(entry)
+		if err != nil {
+			return nil, fmt.Errorf("invalid proxy address or CIDR %q", entry)
+		}
+		prefix := netip.PrefixFrom(addr, addr.BitLen())
+		if !slices.Contains(out, prefix) {
+			out = append(out, prefix)
+		}
+	}
+	return out, nil
 }

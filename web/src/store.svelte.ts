@@ -6,7 +6,7 @@ export type Page = 'flags' | 'segments' | 'playground' | 'projects' | 'environme
 // ponytail: client-side guard only; move to a server-side `protected` column when more environments need it.
 export const PROD = 'production'
 
-export const ui = $state({ page: 'monitoring' as Page, project: 'all', pipeline: '', run: '', dirty: false, create: '' as '' | 'flag' | 'pipeline' })
+export const ui = $state({ page: 'monitoring' as Page, project: 'all', pipeline: '', run: '', auditFlag: '', dirty: false, create: '' as '' | 'flag' | 'pipeline' })
 export const leave = () => !ui.dirty || confirm('Discard unsaved pipeline changes?')
 export function go(page: Page, create: typeof ui.create = '') {
   if (!leave()) return
@@ -15,6 +15,7 @@ export function go(page: Page, create: typeof ui.create = '') {
   ui.project = 'all'
   ui.pipeline = ''
   ui.run = ''
+  ui.auditFlag = ''
   ui.create = create
 }
 export const db = $state({ flags: [] as FlagView[], projects: [] as Project[], segments: [] as Segment[], envs: [] as Env[], keys: [] as ApiKey[], loaded: false })

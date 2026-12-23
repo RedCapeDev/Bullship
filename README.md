@@ -114,6 +114,11 @@ members), or private (visible only to members and admins). Project access is
 granted to users, groups, or service accounts. OIDC group membership is synced
 at login from the configured groups claim.
 
+Audit retention is configured through `PUT /api/settings/audit_retention_days`:
+the default is 365 days, and `0` keeps audit and login events indefinitely.
+Audit events can be filtered at `GET /api/events` and exported as NDJSON from
+`GET /api/events/export`.
+
 | Variable | Default | Meaning |
 |---|---|---|
 | `BULLSHIP_ADMIN_TOKEN_FILE` | | File with the admin token, 16 characters or more. Required, or `BULLSHIP_ADMIN_TOKEN`, unless the database already has an active admin API key. |
@@ -127,6 +132,7 @@ at login from the configured groups claim.
 | `BULLSHIP_LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error`. Logs are JSON on stdout. At `info`, each change by an admin is one `audit` line. |
 | `BULLSHIP_MAX_STREAMS` | `1000` | Open streams allowed at one time. Above it, the server answers 503 with `Retry-After`. `0` means no cap. |
 | `BULLSHIP_CORS_ORIGINS` | none | Comma-separated origins that may call the SDK routes from a browser. |
+| `BULLSHIP_TRUSTED_PROXIES` | none | Comma-separated proxy CIDRs or IPs trusted to supply `X-Forwarded-For` for audit and login metadata. |
 | `BULLSHIP_KEYS` | none | API keys from files, one per line: `<name> <server\|client> <env> <token file> [projects]`. The chart writes it from `staticKeys`. |
 | `BULLSHIP_KUBE_API` | in-cluster | URL of the Kubernetes API server, for pipeline steps outside a cluster. In a cluster, the server uses the service account. |
 | `BULLSHIP_KUBE_TOKEN_FILE` | in-cluster token | File with the bearer token for `BULLSHIP_KUBE_API`. |

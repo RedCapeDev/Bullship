@@ -144,7 +144,7 @@ B4 adds whatever M2 does not already ship for human users.
   - `private`: only members see the project; it is hidden from lists, and other users get 404.
 - One authorizer, `authorize(principal, permission, project, env) error`. Every mutating handler calls it, and the decision is computed from an in-memory copy of roles and assignments.
 
-### B6: Advanced audit log and event timeline (extends M4)
+### B6: Advanced audit log and event timeline (extends M4) *(implemented)*
 - Each event records `id, at, actor_type (user|service_account|api_key|system|action), actor_id, ip, user_agent, type, project, env, flag, before JSON, after JSON`.
 - The client IP comes from `X-Forwarded-For` only when the peer address is in `BULLSHIP_TRUSTED_PROXIES` (a CIDR list). Otherwise it is the remote address.
 - Retention setting `audit_retention_days`: default 365, `0` = keep forever. A purge runs once a day.
