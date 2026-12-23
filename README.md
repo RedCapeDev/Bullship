@@ -35,8 +35,8 @@ pushes each change to your SDKs the moment it is saved.
 | | |
 |---|---|
 | 🚩 **Flags, environments, projects, targeting rules** | Edit them in the web UI or through the API. |
-| ⚡ **Instant updates** | Both SDKs get each change over a stream (server-sent events), with no polling. |
-| 🧠 **Two SDKs** | The **Go** SDK gets the full config and evaluates in your process. The **TypeScript** SDK (browser and Node) gets the evaluated flags for one user. |
+| ⚡ **Instant updates** | SDKs get each change over a stream (server-sent events), with no polling. |
+| 🧠 **Eight SDKs** | **Go** evaluates the full config locally; TypeScript, Python, Java, .NET, Rust, PHP and Ruby receive evaluated flags for one context. |
 | 📦 **One binary, one SQLite file** | No database server, no cache, no queue. The image is about 25 MB, runs as non-root, on a read-only root filesystem. |
 | ☸️ **Kubernetes-native** | Passes Pod Security "restricted". No CRDs, no cluster-scoped objects. Works as a subchart. API keys come from Secrets, so an install needs no click in the UI. |
 | 🚢 **Pipelines** | Compose deployment pipelines from blocks on a canvas. They run as Kubernetes Jobs and can export to Git. |
@@ -172,7 +172,12 @@ if (flags.isEnabled('new-checkout')) {
 }
 ```
 
-The TypeScript SDK is in [`sdk/js`](sdk/js). It is not on npm yet.
+The TypeScript, Python, Java, .NET, Rust, PHP and Ruby SDKs are in
+[`sdk/js`](sdk/js), [`sdk/python`](sdk/python), [`sdk/java`](sdk/java),
+[`sdk/dotnet`](sdk/dotnet), [`sdk/rust`](sdk/rust), [`sdk/php`](sdk/php) and
+[`sdk/ruby`](sdk/ruby). These source packages are not yet published to language
+registries. PHP's client is a blocking stream loop intended for a long-running
+worker; the other added clients own a background reconnecting worker.
 
 ## How it works
 
