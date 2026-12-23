@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/bullship-industries/bullship/eval"
 )
@@ -75,9 +76,11 @@ type Store struct {
 	segments   map[string]SegmentDef
 	state      map[string]map[string]State // env key -> flag key -> state
 	crSettings map[[2]string]CRSettings
+	crHooks    []func(context.Context, *sql.Tx, ChangeRequest)
 	Broker     *Broker // wakes the streams of an environment after a write
 	snaps      map[string]*envSnap
 	versions   map[string]int64
+	crNow      func() time.Time
 }
 
 // New loads every row into memory. db must be open and migrated.
@@ -85,7 +88,7 @@ func New(db *sql.DB) (*Store, error) {
 	s := &Store{
 		db: db, defs: map[string]FlagDef{}, projects: map[string]Project{}, segments: map[string]SegmentDef{}, envs: map[string]Env{},
 		state: map[string]map[string]State{}, crSettings: map[[2]string]CRSettings{},
-		Broker: NewBroker(), snaps: map[string]*envSnap{}, versions: map[string]int64{},
+		Broker: NewBroker(), snaps: map[string]*envSnap{}, versions: map[string]int64{}, crNow: time.Now,
 	}
 	rows, err := db.Query(`SELECT key, description, project FROM flags`)
 	if err != nil {
@@ -390,6 +393,13 @@ func (s *Store) tx(ctx context.Context, fn func(*sql.Tx) error) error {
 		return err
 	}
 	return tx.Commit()
+}
+
+// WithTx serializes a transaction with other Store writes.
+func (s *Store) WithTx(ctx context.Context, fn func(*sql.Tx) error) error {
+	s.wmu.Lock()
+	defer s.wmu.Unlock()
+	return s.tx(ctx, fn)
 }
 
 // PutFlag creates a flag or updates its description and project (empty means
