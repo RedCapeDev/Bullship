@@ -126,6 +126,14 @@ connected and which flags are stale. `PUT /api/settings/stale_after_days` sets
 after how many days without a varying result a flag counts as stale: the default
 is 30, from 1 to 400.
 
+Signals let an alert switch a flag. On the Signals page an admin creates an
+endpoint, which shows its token once, and an action set: filters on the payload,
+`enable_flag` or `disable_flag` actions, a service account and a cooldown.
+Then point Alertmanager or another webhook at
+`POST /api/signals/<endpoint>` with `Authorization: Bearer <token>` and a JSON
+object of at most 64 KiB. Action sets do not wait for change requests.
+Create the service account with `POST /api/service-accounts`.
+
 | Variable | Default | Meaning |
 |---|---|---|
 | `BULLSHIP_ADMIN_TOKEN_FILE` | | File with the admin token, 16 characters or more. Required, or `BULLSHIP_ADMIN_TOKEN`, unless the database already has an active admin API key. |

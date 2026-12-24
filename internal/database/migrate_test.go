@@ -145,8 +145,8 @@ func TestMigration1UpgradesM1Database(t *testing.T) {
 	if err := runMigrations(db, migrations); err != nil {
 		t.Fatal(err)
 	}
-	if v := version(t, db); v != 13 {
-		t.Fatalf("version = %d, want 13", v)
+	if v := version(t, db); v != 15 {
+		t.Fatalf("version = %d, want 15", v)
 	}
 	var p string
 	if err := db.QueryRow(`SELECT project FROM flags WHERE key='old'`).Scan(&p); err != nil || p != "default" {
@@ -173,10 +173,10 @@ func TestMigration3Tables(t *testing.T) {
 	if err := runMigrations(db, migrations); err != nil {
 		t.Fatal(err)
 	}
-	if v := version(t, db); v != 13 {
-		t.Fatalf("version = %d, want 13", v)
+	if v := version(t, db); v != 15 {
+		t.Fatalf("version = %d, want 15", v)
 	}
-	for _, name := range []string{"pipelines", "pipeline_versions", "runs", "run_steps", "releases", "events", "jobs", "segments", "users", "sessions", "service_accounts", "login_events", "settings", "roles", "groups", "group_members", "assignments"} {
+	for _, name := range []string{"pipelines", "pipeline_versions", "runs", "run_steps", "releases", "events", "jobs", "segments", "users", "sessions", "service_accounts", "login_events", "settings", "roles", "groups", "group_members", "assignments", "signal_endpoints", "signals", "action_sets", "action_runs"} {
 		var n int
 		db.QueryRow(`SELECT count(*) FROM sqlite_master WHERE type='table' AND name=?`, name).Scan(&n)
 		if n != 1 {

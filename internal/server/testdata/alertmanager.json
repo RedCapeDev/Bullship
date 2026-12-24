@@ -1,0 +1,18 @@
+{
+  "version": "4",
+  "status": "firing",
+  "receiver": "bullship",
+  "groupLabels": {"alertname": "HighErrorRate"},
+  "commonLabels": {"alertname": "HighErrorRate", "severity": "critical", "service": "checkout"},
+  "commonAnnotations": {"summary": "5xx ratio above 5%"},
+  "externalURL": "http://alertmanager:9093",
+  "alerts": [
+    {
+      "status": "firing",
+      "labels": {"alertname": "HighErrorRate", "severity": "critical", "service": "checkout"},
+      "startsAt": "2026-10-20T10:00:00Z",
+      "endsAt": "0001-01-01T00:00:00Z",
+      "fingerprint": "a1b2c3"
+    }
+  ]
+}

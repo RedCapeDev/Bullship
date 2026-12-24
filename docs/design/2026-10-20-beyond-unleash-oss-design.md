@@ -169,6 +169,7 @@ B4 adds whatever M2 does not already ship for human users.
 - API: `GET /api/insights/flags/{key}?from=&to=`, `GET /api/insights/sparklines?days=`, `GET /api/insights/clients`, `GET /api/insights/stale`. The UI adds an Insights page and sparklines on Flags.
 
 ### B9: Signals and actions (after B5, B6)
+**Status: IMPLEMENTED.**
 - A **signal endpoint** is a named inbound URL, `POST /api/signals/{endpoint}`, authenticated with its own bearer token (stored hashed). It accepts a JSON body of at most 64 KiB, and the last 100 payloads per endpoint are kept.
 - An **action set** has:
   - a trigger: an endpoint plus filters, which are M1 `Condition`s evaluated against the payload flattened to dot-paths;

@@ -15,6 +15,7 @@
   import ScrollText from '@lucide/svelte/icons/scroll-text'
   import GitPullRequest from '@lucide/svelte/icons/git-pull-request'
   import ChartLine from '@lucide/svelte/icons/chart-line'
+  import Webhook from '@lucide/svelte/icons/webhook'
   import KeyRound from '@lucide/svelte/icons/key-round'
   import UsersRound from '@lucide/svelte/icons/users-round'
   import LogOut from '@lucide/svelte/icons/log-out'
@@ -36,6 +37,7 @@
   import Audit from './pages/Audit.svelte'
   import ChangeRequests from './pages/ChangeRequests.svelte'
   import Insights from './pages/Insights.svelte'
+  import Signals from './pages/Signals.svelte'
   import Progress from './Progress.svelte'
   import Spinner from './Spinner.svelte'
   import { DUR, ms, rise } from './motion'
@@ -73,6 +75,7 @@
       items: [
         { id: 'apikeys', label: 'API keys', icon: KeyRound, count: () => db.keys.length },
         { id: 'roles', label: 'Roles & groups', icon: UsersRound },
+        { id: 'signals', label: 'Signals', icon: Webhook },
       ],
     },
   ]
@@ -172,6 +175,8 @@
         <ChangeRequests />
       {:else if ui.page === 'insights'}
         <Insights />
+      {:else if ui.page === 'signals'}
+        <Signals />
       {:else if ui.page === 'monitoring'}
         {#await import('./pages/Monitoring.svelte')}
           <div class="page" aria-busy="true"><span class="lazy"><Spinner size={18} /><span class="sr">Loading</span></span></div>
