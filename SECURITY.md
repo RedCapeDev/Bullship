@@ -38,25 +38,8 @@ These are part of the design and documented:
 
 ## Run it safely
 
-The server is built to sit behind your own proxy. These steps are yours:
-
-- **TLS.** The server speaks plain HTTP. End TLS at the Ingress or the Gateway,
-  and send no token over a network path that is not encrypted.
-- **First admin.** Make the first user right after the install, or set
-  `BULLSHIP_ADMIN_EMAIL` and `BULLSHIP_ADMIN_PASSWORD` before the first start.
-  After that, the server writes no setup token to its log.
-- **Sign-in attempts.** The server does not limit them, for tokens or for
-  passwords. Generate the admin token (`openssl rand -hex 32`), never choose
-  one, and set a rate limit on `/api/` at the proxy.
-- **Network.** Set `networkPolicy.enabled` and name the sources in
-  `networkPolicy.ingressFrom` and `networkPolicy.metricsFrom`.
-- **Audit.** Each change that an admin makes writes a log line with
-  `"msg":"audit"`: the id and the name of the key, the route, the path and the
-  status. Keep these lines in your log store. Make one admin key for each person
-  in the UI, and use the admin token only to make the first key: then each line
-  names a person.
-- **Keys.** When you delete an environment, the server revokes the keys that are
-  bound to it. A static key stays until you remove it from `staticKeys`.
+The steps for TLS, the first admin, network rules, keys and audit are in
+[Harden a deployment](docs/operations/security.md).
 
 ## What the project checks
 

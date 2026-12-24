@@ -1,0 +1,54 @@
+# Bullship
+
+> Self-hosted feature flag server: one Go binary with an embedded web UI, one SQLite file, eight SDKs and a Helm chart. Flags are evaluated in memory and changes reach SDKs over server-sent events.
+
+Every page is plain Markdown and can be read on its own. In examples, `$BULLSHIP_URL` is the server URL and `$TOKEN` is the admin token or an admin key.
+
+## Start
+
+- [Getting started](getting-started.md): How to install Bullship with Helm or Docker, create a flag, make an API key and evaluate the flag with curl.
+- [Concepts](concepts.md): The terms Bullship uses for flags, targeting, access, releases and pipelines, and how they relate.
+
+## Guides
+
+- [Flags, environments, projects and segments](guides/flags.md): How to create and target flags, manage environments, projects and segments, call their HTTP API and test a context.
+- [Change requests](guides/change-requests.md): How to require approval for flag changes, review and apply a change request, and what the protection blocks.
+- [Release templates and release plans](guides/release-templates.md): How to roll out a flag in milestones with timers, safeguards, approvals and rollback, and what each release state allows.
+- [Experiments](guides/experiments.md): How to run an A/B test on a flag rule, send exposure and value events, read the results and ship a variant.
+- [Insights](guides/insights.md): Flag evaluation counts, connected clients and stale flags in Bullship, and how SDKs report usage.
+- [Signals and action sets](guides/signals.md): How an alert or webhook enables or disables a flag in Bullship: signal endpoints, filters, actions, cooldown and runs.
+- [Access control](guides/access-control.md): Users, sign-in, sessions, OIDC, service accounts, API keys, roles, groups and project access in Bullship.
+- [Audit log](guides/audit.md): Audit event fields, the full list of event types, filters, NDJSON export and retention in Bullship.
+- [Pipelines](guides/pipelines.md): How deployment pipelines work in Bullship, with every block type and param, graph rules, run states, triggers, export and HTTP API.
+- [Monitoring](guides/monitoring.md): What the Monitoring page shows, what it needs from Kubernetes and Prometheus, and the HTTP API behind it.
+
+## SDKs
+
+- [SDKs](sdks/index.md): Which Bullship SDK to use, how all SDKs behave during outages, how to gate readiness and choose safe defaults.
+- [Go SDK](sdks/go.md): Install and use the Bullship Go SDK, which evaluates flags in your process from the environment config.
+- [TypeScript SDK](sdks/typescript.md): Install and use the Bullship TypeScript SDK in browsers and Node: options, methods, readiness and reconnect behaviour.
+- [Python, Java, .NET, Rust, PHP and Ruby SDKs](sdks/remote-clients.md): Install and use the Bullship remote-evaluation SDKs for Python, Java, .NET, Rust, PHP and Ruby, with their limits.
+- [SDK wire protocol](sdks/protocol.md): The HTTP and server-sent events protocol a Bullship client uses: evaluate, stream, config, retries, metrics and experiment events.
+
+## Reference
+
+- [HTTP API](reference/api.md): Bullship HTTP API conventions, authentication, errors, limits, headers and the index of all routes.
+- [Flag evaluation](reference/evaluation.md): How Bullship picks a flag value from rules, operators, segments, rollouts and variants, and what each reason string means.
+- [Configuration](reference/configuration.md): Every environment variable and runtime setting of the Bullship server, with defaults and validation rules.
+- [Command line](reference/cli.md): The subcommands of the bullship binary, their arguments, exit codes and the environment variables they read.
+- [Helm chart](reference/helm-chart.md): Every value of the Bullship Helm chart with its type, default and effect, and the objects the chart creates.
+
+## Operations
+
+- [Backup and restore](operations/backup-restore.md): How to back up and restore a Bullship server, run a restore drill and replicate the database continuously with Litestream.
+- [Upgrade and roll back](operations/upgrade.md): How to upgrade a Bullship server and how to roll back after the new version changed the database schema.
+- [Static API keys](operations/static-api-keys.md): How to give applications API keys from Kubernetes Secrets or files, without creating them in the UI, and how to rotate them.
+- [Harden a deployment](operations/security.md): The steps to run Bullship safely in production, including TLS, first admin, network rules, keys, audit and pipeline limits.
+- [Observability](operations/observability.md): The health probes, Prometheus metrics and JSON log lines of the Bullship server, and what to alert on.
+
+## Architecture
+
+- [Architecture](architecture/index.md): The packages of the Bullship server, how it starts, how a write reaches the SDKs and which rules keep it correct.
+- [Data model](architecture/data-model.md): What Bullship keeps in memory, the SQLite tables of each feature and how schema migrations work.
+- [Design decisions](architecture/decisions.md): The decisions behind Bullship and the reason for each, grouped by topic.
+- [Known limits](architecture/limits.md): The known limits of Bullship by feature, what each one means in practice and what to do about it.

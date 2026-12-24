@@ -2,7 +2,7 @@
 
 Bullship is a self-hosted feature flag server: one Go binary with an embedded Svelte UI and one SQLite file, plus eight SDKs and a Helm chart. It stays small on purpose.
 
-These rules apply to every coding agent and win over older text in `docs/` and over general advice in skills. Setup and the directory map are in [CONTRIBUTING.md](CONTRIBUTING.md). Architecture and decisions are in [docs/arc42.md](docs/arc42.md): read the sections your change touches.
+These rules apply to every coding agent and win over older text in `docs/` and over general advice in skills. Setup and the directory map are in [CONTRIBUTING.md](CONTRIBUTING.md). The documentation starts at [docs/index.md](docs/index.md), and [docs/llms.txt](docs/llms.txt) lists every page: read the pages your change touches.
 
 ## Commands
 
@@ -35,9 +35,9 @@ Run the narrowest test while you work and the full set for the areas you touched
 
 ## Code
 
-- Write no comments. Use names, types and small functions to explain the code, and put the reason for a decision in the commit message or `docs/arc42.md`. Only directives such as `//go:embed` and the version tag after a pinned action SHA are allowed.
+- Write no comments. Use names, types and small functions to explain the code, and put the reason for a decision in the commit message or `docs/architecture/decisions.md`. Only directives such as `//go:embed` and the version tag after a pinned action SHA are allowed.
 - Leave existing comments alone unless your change makes them wrong. Then delete them.
-- Older code and plans use `ponytail:` comments for known limits. Do not add new ones. Record the limit in section 11 of `docs/arc42.md`.
+- Older code uses `ponytail:` comments for known limits. Do not add new ones. Record the limit in `docs/architecture/limits.md`.
 - Go: use the standard library. Wrap the sentinel errors of `internal/store/errors.go` with `%w` and let `reply` choose the status. Pass `ctx` first. Every goroutine needs an owner and a way to stop.
 - Svelte: use runes, `web/src/api.ts` for requests, the CSS variables in `web/src/app.css` for colours, and `web/src/motion.ts` for transitions. Handle loading, empty and error states. Every control works with the keyboard and has a label.
 
@@ -67,14 +67,15 @@ Slop is output that looks finished but costs the reader more than it cost to wri
 - Use plain, short sentences in English. No em dashes, no emojis.
 - State facts the reader can use. No "robust", "seamless", "comprehensive" or "powerful", no introduction that repeats the title, no closing summary.
 - Describe the system as it is now. Do not mention the prompt, the conversation or discarded attempts.
-- Do not create summary, plan or report files that nobody asked for.
+- Do not create summary, plan or report files that nobody asked for. Never commit plans, design specs or status files.
+- Pages in `docs/` are plain Markdown with `title` and `description` front matter and relative `.md` links. No raw HTML, Mermaid or admonition syntax. Each fact has one page. A new page needs a line in `docs/index.md` and `docs/llms.txt`.
 
 ## Commits and pull requests
 
 - Commit with the git identity of the person you work for, signed off with `git commit -s`. CI rejects commits without a sign-off. Add no AI co-author and no session link to a commit message.
 - Use Conventional Commits: `feat(signals): add endpoint tokens`. One logical change per commit and per pull request.
 - In the description say what changes for the user, why, and what a reviewer should look at first. List only the checks you ran.
-- Update the docs in the same change: `docs/arc42.md` for behaviour, schema or decisions, `docs/operations.md` for backup, upgrade or configuration, `docs/IMPLEMENTATION_STATUS.md` when a milestone lands.
+- Update the docs in the same change: the page in `docs/guides/` or `docs/sdks/` for behaviour, `docs/reference/api.md` for a route, `docs/reference/configuration.md` for a setting, `docs/operations/` for backup or upgrade, `docs/architecture/` for schema, decisions and limits.
 - Never commit secrets, `.admin-token`, databases or `web/dist` output. Never force-push a branch that someone else uses.
 
 ## Before you finish
