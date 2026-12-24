@@ -3,6 +3,7 @@ package store
 import (
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/bullship-industries/bullship/eval"
@@ -18,7 +19,11 @@ func TestPutSegmentValidation(t *testing.T) {
 		"bad key":         {Key: "Bad Key", Name: "X", Conditions: pro},
 		"unknown project": {Key: "x", Name: "X", Project: "nope", Conditions: pro},
 		"empty attr":      {Key: "x", Name: "X", Conditions: []eval.Condition{{Op: "eq", Value: 1}}},
-		"bad op":          {Key: "x", Name: "X", Conditions: []eval.Condition{{Attr: "plan", Op: "regex", Value: "pro"}}},
+		"bad op":          {Key: "x", Name: "X", Conditions: []eval.Condition{{Attr: "plan", Op: "startswith", Value: "pro"}}},
+		"bad regex":       {Key: "x", Name: "X", Conditions: []eval.Condition{{Attr: "plan", Op: "regex", Value: "("}}},
+		"long regex":      {Key: "x", Name: "X", Conditions: []eval.Condition{{Attr: "plan", Op: "regex", Value: strings.Repeat("a", 257)}}},
+		"bad version":     {Key: "x", Name: "X", Conditions: []eval.Condition{{Attr: "app", Op: "semver_gt", Value: "1.01.0"}}},
+		"version number":  {Key: "x", Name: "X", Conditions: []eval.Condition{{Attr: "app", Op: "semver_gt", Value: 1.5}}},
 	}
 	for name, d := range bad {
 		if err := st.PutSegment(bg, d); !errors.Is(err, ErrInvalid) {

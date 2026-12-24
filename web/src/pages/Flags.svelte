@@ -1,9 +1,10 @@
 <script lang="ts">
+  import FlaskConical from '@lucide/svelte/icons/flask-conical'
   import Plus from '@lucide/svelte/icons/plus'
   import Search from '@lucide/svelte/icons/search'
   import { onMount } from 'svelte'
-  import { deleteFlag, listFlags, putFlag, putState, sparklines, type Env, type FlagView, type State } from '../api'
-  import { db, errMsg, notify, PROD, refresh, run, slug, ui, focus } from '../store.svelte'
+  import { deleteFlag, experiments, listFlags, putFlag, putState, sparklines, type Env, type Experiment, type FlagView, type State } from '../api'
+  import { db, errMsg, go, notify, PROD, refresh, run, slug, ui, focus } from '../store.svelte'
   import RowDelete from '../RowDelete.svelte'
   import Skeleton from '../Skeleton.svelte'
   import Spinner from '../Spinner.svelte'
@@ -18,7 +19,16 @@
   let q = $state('')
   let spark = $state<Record<string, number[]> | null>(null)
 
+  let running = $state.raw<Experiment[]>([])
+  const runningOn = (flag: string) => running.filter((e) => e.flag === flag)
+
+  function openExperiment(key: string) {
+    go('experiments')
+    if (ui.page === 'experiments') ui.experiment = key
+  }
+
   onMount(() => {
+    experiments.list().then((list) => (running = list.filter((e) => e.state === 'running')), () => {})
     sparklines(7).then((lines) => (spark = lines), () => {})
   })
 
@@ -217,7 +227,14 @@
       {:else}
       {#each visible as f (f.key)}
         <div class="tr" in:fadeIn out:fadeOut animate:flip={{ duration: ms(DUR.base) }}>
-          <button class="cell flag-detail" type="button" onclick={() => openDetail(f)}><b class="mono">{f.key}</b><small>{f.description || 'No description'}</small></button>
+          <div class="cell">
+            <button class="cell flag-detail" type="button" onclick={() => openDetail(f)}><b class="mono">{f.key}</b><small>{f.description || 'No description'}</small></button>
+            {#each runningOn(f.key) as x (x.key)}
+              <button class="pill experiment" type="button" title="Open experiment {x.name}" onclick={() => openExperiment(x.key)}
+                ><FlaskConical size={12} /><span>Experiment running in {db.envs.find((e) => e.key === x.env)?.name || x.env}</span></button
+              >
+            {/each}
+          </div>
           <div><span class="pill">{f.project}</span></div>
           {#each db.envs as e (e.key)}
             {@const on = !!f.environments[e.key]?.enabled}
@@ -296,3 +313,9 @@
     onclose={() => (crIntent = null)}
   />
 {/if}
+
+<style>
+  .experiment { align-self: flex-start; max-width: 100%; margin-top: 3px; border: 1px solid var(--steel-line); background: var(--steel-wash); }
+  .experiment span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .experiment:hover { border-color: var(--steel); color: var(--strong); }
+</style>

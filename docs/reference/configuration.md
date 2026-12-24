@@ -16,7 +16,7 @@ The Bullship server reads environment variables at start. It has no configuratio
 | `BULLSHIP_METRICS_ADDR` | empty (off) | Listen address for [metrics](../operations/observability.md#prometheus-metrics). This listener has no authentication. |
 | `BULLSHIP_LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error`. |
 | `BULLSHIP_MAX_STREAMS` | `1000` | Open streams at one time, `0` or more. `0` means no cap. Above the cap the server answers 503 with `Retry-After`. |
-| `BULLSHIP_CORS_ORIGINS` | none | Comma-separated origins that may call the stream and evaluate routes from a browser. The match is exact. |
+| `BULLSHIP_CORS_ORIGINS` | none | Comma-separated origins that may call the stream, evaluate and [OFREP](../sdks/openfeature.md) routes from a browser. The match is exact. |
 | `BULLSHIP_TRUSTED_PROXIES` | none | Comma-separated IP addresses or CIDRs. Only from these peers does the server read `X-Forwarded-For` for the client IP in audit and login events. |
 | `GOMEMLIMIT` | 80 % of the cgroup v2 memory limit | Go runtime soft memory limit. The server sets it only when the variable is not set and `/sys/fs/cgroup/memory.max` holds a number. On a cgroup v1 node, set it yourself. |
 

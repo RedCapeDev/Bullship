@@ -1,4 +1,7 @@
+import { contextKey, timing, ValueCache, type Storage, type Stored } from './cache.js'
 import { ExperimentReporter, type Assignments } from './experiments.js'
+
+export type { Storage } from './cache.js'
 
 export type Context = Record<string, unknown>
 
@@ -17,6 +20,7 @@ export interface Options {
   idleMs?: number
   /** Report A/B test exposures and `track` values. Needs a server key, so never use it in a browser. */
   experiments?: boolean
+  storage?: Storage
   onError?: (error: Error) => void
 }
 
@@ -59,6 +63,14 @@ export class BullshipClient {
   #context: Context
   #values: Values = {}
   #received = false
+  #live = false
+  #denied = false
+  #fallbackDue = false
+  #fallback: Timer = undefined
+  #stored: Stored | null = null
+  #cache: ValueCache | null = null
+  #wanted = ''
+  readonly #onError?: (error: Error) => void
   #closed = false
   #attempt = 0
   #retryAfterMs = 0
@@ -85,6 +97,15 @@ export class BullshipClient {
     this.#rejectReady = reject
     // A rejection nobody awaits must not crash the host process.
     this.#ready.catch(() => {})
+    this.#onError = o.onError
+    if (o.storage) {
+      this.#cache = new ValueCache(o.storage, this.#url, this.#env, (e) => this.#report(e))
+      void this.#cache.load().then((stored) => {
+        this.#stored = stored
+        this.#useStored()
+      })
+      this.#awaitServer()
+    }
     this.#connect()
   }
 
@@ -122,6 +143,7 @@ export class BullshipClient {
     if (this.#closed) return
     this.#reporter?.changeUser()
     this.#abort?.abort()
+    this.#awaitServer()
     this.#connect()
   }
 
@@ -133,13 +155,52 @@ export class BullshipClient {
     }
   }
 
-  /** Stops the client. The promise resolves when the last experiment events are sent, after 5 s at most. */
+  /** Stops the client. The promise resolves when the last experiment events are sent and the last values are saved, after 5 s at most. */
   close(): Promise<void> {
     this.#closed = true
     this.#abort?.abort()
     clearTimeout(this.#retry)
     this.#retry = undefined
-    return this.#reporter?.close() ?? Promise.resolve()
+    clearTimeout(this.#fallback)
+    const sent = this.#reporter?.close() ?? Promise.resolve()
+    return this.#cache ? Promise.all([sent, this.#cache.close()]).then(() => {}) : sent
+  }
+
+  #awaitServer(): void {
+    if (!this.#cache || this.#live) return
+    clearTimeout(this.#fallback)
+    this.#fallbackDue = false
+    this.#fallback = setTimeout(() => this.#serverIsLate(), timing.fallbackMs)
+  }
+
+  #serverIsLate(): void {
+    this.#fallbackDue = true
+    this.#useStored()
+  }
+
+  #useStored(): void {
+    const stored = this.#stored
+    if (!stored || !this.#fallbackDue || this.#live || this.#denied || this.#closed) return
+    if (stored.context !== this.#wanted) return
+    this.#stored = null
+    this.#values = stored.values
+    this.#received = true
+    this.#resolveReady()
+    for (const fn of this.#listeners) {
+      try {
+        fn(stored.values)
+      } catch (e) {
+        this.#report(e instanceof Error ? e : new Error(String(e)))
+      }
+    }
+  }
+
+  #report(error: Error): void {
+    try {
+      this.#onError?.(error)
+    } catch {
+      return
+    }
   }
 
   #connect(): void {
@@ -147,6 +208,13 @@ export class BullshipClient {
     this.#retry = undefined
     const abort = new AbortController()
     this.#abort = abort
+    if (this.#cache) {
+      try {
+        this.#wanted = contextKey(this.#context)
+      } catch {
+        this.#wanted = ''
+      }
+    }
     void this.#run(abort)
   }
 
@@ -156,12 +224,15 @@ export class BullshipClient {
     } catch (e) {
       if (abort.signal.aborted) return
       if (e instanceof PermanentError) {
+        clearTimeout(this.#fallback)
+        if (this.#cache && this.#received && !this.#live) this.#report(e)
         this.#rejectReady(e)
         return
       }
     }
     // Stream ended or failed; a newer connection (setContext) owns the client.
     if (abort.signal.aborted || this.#closed || this.#abort !== abort) return
+    if (this.#cache && !this.#live) this.#serverIsLate()
     // Full jitter, after the wait the server asked for.
     const limit = Math.min(this.#reconnectMs, Math.min(1000, this.#reconnectMs) * 2 ** Math.min(this.#attempt++, 16))
     this.#retry = setTimeout(() => this.#connect(), this.#retryAfterMs + Math.random() * limit)
@@ -172,7 +243,9 @@ export class BullshipClient {
     // The key and the context go in headers, never in the URL: a URL ends up in proxy
     // and ingress logs. The context is UTF-8 JSON in base64, because a header is ASCII.
     let ctx = ''
-    for (const b of new TextEncoder().encode(JSON.stringify(this.#context))) ctx += String.fromCharCode(b)
+    const json = JSON.stringify(this.#context)
+    for (const b of new TextEncoder().encode(json)) ctx += String.fromCharCode(b)
+    const sent = this.#cache ? contextKey(JSON.parse(json)) : ''
     const path = `/api/environments/${encodeURIComponent(this.#env)}/stream`
     // One controller ends the request: on close or setContext (signal), from the watchdog,
     // and in finally. Not AbortSignal.any, which older browsers do not have.
@@ -198,7 +271,10 @@ export class BullshipClient {
       })
       if (!res.ok || !res.body) {
         const msg = `bullship: ${path} returned ${res.status}`
-        if (res.status === 401 || res.status === 403) throw new PermanentError(msg)
+        if (res.status === 401 || res.status === 403) {
+          this.#denied = true
+          throw new PermanentError(msg)
+        }
         // Anything else can pass: an environment created later (404), a restart (502),
         // a full server (503, with Retry-After in seconds). A proxy may send a much
         // longer Retry-After, so it is capped like any other wait.
@@ -221,7 +297,7 @@ export class BullshipClient {
           const block = buf.slice(0, m.index)
           buf = buf.slice(m.index + m[0].length)
           delimiter.lastIndex = 0
-          this.#handle(block)
+          this.#handle(block, sent)
         }
         if (buf.length > MAX_EVENT_CHARS) throw new Error(`bullship: ${path} sent an event over ${MAX_EVENT_CHARS} characters`)
       }
@@ -232,7 +308,7 @@ export class BullshipClient {
     }
   }
 
-  #handle(block: string): void {
+  #handle(block: string, sent: string): void {
     let event = 'message'
     const data: string[] = []
     for (const line of block.split(/\r?\n/)) {
@@ -248,7 +324,10 @@ export class BullshipClient {
     const changed = first || JSON.stringify(next) !== JSON.stringify(this.#values)
     this.#values = next
     this.#received = true
+    this.#live = true
     this.#attempt = 0
+    clearTimeout(this.#fallback)
+    this.#cache?.save(sent, next)
     this.#resolveReady()
     if (changed) for (const fn of this.#listeners) fn(next)
   }

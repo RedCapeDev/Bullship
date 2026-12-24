@@ -20,6 +20,23 @@ export type ChangeRequest = {
   updated_at: string
   revision: string
 }
+export type ConditionExplanation = {
+  attr: string
+  op: string
+  expected: unknown
+  actual: unknown
+  missing: boolean
+  matched: boolean
+  segment?: string
+  truncated?: boolean
+}
+export type RuleExplanation = {
+  outcome: 'matched' | 'conditions' | 'rollout' | 'not_reached'
+  conditions: ConditionExplanation[]
+  missing_segments?: string[]
+  rollout?: { attr: string; missing: boolean; bucket?: number; limit?: number }
+}
+export type Explanation = { value: unknown; reason: string; enabled: boolean; rules: RuleExplanation[] }
 export type CRSettings = { project: string; env: string; enabled: boolean; required_approvals: number }
 export type FlagView = { key: string; description: string; project: string; environments: Record<string, State> }
 export type Project = { key: string; name: string; description: string; visibility: 'open' | 'protected' | 'private' }
@@ -177,6 +194,51 @@ export type ActionRun = {
 }
 export type RunRequest = { version?: number; params: Record<string, string> }
 
+export type MetricKind = 'conversion' | 'value'
+export type MetricDirection = 'increase' | 'decrease'
+export type ExperimentMetric = { key: string; kind: MetricKind; direction: MetricDirection; primary: boolean }
+export type Experiment = {
+  key: string
+  name: string
+  project: string
+  env: string
+  flag: string
+  rule: number
+  unit_attr?: string
+  control: number
+  variants?: Variant[]
+  metrics: ExperimentMetric[]
+  state: 'draft' | 'running' | 'stopped'
+  created_at: string
+  started_at?: string
+  stopped_at?: string
+  shipped?: number
+  shipping?: number
+  ship_request?: number
+}
+export type ExperimentDraft = Pick<Experiment, 'name' | 'env' | 'flag' | 'rule' | 'control' | 'metrics'>
+export type ResultStatus = 'bad_sample_ratio' | 'collecting' | 'no_difference_yet' | 'better' | 'worse'
+export type Comparison = { diff: number; low: number; high: number; relative?: number; significant: boolean }
+export type ExperimentArm = {
+  variant: number
+  value: unknown
+  control: boolean
+  units: number
+  converted: number
+  sum: number
+  mean: number
+  comparison?: Comparison
+  status?: ResultStatus
+}
+export type ExperimentMetricResult = ExperimentMetric & { arms: ExperimentArm[] }
+export type ExperimentResults = {
+  experiment: Experiment
+  status: ResultStatus
+  sample_ratio: number
+  mismatched: number
+  metrics: ExperimentMetricResult[]
+}
+
 export type MonitorStatus = { prometheus: boolean; kube: boolean; namespaces: string[] }
 export type PodContainer = {
   name: string
@@ -333,12 +395,8 @@ export const deleteEnv = async (key: string) => {
 export const putState = (env: string, flag: string, st: State) =>
   call<State>('PUT', `/api/environments/${encodeURIComponent(env)}/flags/${encodeURIComponent(flag)}`, st)
 
-export const evaluateFlag = (env: string, flag: string, ctx: unknown) =>
-  call<{ key: string; value: unknown; reason: string }>(
-    'POST',
-    `/api/environments/${encodeURIComponent(env)}/evaluate/${encodeURIComponent(flag)}`,
-    ctx,
-  )
+export const explainFlag = (env: string, flag: string, ctx: unknown) =>
+  call<Explanation>('POST', `/api/environments/${encodeURIComponent(env)}/explain/${encodeURIComponent(flag)}`, ctx)
 
 export const listProjects = () => call<Project[]>('GET', '/api/projects')
 export const putProject = (p: Project) =>
@@ -466,6 +524,19 @@ export const actionSets = {
     await call('DELETE', asp(key))
   },
   runs: (key: string) => call<ActionRun[]>('GET', `${asp(key)}/runs`),
+}
+
+const exp = (key: string) => `/api/experiments/${encodeURIComponent(key)}`
+export const experiments = {
+  list: () => call<Experiment[]>('GET', '/api/experiments'),
+  put: (key: string, body: ExperimentDraft) => call<Experiment>('PUT', exp(key), body),
+  del: async (key: string) => {
+    await call('DELETE', exp(key))
+  },
+  start: (key: string) => call<Experiment>('POST', `${exp(key)}/start`),
+  stop: (key: string) => call<Experiment>('POST', `${exp(key)}/stop`),
+  ship: (key: string, variant: number) => call<Experiment>('POST', `${exp(key)}/ship`, { variant }),
+  results: (key: string) => call<ExperimentResults>('GET', `${exp(key)}/results`),
 }
 
 export const listPipelines = () => call<Pipeline[]>('GET', '/api/pipelines')

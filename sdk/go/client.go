@@ -38,6 +38,8 @@ type Options struct {
 	MetricsInterval time.Duration
 
 	DisableExperiments bool
+
+	CacheFile string
 }
 
 // staleAfter is two server heartbeats (streamHeartbeat in stream.go is 25 s). A
@@ -81,6 +83,14 @@ type Client struct {
 	running         atomic.Pointer[[]*eval.Experiment]
 	events          experimentEvents
 	experimentsDone chan struct{}
+
+	mu         sync.Mutex
+	denied     bool
+	live       atomic.Pointer[eval.Config]
+	dirty      chan struct{}
+	tried      chan struct{}
+	loaderDone chan struct{}
+	writerDone chan struct{}
 }
 
 // New validates opts and starts the background sync goroutine.
@@ -123,8 +133,15 @@ func New(ctx context.Context, o Options) (*Client, error) {
 
 		events:          experimentEvents{full: make(chan struct{}, 1)},
 		experimentsDone: make(chan struct{}),
+
+		dirty:      make(chan struct{}, 1),
+		tried:      make(chan struct{}),
+		loaderDone: make(chan struct{}),
+		writerDone: make(chan struct{}),
 	}
 	go c.run()
+	go c.loadCache()
+	go c.writeCacheLoop()
 	go c.reportMetrics()
 	go c.reportExperiments()
 	return c, nil
@@ -169,12 +186,15 @@ func (c *Client) Bool(key string, ctx map[string]any, def bool) bool {
 	return b
 }
 
-// Close stops the background goroutines and reports the last metrics and experiment events. It is idempotent.
+// Close stops the background goroutines, reports the last metrics and experiment events
+// and writes the last config to CacheFile. It is idempotent.
 func (c *Client) Close() error {
 	c.cancel()
 	<-c.done
 	<-c.metricsDone
 	<-c.experimentsDone
+	<-c.loaderDone
+	<-c.writerDone
 	return nil
 }
 
@@ -183,6 +203,7 @@ func (c *Client) Close() error {
 // The last config stays in use while the server cannot be reached.
 func (c *Client) run() {
 	defer close(c.done)
+	first := true
 	for attempt := 0; ; attempt++ {
 		got, err := c.consumeStream()
 		if c.ctx.Err() != nil {
@@ -195,6 +216,10 @@ func (c *Client) run() {
 			c.apply(cfg)
 		} else if c.ctx.Err() == nil {
 			c.report(err)
+		}
+		if first {
+			first = false
+			close(c.tried)
 		}
 		select {
 		case <-c.ctx.Done():
@@ -235,6 +260,7 @@ func (c *Client) consumeStream() (got bool, err error) {
 	}
 	defer res.Body.Close()
 	if res.StatusCode != 200 {
+		c.denyCacheOn(res.StatusCode)
 		return false, fmt.Errorf("bullship: %s returned %d", path, res.StatusCode)
 	}
 	r := bufio.NewReader(res.Body)
@@ -277,6 +303,7 @@ func (c *Client) fetchConfig() (*eval.Config, error) {
 	}
 	defer res.Body.Close()
 	if res.StatusCode != 200 {
+		c.denyCacheOn(res.StatusCode)
 		return nil, fmt.Errorf("bullship: %s returned %d", path, res.StatusCode)
 	}
 	var cfg eval.Config
@@ -303,6 +330,17 @@ func readLine(r *bufio.Reader, limit int) (string, error) {
 }
 
 func (c *Client) apply(cfg *eval.Config) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.use(cfg)
+	c.live.Store(cfg)
+	select {
+	case c.dirty <- struct{}{}:
+	default:
+	}
+}
+
+func (c *Client) use(cfg *eval.Config) {
 	c.trackRunning(cfg)
 	c.cfg.Store(cfg)
 	c.once.Do(func() { close(c.ready) })

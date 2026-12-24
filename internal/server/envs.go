@@ -4,7 +4,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strings"
 
+	"github.com/bullship-industries/bullship/eval"
 	"github.com/bullship-industries/bullship/internal/auth"
 	"github.com/bullship-industries/bullship/internal/store"
 )
@@ -125,6 +127,7 @@ func (a *App) envRoutes(mux *http.ServeMux) {
 		}
 		reply(w, sdkCallFrom(r.Context()).evaluateAll(env, cfg, ctx), nil)
 	}))))
+	mux.Handle("POST /api/environments/{env}/explain/{key}", admin(http.HandlerFunc(a.explain)))
 	server := a.require(auth.KeyServer)
 	mux.Handle("GET /api/environments/{env}/config", server(a.trackClient(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		env := r.PathValue("env")
@@ -135,6 +138,61 @@ func (a *App) envRoutes(mux *http.ServeMux) {
 		}
 		reply(w, cfg, nil)
 	}))))
+}
+
+const maxExplainedActual = 1024
+
+func (a *App) explain(w http.ResponseWriter, r *http.Request) {
+	env, key := r.PathValue("env"), r.PathValue("key")
+	if err := checkKeys(env, key); err != nil {
+		reply(w, nil, err)
+		return
+	}
+	notFound := fmt.Errorf("%w: flag %s in environment %s", store.ErrNotFound, key, env)
+	project, ok := a.store.FlagProject(key)
+	if !ok || a.requireVisible(r, project) != nil {
+		reply(w, nil, notFound)
+		return
+	}
+	var ctx map[string]any
+	if err := decode(w, r, &ctx); err != nil {
+		reply(w, nil, err)
+		return
+	}
+	cfg, ok := a.store.Config(env, a.sdkProjects(r))
+	if !ok {
+		reply(w, nil, notFound)
+		return
+	}
+	out, ok := cfg.Explain(key, ctx)
+	if !ok {
+		reply(w, nil, notFound)
+		return
+	}
+	shortenActuals(out)
+	reply(w, out, nil)
+}
+
+func shortenActuals(e eval.Explanation) {
+	short := map[string]string{}
+	for _, rule := range e.Rules {
+		for i := range rule.Conditions {
+			c := &rule.Conditions[i]
+			if c.Missing {
+				continue
+			}
+			text, seen := short[c.Attr]
+			if !seen {
+				if b, err := json.Marshal(c.Actual); err == nil && len(b) > maxExplainedActual {
+					text = strings.ToValidUTF8(string(b[:maxExplainedActual]), "")
+				}
+				short[c.Attr] = text
+			}
+			if text != "" {
+				c.Actual, c.Truncated = text, true
+			}
+		}
+	}
 }
 
 func (a *App) sdkProjects(r *http.Request) []string {

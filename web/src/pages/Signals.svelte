@@ -16,6 +16,7 @@
     type SignalRecord,
   } from '../api'
   import { db, errMsg, focus, notify } from '../store.svelte'
+  import { keepsTextValue, olderSdkNote, versionAndRegexOperators } from '../operators'
   import RowDelete from '../RowDelete.svelte'
   import Spinner from '../Spinner.svelte'
 
@@ -135,7 +136,7 @@
   }
 
   function toText({ op, value }: Condition): string {
-    if (op === 'contains') return String(value)
+    if (keepsTextValue(op)) return String(value)
     if (op === 'in' && Array.isArray(value)) {
       const simple = value.every((v) => typeof v !== 'object' && !show(v).includes(','))
       return simple ? value.map(show).join(', ') : JSON.stringify(value)
@@ -144,7 +145,7 @@
   }
 
   function toValue({ op, value }: FilterRow): unknown {
-    if (op === 'contains') return value
+    if (keepsTextValue(op)) return value
     if (op !== 'in') return parse(value)
     const whole = parse(value)
     if (Array.isArray(whole)) return whole
@@ -336,7 +337,7 @@
         <p class="dim">No service accounts yet. Create one with <code>POST /api/service-accounts</code>.</p>
       {/if}
 
-      <div class="panel-head"><b>Filters</b><small>All must match. A value is read as JSON when it parses, otherwise as text</small></div>
+      <div class="panel-head"><b>Filters</b><small>All must match. A value is read as JSON when it parses, otherwise as text. Version and regex operators always take text. {olderSdkNote}</small></div>
       {#each form.filters as f, i}
         <div class="fields">
           <label>Attribute<input class="mono" placeholder="commonLabels.severity" bind:value={f.attr} /></label>
@@ -344,6 +345,7 @@
             <select bind:value={f.op}>
               <option value="eq">eq</option><option value="neq">neq</option><option value="in">in</option>
               <option value="contains">contains</option><option value="gt">gt</option><option value="lt">lt</option>
+              {#each versionAndRegexOperators as o (o.op)}<option value={o.op}>{o.label}</option>{/each}
             </select>
           </label>
           <label>Value<input placeholder={f.op === 'in' ? 'critical, warning' : 'critical'} bind:value={f.value} /></label>

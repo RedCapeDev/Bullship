@@ -69,6 +69,11 @@ func stickyValue(v any) (string, bool) {
 }
 
 func (r Rule) Validate() error {
+	for _, c := range r.Conditions {
+		if err := c.checkOperand(); err != nil {
+			return err
+		}
+	}
 	if r.Rollout != nil {
 		p := r.Rollout.Percent
 		if math.IsNaN(p) || math.IsInf(p, 0) || p < 0 || p > 100 {

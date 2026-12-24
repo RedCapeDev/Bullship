@@ -34,6 +34,9 @@ Each row is a decision that is in force. Change a row in the same pull request t
 | Environment in the URL path | Explicit, cache-friendly, easy for SDKs |
 | Flag keys stay globally unique; project is a column on the definition (evaluate routes are project-free) | Evaluation and SDK routes keep their shape; moving a flag is a `PUT` with another `project` |
 | Shared `eval` package with immutable `eval.Config` snapshots | Server evaluation, config distribution and Go SDK evaluate through identical code and produce identical results |
+| Compiled `regex` patterns are cached in an immutable map of at most 1000 patterns | Evaluation reads a cached pattern without a lock |
+| OpenFeature support is OFREP on the server, not own providers | The community providers work in any language and the Bullship SDKs stay unchanged. Server and client keys only, because the key names the environment |
+| The OFREP `ETag` is a hash of the answer | It needs no version state |
 | Sentinel errors map to HTTP status in one place (`reply`) | `ErrInvalid`/`ErrNotFound`/`ErrConflict` give 400/404/409, anything else 500; handlers stay thin |
 
 ## SDKs and streams
@@ -42,6 +45,7 @@ Each row is a decision that is in force. Change a row in the same pull request t
 |---|---|
 | The TypeScript SDK reads streams with `fetch`, not `EventSource` | The same code runs in browsers and Node without a polyfill, and it can send headers |
 | The Go SDK is a package of the server module | The server and the SDK share the `eval/` package without a second release |
+| The Go and TypeScript SDKs can store the last config or values, only when you ask | An application can start during an outage. A stored copy is never used after a 401 or 403 |
 | The stream context travels in the `Bullship-Context` header | A URL, with the user attributes in it, ends up in proxy and ingress logs |
 
 ## Credentials and deployment

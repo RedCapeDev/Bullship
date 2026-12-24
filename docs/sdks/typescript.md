@@ -55,7 +55,8 @@ A browser application needs its origin in `BULLSHIP_CORS_ORIGINS` on the server,
 | `reconnectMs` | `number` | 30000 | longest wait between two attempts; 0, a negative number or NaN give the default |
 | `idleMs` | `number` | 50000 | reconnect when the stream sends nothing for this long; 0, a negative number or NaN give the default |
 | `experiments` | `boolean` | `false` | reports [experiment events](#typescript-sdk-and-experiments). Needs a server key, so never use it in a browser |
-| `onError` | `(error: Error) => void` | none | called for errors of experiment events only |
+| `storage` | `{ load(), save(data) }` | none | [keeps the last values across restarts](#keep-values-across-restarts) |
+| `onError` | `(error: Error) => void` | none | called for errors of experiment events and of `storage`, see [failures](#typescript-sdk-readiness-and-failures) |
 
 The constructor starts the connection at once and does not validate the options. A wrong URL, or a context over 8192 bytes (the server answers 400), leads to endless retries. Use a `ready` timeout to detect this.
 
@@ -69,17 +70,17 @@ The constructor starts the connection at once and does not validate the options.
 | `setContext(ctx): void` | reconnects with the new context. The old values stay until the new ones arrive. Does nothing to the connection after `close` |
 | `on('change', fn): () => void` | calls `fn(values)` for the first values and then when they differ. Returns a function that removes the listener. Any other event name throws |
 | `track(metric: string, value = 1): void` | records a value for the current context, see [experiments](#typescript-sdk-and-experiments). Does nothing without the `experiments` option |
-| `close(): Promise<void>` | stops the connection and the retries. The promise resolves when the last experiment events are sent, after 5 s at most |
+| `close(): Promise<void>` | stops the connection and the retries. The promise resolves when the last experiment events are sent and the last values are saved, after 5 s at most |
 
-The package also exports the types `Options` and `Context`.
+The package also exports the types `Options`, `Context` and `Storage`.
 
 ## TypeScript SDK readiness and failures
 
 - `ready()` without a timeout never settles while the server is unreachable. A `close` call before the first values leaves it pending.
 - A 401 or 403 stops the client. `ready()` rejects with an error such as `bullship: /api/environments/production/stream returned 401`. An unhandled rejection does not crash the process.
-- After a successful `ready()`, a later 401 or 403 stops updates without any signal. The values stay.
+- After a successful `ready()`, a later 401 or 403 stops updates. The values stay. The client tells `onError` only when it is still serving [stored values](#keep-values-across-restarts).
 - A call to `setContext` after a 401 or 403 tries to connect again. A `ready()` promise that rejected stays rejected.
-- The client reports connection errors to no callback. `onError` receives only errors of experiment events.
+- The client reports other connection errors to no callback.
 - Keep `change` listeners from throwing. A listener that throws drops the current connection.
 
 ## TypeScript SDK reconnect behaviour
@@ -90,6 +91,31 @@ The package also exports the types `Options` and `Context`.
 - An event longer than 16777216 characters drops the connection.
 
 The client runs on the JavaScript event loop, so it needs no locking. Its request headers and events are in the [protocol](protocol.md).
+
+## Keep values across restarts
+
+Set `storage` so that an application can start while the server is down. `load` returns the stored string or `null`, and `save` stores one. Both can return a promise.
+
+```ts
+const flags = new BullshipClient({
+  url: 'https://flags.example.com',
+  key: clientKey,
+  env: 'production',
+  context: { userId: '42' },
+  storage: {
+    load: () => localStorage.getItem('flags'),
+    save: (data) => localStorage.setItem('flags', data),
+  },
+})
+await flags.ready({ timeoutMs: 5000 })
+```
+
+- The client uses the stored values when the server gives none within 3 s or the first attempt fails. `ready()` then resolves and `change` listeners run. Values from the server replace them.
+- It never uses them after a 401 or 403.
+- It uses them only for the same `url`, `env` and `context`, and only before the first values from the server arrive.
+- It saves what the server sends, at most once a second and on `close`. One record holds one context.
+- The record holds the context in plain text. Treat it like the user data in it.
+- Errors of `load` and `save` go to `onError`.
 
 ## TypeScript SDK and experiments
 

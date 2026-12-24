@@ -28,6 +28,7 @@ Every page is plain Markdown and can be read on its own. In examples, `$BULLSHIP
 - [Go SDK](sdks/go.md): Install and use the Bullship Go SDK, which evaluates flags in your process from the environment config.
 - [TypeScript SDK](sdks/typescript.md): Install and use the Bullship TypeScript SDK in browsers and Node: options, methods, readiness and reconnect behaviour.
 - [Python, Java, .NET, Rust, PHP and Ruby SDKs](sdks/remote-clients.md): Install and use the Bullship remote-evaluation SDKs for Python, Java, .NET, Rust, PHP and Ruby, with their limits.
+- [OpenFeature (OFREP)](sdks/openfeature.md): How to read Bullship flags with OpenFeature OFREP providers, with routes, authentication, reasons, variants, errors, ETag and CORS.
 - [SDK wire protocol](sdks/protocol.md): The HTTP and server-sent events protocol a Bullship client uses: evaluate, stream, config, retries, metrics and experiment events.
 
 ## Reference

@@ -48,6 +48,10 @@ A condition is `{"attr": "country", "op": "eq", "value": "PL"}`.
 | `contains` | The attribute contains `value` as a substring | Both must be strings. Case sensitive. An empty `value` matches any string |
 | `gt` | The attribute is greater than `value` | Both must be numbers |
 | `lt` | The attribute is less than `value` | Both must be numbers |
+| `semver_eq` | The attribute is the same version as `value` | Both must be [version strings](#version-operators) |
+| `semver_gt`, `semver_gte` | The attribute is a newer version than `value`, or for `semver_gte` also the same | Version strings |
+| `semver_lt`, `semver_lte` | The attribute is an older version than `value`, or for `semver_lte` also the same | Version strings |
+| `regex` | The pattern in `value` matches anywhere in the attribute | Both must be strings. See [regex](#regex-operator) |
 
 Equality rules for `eq`, `neq` and `in`:
 
@@ -57,11 +61,33 @@ Equality rules for `eq`, `neq` and `in`:
 
 A condition on a missing attribute is false for every operator, including `neq`. An attribute that is present with the value `null` is not missing: it equals `null`.
 
-A type mismatch makes `gt`, `lt` and `contains` false. It does not raise an error. There are no regular expression, version or date operators.
+A type mismatch makes `gt`, `lt`, `contains`, `regex` and the version operators false. It does not raise an error. There are no date operators.
 
-The API does not check the `op` or `attr` of a condition in a flag rule. A condition with an unknown `op` is accepted and never matches. Segment conditions are checked when you save the segment.
+### Version operators
 
-[Signal filters](../guides/signals.md) use the same operators.
+The version operators follow Semantic Versioning 2.0.0 precedence. `1.10.0` is newer than `1.9.0`, and `2.0.0-rc.1` is older than `2.0.0`.
+
+- A leading `v` is accepted.
+- A missing minor or patch number counts as 0, so `1.2` equals `1.2.0`.
+- Build metadata after `+` is ignored.
+- A string with more than three numbers, a leading zero in a number or an invalid character is not a version and does not match.
+
+### Regex operator
+
+`regex` uses the Go RE2 syntax. The match is not anchored: use `^` and `$` to match the whole value. A pattern is at most 256 bytes. A value longer than 4096 bytes does not match.
+
+### Validation on save
+
+| Where | Unknown `op` | Invalid version or pattern in `value` |
+|---|---|---|
+| Segment conditions, [signal filters](../guides/signals.md) and safeguard filters | refused with 400 | refused with 400 |
+| Conditions of a flag rule or a release milestone | accepted, never matches | refused with 400 |
+
+The API does not check the `attr` of a condition in a flag rule.
+
+### Older Go SDKs
+
+The [Go SDK](../sdks/go.md) evaluates in your process. A Go SDK built before the version and regex operators treats a condition that uses them as not matched. Update such applications before you use these operators. Other SDKs receive values that the server evaluated, so they are not affected.
 
 ## Segments
 
@@ -154,6 +180,42 @@ The Go SDK adds two reasons of its own:
 | `not_found` | The configuration has no flag with this key |
 
 The server answers 404 for an unknown flag instead of a reason. [Insights](../guides/insights.md) counts evaluations by reason and also uses `stream` and `other` as counter names. Evaluation never returns those two.
+
+## Explain a value
+
+`POST /api/environments/{env}/explain/{key}` says why a flag has its value for a context. The body is the context object. The route is for management callers who can see the project of the flag, not for server or client keys. The call does not count as an evaluation in [insights](../guides/insights.md). The [Playground](../guides/flags.md#test-a-context-in-the-playground) shows the same data.
+
+```sh
+curl -X POST "$BULLSHIP_URL/api/environments/production/explain/new-checkout" \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"userId":"user-42","country":"PL"}'
+```
+
+With the flag state of the [worked example](#worked-example):
+
+```json
+{"value":false,"reason":"default","enabled":true,"rules":[
+  {"outcome":"conditions","conditions":[
+    {"attr":"country","op":"eq","expected":"PL","actual":"PL","missing":false,"matched":true},
+    {"attr":"plan","op":"in","expected":["beta","internal"],"actual":null,"missing":true,"matched":false,"segment":"beta-testers"}]},
+  {"outcome":"rollout","conditions":[],"rollout":{"attr":"userId","missing":false,"bucket":92.09,"limit":25}}
+]}
+```
+
+| `outcome` of a rule | Meaning |
+|---|---|
+| `matched` | The rule gave the value |
+| `conditions` | A condition or segment did not match |
+| `rollout` | Conditions matched, but the unit is outside the rollout or has no unit value |
+| `not_reached` | The flag is off, or an earlier rule matched |
+
+- `conditions` holds the rule's own conditions and those of its segments, which have a `segment` field.
+- `missing_segments` lists segment keys that the configuration does not hold.
+- `rollout` is present for a rule with a rollout or variants. `attr` is the unit attribute and `missing` says that the context has no unit value. `limit` is the rollout percent. `bucket` is the position of the unit on the same scale of 0 to 100, and appears when the context has a unit value.
+- An `actual` value over 1024 bytes of JSON is cut to a string, with `truncated: true`.
+
+An unknown flag or environment, and a flag in a project you cannot see, return 404.
 
 ## Worked example
 

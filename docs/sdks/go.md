@@ -77,6 +77,7 @@ func main() {
 | `App` | `string` | empty | sent as `X-Bullship-App`; names your application in [insights](../guides/insights.md) |
 | `MetricsInterval` | `time.Duration` | 1 minute (when 0) | how often the SDK reports evaluation counts; a negative value turns counting off |
 | `DisableExperiments` | `bool` | `false` | turns off [experiment events](#go-sdk-and-experiments) |
+| `CacheFile` | `string` | empty (off) | path of a file that [keeps the last config across restarts](#keep-the-config-across-restarts) |
 
 ## Go SDK functions and methods
 
@@ -87,7 +88,7 @@ func main() {
 | `(*Client) Value(key string, ctx map[string]any) (json.RawMessage, string, bool)` | value, reason, found |
 | `(*Client) Bool(key string, ctx map[string]any, def bool) bool` | the value when it is a JSON boolean, else `def` |
 | `(*Client) Track(metric string, ctx map[string]any, value float64)` | records a value for the unit in `ctx`, see [experiments](#go-sdk-and-experiments). It does not block and returns nothing |
-| `(*Client) Close() error` | stops the goroutines, sends the pending counts and experiment events with a 5 s limit, always returns nil. Safe to call more than once |
+| `(*Client) Close() error` | stops the goroutines, sends the pending counts and experiment events with a 5 s limit, writes the last config to `CacheFile`, always returns nil. Safe to call more than once |
 
 `Value` returns these results:
 
@@ -111,6 +112,28 @@ The SDK converts the context through JSON before it evaluates, so integers compa
 - A config larger than 16 MiB is refused.
 - The Go SDK has no permanent failure. It retries 401 and 403 too, reports each to `OnError`, and `Ready()` stays open until a config arrives.
 - The SDK ignores `Retry-After`.
+
+## Keep the config across restarts
+
+Set `CacheFile` so that an application can start while the server is down.
+
+```go
+client, err := bullship.New(ctx, bullship.Options{
+	URL:       "http://bullship.flags.svc",
+	Key:       os.Getenv("BULLSHIP_API_KEY"),
+	Env:       "production",
+	CacheFile: "/var/cache/checkout/flags.json",
+})
+```
+
+- The SDK uses the file when the server gives no config within 3 s or the first attempt fails. `Ready()` then closes. A config from the server replaces the stored one.
+- It never uses the file after the server answered 401 or 403.
+- The SDK writes the config that it receives to the file, at most once a second and on `Close`. It writes a temporary file with mode `0600` and renames it, so the directory must exist and be writable.
+- The file is used only for the same `URL` and `Env`. It is not bound to the key.
+- It holds the whole config, with rules and segments, in plain text.
+- A missing file is not an error. Other problems with the file go to `OnError`.
+
+Put the file on storage that survives a restart. In a container, this needs a volume.
 
 ## Go SDK metrics
 

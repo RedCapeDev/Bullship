@@ -147,6 +147,7 @@ func (a *App) Handler() http.Handler {
 	a.registerSignalRoutes(mux)
 	a.releaseTemplateRoutes(mux)
 	a.experimentRoutes(mux)
+	a.ofrepRoutes(mux)
 	sdk := a.require(auth.KeyServer, auth.KeyClient)
 	server := a.require(auth.KeyServer)
 	mux.Handle("GET /api/environments/{env}/stream", sdk(a.trackClient(a.streamHandler(streamHeartbeat))))
