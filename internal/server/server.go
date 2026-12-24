@@ -37,6 +37,9 @@ type App struct {
 	kube   *kube.Kube
 	prom   *monitor.Prom
 	ops    ops
+
+	counters *Counters
+	clients  *ClientTracker
 }
 
 // New takes the database lock, applies a staged restore, and loads the data.
@@ -92,7 +95,8 @@ func New(cfg config.Config) (*App, error) {
 	}
 	now := time.Now
 	pipes := pipeline.NewRepo(db, now)
-	a := &App{cfg: cfg, db: db, lock: lock, store: st, auth: au, authz: authz, pipes: pipes, kube: kubeClient(cfg), now: now}
+	a := &App{cfg: cfg, db: db, lock: lock, store: st, auth: au, authz: authz, pipes: pipes, kube: kubeClient(cfg), now: now, counters: &Counters{}}
+	a.clients = newClientTracker(func() time.Time { return a.now() })
 	if cfg.PrometheusURL != "" {
 		a.prom = monitor.NewProm(cfg.PrometheusURL)
 	}
@@ -105,6 +109,8 @@ func New(cfg config.Config) (*App, error) {
 	a.ops.started = time.Now()
 	a.sched = scheduler.New(db, func() time.Time { return a.now() })
 	a.sched.Every("audit.purge", 24*time.Hour, a.purgeAudit)
+	a.sched.Every("insights.flush", insightsFlushEvery, func(ctx context.Context) error { return a.flushInsights(ctx, a.now()) })
+	a.sched.Every("insights.rollup", insightsRollupEvery, func(ctx context.Context) error { return rollupCounts(ctx, a.db, a.now()) })
 	st.InitCR(a.sched, func() time.Time { return a.now() })
 	a.sched.Start(context.Background())
 	return a, nil
@@ -128,10 +134,11 @@ func (a *App) Handler() http.Handler {
 	a.changeRequestRoutes(mux)
 	a.pipelineRoutes(mux)
 	a.monitorRoutes(mux)
+	a.insightsRoutes(mux)
 	sdk := a.require(auth.KeyServer, auth.KeyClient)
 	server := a.require(auth.KeyServer)
-	mux.Handle("GET /api/environments/{env}/stream", sdk(streamHandler(a.store, streamHeartbeat)))
-	mux.Handle("GET /api/environments/{env}/config/stream", server(configStreamHandler(a.store, streamHeartbeat)))
+	mux.Handle("GET /api/environments/{env}/stream", sdk(a.trackClient(streamHandler(a.store, streamHeartbeat))))
+	mux.Handle("GET /api/environments/{env}/config/stream", server(a.trackClient(configStreamHandler(a.store, streamHeartbeat))))
 	dist, _ := fs.Sub(web.Dist, "dist")
 	mux.Handle("/", http.FileServerFS(dist))
 	// Probes sit outside observe: kubelet calls would drown the request counters and the log.
@@ -215,6 +222,11 @@ func (a *App) Close() error {
 	}
 	if a.sched != nil {
 		a.sched.Stop()
+	}
+	if a.counters != nil {
+		if err := flushCounts(context.Background(), a.db, a.counters, a.now()); err != nil {
+			slog.Error("close", "err", err)
+		}
 	}
 	if a.auth != nil {
 		a.auth.Close()

@@ -14,6 +14,7 @@
   import Rocket from '@lucide/svelte/icons/rocket'
   import ScrollText from '@lucide/svelte/icons/scroll-text'
   import GitPullRequest from '@lucide/svelte/icons/git-pull-request'
+  import ChartLine from '@lucide/svelte/icons/chart-line'
   import KeyRound from '@lucide/svelte/icons/key-round'
   import UsersRound from '@lucide/svelte/icons/users-round'
   import LogOut from '@lucide/svelte/icons/log-out'
@@ -34,6 +35,7 @@
   import Releases from './pages/Releases.svelte'
   import Audit from './pages/Audit.svelte'
   import ChangeRequests from './pages/ChangeRequests.svelte'
+  import Insights from './pages/Insights.svelte'
   import Progress from './Progress.svelte'
   import Spinner from './Spinner.svelte'
   import { DUR, ms, rise } from './motion'
@@ -54,6 +56,7 @@
         { id: 'projects', label: 'Projects', icon: FolderKanban, count: () => db.projects.length },
         { id: 'environments', label: 'Environments', icon: Layers, count: () => db.envs.length },
         { id: 'change-requests', label: 'Change requests', icon: GitPullRequest },
+        { id: 'insights', label: 'Insights', icon: ChartLine },
       ],
     },
     {
@@ -167,6 +170,8 @@
         <Audit />
       {:else if ui.page === 'change-requests'}
         <ChangeRequests />
+      {:else if ui.page === 'insights'}
+        <Insights />
       {:else if ui.page === 'monitoring'}
         {#await import('./pages/Monitoring.svelte')}
           <div class="page" aria-busy="true"><span class="lazy"><Spinner size={18} /><span class="sr">Loading</span></span></div>

@@ -1,7 +1,8 @@
 <script lang="ts">
   import Plus from '@lucide/svelte/icons/plus'
   import Search from '@lucide/svelte/icons/search'
-  import { deleteFlag, listFlags, putFlag, putState, type Env, type FlagView, type State } from '../api'
+  import { onMount } from 'svelte'
+  import { deleteFlag, listFlags, putFlag, putState, sparklines, type Env, type FlagView, type State } from '../api'
   import { db, errMsg, notify, PROD, refresh, run, slug, ui, focus } from '../store.svelte'
   import RowDelete from '../RowDelete.svelte'
   import Skeleton from '../Skeleton.svelte'
@@ -10,9 +11,16 @@
   import { DUR, fadeIn, fadeOut, ms, pop } from '../motion'
   import RuleEditor from '../pipelines/RuleEditor.svelte'
   import Timeline from '../components/Timeline.svelte'
+  import Sparkline from '../components/Sparkline.svelte'
   import CRDialog from '../components/CRDialog.svelte'
 
   let q = $state('')
+  let spark = $state<Record<string, number[]> | null>(null)
+
+  onMount(() => {
+    sparklines(7).then((lines) => (spark = lines), () => {})
+  })
+
   let creating = $state(false)
   let form = $state({ key: '', description: '', project: 'default' })
   let formError = $state('')
@@ -35,9 +43,9 @@
   )
   const hasProd = $derived(db.envs.some((e) => e.key === PROD))
   const prodOn = $derived(db.flags.filter((f) => f.environments[PROD]?.enabled).length)
-  const cols = $derived(`minmax(0,2.4fr) minmax(0,1fr) repeat(${Math.max(1, db.envs.length)}, minmax(${db.envs.length > 1 ? '110px' : '130px'},0.8fr)) 120px`)
+  const cols = $derived(`minmax(0,2.4fr) minmax(0,1fr) repeat(${Math.max(1, db.envs.length)}, minmax(${db.envs.length > 1 ? '110px' : '130px'},0.8fr)) 90px 120px`)
   // Each environment column needs room; below this width the table scrolls instead of squeezing the flag column.
-  const minWidth = $derived(Math.max(720, 520 + db.envs.length * 126))
+  const minWidth = $derived(Math.max(810, 610 + db.envs.length * 126))
 
   $effect(() => {
     if (pending) dialog?.showModal()
@@ -194,10 +202,11 @@
       <div class="tr th">
         <span>Flag</span><span>Project</span>
         {#each db.envs as e (e.key)}<span>{e.name || e.key}</span>{/each}
+        <span>7d</span>
         <span></span>
       </div>
       {#if !db.loaded}
-        <Skeleton rows={5} cols={2 + db.envs.length} />
+        <Skeleton rows={5} cols={3 + db.envs.length} />
       {:else}
       {#each visible as f (f.key)}
         <div class="tr" in:fadeIn out:fadeOut animate:flip={{ duration: ms(DUR.base) }}>
@@ -214,6 +223,7 @@
               onclick={() => toggle(f, e)}><i></i>{on ? 'On' : 'Off'}</button
             >
           {/each}
+          <div>{#if spark}<Sparkline values={spark[f.key] ?? []} />{/if}</div>
           <RowDelete onconfirm={() => run(() => deleteFlag(f.key), `${f.key} deleted`, 'off')} />
         </div>
       {:else}

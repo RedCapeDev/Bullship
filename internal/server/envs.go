@@ -79,7 +79,7 @@ func (a *App) envRoutes(mux *http.ServeMux) {
 		}
 		reply(w, stored, nil)
 	})))
-	mux.Handle("POST /api/environments/{env}/evaluate/{key}", sdk(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	mux.Handle("POST /api/environments/{env}/evaluate/{key}", sdk(a.trackClient(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		env, key := r.PathValue("env"), r.PathValue("key")
 		if err := checkKeys(env, key); err != nil {
 			reply(w, nil, err)
@@ -100,13 +100,14 @@ func (a *App) envRoutes(mux *http.ServeMux) {
 			return
 		}
 		v, why, _ := cfg.Evaluate(key, ctx)
+		sdkCallFrom(r.Context()).count(env, key, why)
 		reply(w, struct {
 			Key    string          `json:"key"`
 			Value  json.RawMessage `json:"value"`
 			Reason string          `json:"reason"`
 		}{key, v, why}, nil)
-	})))
-	mux.Handle("POST /api/environments/{env}/evaluate", sdk(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	}))))
+	mux.Handle("POST /api/environments/{env}/evaluate", sdk(a.trackClient(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		env := r.PathValue("env")
 		if err := checkKeys(env); err != nil {
 			reply(w, nil, err)
@@ -122,10 +123,10 @@ func (a *App) envRoutes(mux *http.ServeMux) {
 			reply(w, nil, fmt.Errorf("%w: environment %s", store.ErrNotFound, env))
 			return
 		}
-		reply(w, cfg.EvaluateAll(ctx), nil)
-	})))
+		reply(w, sdkCallFrom(r.Context()).evaluateAll(env, cfg, ctx), nil)
+	}))))
 	server := a.require(auth.KeyServer)
-	mux.Handle("GET /api/environments/{env}/config", server(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	mux.Handle("GET /api/environments/{env}/config", server(a.trackClient(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		env := r.PathValue("env")
 		cfg, ok := a.store.Config(env, projectsFrom(r))
 		if !ok {
@@ -133,7 +134,7 @@ func (a *App) envRoutes(mux *http.ServeMux) {
 			return
 		}
 		reply(w, cfg, nil)
-	})))
+	}))))
 }
 
 func projectsFrom(r *http.Request) []string {
