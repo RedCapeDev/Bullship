@@ -37,7 +37,7 @@ Run the narrowest test while you work and the full set for the areas you touched
 
 - Write no comments. Use names, types and small functions to explain the code, and put the reason for a decision in the commit message or `docs/arc42.md`. Only directives such as `//go:embed` and the version tag after a pinned action SHA are allowed.
 - Leave existing comments alone unless your change makes them wrong. Then delete them.
-- `docs/` mentions `ponytail:` comments for known limits. Do not add new ones. Record the limit in section 11 of `docs/arc42.md`.
+- Older code and plans use `ponytail:` comments for known limits. Do not add new ones. Record the limit in section 11 of `docs/arc42.md`.
 - Go: use the standard library. Wrap the sentinel errors of `internal/store/errors.go` with `%w` and let `reply` choose the status. Pass `ctx` first. Every goroutine needs an owner and a way to stop.
 - Svelte: use runes, `web/src/api.ts` for requests, the CSS variables in `web/src/app.css` for colours, and `web/src/motion.ts` for transitions. Handle loading, empty and error states. Every control works with the keyboard and has a label.
 
