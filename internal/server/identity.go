@@ -162,6 +162,27 @@ func (a *App) identityRoutes(mux *http.ServeMux) {
 		s, err := a.authz.CreateServiceAccount(r.Context(), body.Name, body.RootRole)
 		reply(w, s, err)
 	})))
+	mux.Handle("PUT /api/service-accounts/{id}", admin(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := a.authorize(r, auth.PermUserManage, "", ""); err != nil {
+			reply(w, nil, err)
+			return
+		}
+		id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+		if err != nil {
+			reply(w, nil, fmt.Errorf("%w: service account id", store.ErrInvalid))
+			return
+		}
+		var body auth.ServiceAccountUpdate
+		if err := decode(w, r, &body); err != nil {
+			reply(w, nil, err)
+			return
+		}
+		s, err := a.authz.UpdateServiceAccount(r.Context(), id, body)
+		if err == nil && body.RootRole != nil {
+			a.store.Broker.Kick()
+		}
+		reply(w, s, err)
+	})))
 	mux.Handle("DELETE /api/service-accounts/{id}", admin(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if err := a.authorize(r, auth.PermUserManage, "", ""); err != nil {
 			reply(w, nil, err)

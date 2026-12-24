@@ -67,7 +67,7 @@ export type Assignment = {
   role: string
 }
 export type User = { id: number; email: string; name: string; root_role: string; disabled: boolean }
-export type ServiceAccount = { id: number; name: string; root_role: string }
+export type ServiceAccount = { id: number; name: string; root_role: string; created_at: string }
 
 export type Graph = { nodes: GNode[]; edges: GEdge[] }
 export type GNode = { id: string; type: string; label: string; params: Record<string, unknown>; position: { x: number; y: number } }
@@ -302,6 +302,7 @@ export interface ApiKey {
   last_used_at: string | null
   revoked_at: string | null
   static: boolean
+  service_account_id: number
 }
 
 const TOKEN_KEY = 'bullship_token'
@@ -453,6 +454,15 @@ export const putAccess = (project: string, assignments: Assignment[]) =>
   call<Assignment[]>('PUT', `/api/projects/${encodeURIComponent(project)}/access`, assignments)
 export const listUsers = () => call<User[]>('GET', '/api/users')
 export const listServiceAccounts = () => call<ServiceAccount[]>('GET', '/api/service-accounts')
+export const createServiceAccount = (b: { name: string; root_role: string }) =>
+  call<ServiceAccount>('POST', '/api/service-accounts', b)
+export const updateServiceAccount = (id: number, b: { name: string; root_role: string }) =>
+  call<ServiceAccount>('PUT', `/api/service-accounts/${id}`, b)
+export const deleteServiceAccount = async (id: number) => {
+  await call('DELETE', `/api/service-accounts/${id}`)
+}
+export const createServiceAccountKey = (id: number, name: string) =>
+  call<{ key: ApiKey; token: string }>('POST', `/api/service-accounts/${id}/keys`, { name })
 
 export const listKeys = () => call<ApiKey[]>('GET', '/api/api-keys')
 export const createKey = (b: { name: string; type: KeyType; env?: string; projects?: string[] }) =>

@@ -40,7 +40,7 @@ Bullship records configuration changes as audit events in the SQLite database. A
 | Setting | `setting.updated` |
 | API key | `apikey.created`, `apikey.revoked` |
 | User | `user.created`, `user.updated`, `user.deleted` |
-| Service account | `service_account.created`, `service_account.deleted` |
+| Service account | `service_account.created`, `service_account.updated`, `service_account.deleted` |
 | Role | `role.created`, `role.updated`, `role.deleted` |
 | Group | `group.created`, `group.updated`, `group.deleted` |
 | Change request | `cr.settings`, `cr.created`, `cr.updated`, `cr.submitted`, `cr.approved`, `cr.rejected`, `cr.cancelled`, `cr.scheduled`, `cr.applied`, `cr.conflict`, `cr.failed` |
