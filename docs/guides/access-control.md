@@ -13,7 +13,7 @@ description: "Users, sign-in, sessions, OIDC, service accounts, API keys, roles,
 | Service account | Admin key that belongs to the service account | Root role and project roles |
 | Admin key without a service account, and the admin token | Bearer token | Nothing. It can do everything a management route allows |
 | Server key | Bearer token | One environment and a list of projects. SDK routes only |
-| Client key | Bearer token, or `?key=` on stream routes | One environment and a list of projects. Evaluate and flag stream routes only |
+| Client key | Bearer token, or `?key=` on stream routes | One environment and a list of projects. Evaluate, flag stream and [OFREP](../sdks/openfeature.md) routes only |
 | Signal endpoint | Endpoint token | One signal endpoint. See [signals](signals.md) |
 
 A "management caller" in these docs is a user or a caller with an admin key.
@@ -28,6 +28,8 @@ Bullship authenticates a request in this order.
 2. If there is no Bearer header and the path ends in `/stream`, the `key` query parameter.
 3. If there is no token from step 1 or 2, the `bullship_session` cookie.
 4. Otherwise the request gets 401 `unauthorized: missing token`.
+
+[OFREP routes](../sdks/openfeature.md#ofrep-authentication) also accept the key in `X-API-Key`.
 
 A token is compared with the admin token first, then with the hashes of the API keys. `?key=` accepts only client keys, because a URL appears in proxy logs. Any other token in `?key=` gets 401.
 
@@ -123,7 +125,7 @@ At each OIDC sign-in, Bullship updates the membership of every group that has a 
 |---|---|---|---|
 | `admin` | None | All, or what the [service account](#service-accounts) can see | Management API and SDK routes |
 | `server` | One, required | A list, default `["*"]` | Evaluate, stream, config, metrics, experiment events |
-| `client` | One, required | A list, default `["*"]` | Evaluate and flag stream. Public, safe for a browser |
+| `client` | One, required | A list, default `["*"]` | Evaluate, flag stream and OFREP. Public, safe for a browser |
 
 | Token | Format |
 |---|---|

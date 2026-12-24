@@ -15,7 +15,7 @@ Send a token as a Bearer token.
 curl "$BULLSHIP_URL/api/flags" -H "Authorization: Bearer $TOKEN"
 ```
 
-A signed-in user sends the `bullship_session` cookie. Stream routes also accept a client key as `?key=`. See [access control](../guides/access-control.md) for the order of checks, key types and token formats.
+A signed-in user sends the `bullship_session` cookie. Stream routes also accept a client key as `?key=`, and [OFREP routes](../sdks/openfeature.md) also accept `X-API-Key`. See [access control](../guides/access-control.md) for the order of checks, key types and token formats.
 
 | Caller name on this page | Meaning |
 |---|---|
@@ -49,6 +49,7 @@ Keys of flags, environments, projects, segments, roles, groups, signal endpoints
 | 200 | Success with a JSON body |
 | 202 | Signal accepted |
 | 204 | Success with no body (`/api/metrics`, `/api/experiment-events`, CORS preflight) |
+| 304 | The [OFREP](../sdks/openfeature.md#ofrep-etag) answer did not change |
 | 400 | Invalid input |
 | 401 | Missing or invalid credential |
 | 403 | The caller may not do this |
@@ -62,7 +63,7 @@ Deletions return `{"ok":true}`. The pipeline and run routes return `{}`, and `DE
 
 ## Error format
 
-An error is plain text, not JSON: a category, a colon and a detail.
+An error is plain text, not JSON: a category, a colon and a detail. [OFREP routes](../sdks/openfeature.md#ofrep-errors) answer with JSON instead.
 
 ```text
 conflict: built-in role viewer
@@ -88,7 +89,7 @@ A body over its limit returns 400. Headers over the limit get 431. The server do
 
 ## CORS
 
-CORS headers apply only to `/api/environments/{env}/stream`, `/api/environments/{env}/evaluate` and `/api/environments/{env}/evaluate/{key}`, and only for an origin that is listed exactly in `BULLSHIP_CORS_ORIGINS`.
+CORS headers apply only to `/api/environments/{env}/stream`, `/api/environments/{env}/evaluate`, `/api/environments/{env}/evaluate/{key}` and the [OFREP routes](../sdks/openfeature.md), and only for an origin that is listed exactly in `BULLSHIP_CORS_ORIGINS`.
 
 | Response header | Value |
 |---|---|
@@ -98,6 +99,8 @@ CORS headers apply only to `/api/environments/{env}/stream`, `/api/environments/
 | `Access-Control-Allow-Headers` (preflight) | `Authorization, Content-Type, Bullship-Context, X-Bullship-App, X-Bullship-Instance` |
 | `Access-Control-Allow-Methods` (preflight) | `GET, POST, OPTIONS` |
 | `Access-Control-Max-Age` (preflight) | `600` |
+
+The OFREP routes also allow `If-None-Match` and `X-API-Key` and expose `ETag`.
 
 A preflight from a listed origin returns 204.
 
@@ -193,6 +196,9 @@ Every response except `/livez`, `/readyz` and the metrics listener has these hea
 | `GET /api/environments/{env}/stream` | Server or client key | [Protocol](../sdks/protocol.md) |
 | `GET /api/environments/{env}/config` | Server key | [Protocol](../sdks/protocol.md) |
 | `GET /api/environments/{env}/config/stream` | Server key | [Protocol](../sdks/protocol.md) |
+| `POST /api/environments/{env}/explain/{key}` | Management, project visible | [Evaluation](evaluation.md#explain-a-value) |
+| `POST /ofrep/v1/evaluate/flags` | Server key or client key only | [OpenFeature](../sdks/openfeature.md) |
+| `POST /ofrep/v1/evaluate/flags/{key}` | Server key or client key only | [OpenFeature](../sdks/openfeature.md) |
 | `POST /api/metrics` | Server key only | [Insights](../guides/insights.md) |
 | `POST /api/experiment-events` | Server key only | [Experiments](../guides/experiments.md) |
 

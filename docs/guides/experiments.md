@@ -6,17 +6,29 @@ description: How to run an A/B test on a flag rule, send exposure and value even
 
 An experiment measures the [variants](../reference/evaluation.md#variants) of one rule of one flag in one environment. Your application reports which units saw which variant and what they did. Bullship compares each variant with a control variant.
 
-Experiments are managed through the HTTP API. The web UI has no experiments page. The [Go SDK](../sdks/go.md#go-sdk-and-experiments) and, on a server, the [TypeScript SDK](../sdks/typescript.md#typescript-sdk-and-experiments) send experiment events. With another SDK, the results count nothing until your application sends the events itself.
+You manage experiments on the [Experiments page](#experiments-in-the-web-ui) of the web UI or through the [HTTP API](#http-api). The [Go SDK](../sdks/go.md#go-sdk-and-experiments) and, on a server, the [TypeScript SDK](../sdks/typescript.md#typescript-sdk-and-experiments) send experiment events. With another SDK or an [OFREP provider](../sdks/openfeature.md), the results count nothing until your application sends the events itself.
 
 ## Set up and run an experiment
 
 1. Give the flag a rule with 2 to 10 variants that have a weight above 0.
-2. Create the experiment with `PUT /api/experiments/{key}`. It is a `draft`.
+2. Create the experiment in the UI or with `PUT /api/experiments/{key}`. It is a `draft`.
 3. Start it.
 4. Read the flag and record values with `Track` or `track` of the Go or TypeScript SDK, or send [events](#send-experiment-events) yourself.
 5. Read the [results](#results).
 6. Stop it.
 7. Ship a variant, or edit the flag yourself.
+
+## Experiments in the web UI
+
+The Experiments page lists the experiments of the projects you can see, with flag, environment, state and start date.
+
+- **New experiment** saves a draft. You choose an environment, a flag, a rule with at least two variants, the control variant and 1 to 5 metrics, one of them primary.
+- A draft can be edited, started or deleted.
+- A running or stopped experiment shows a verdict for the primary metric, and for each metric a table of the variants and a chart of the difference from the control. **Refresh** reads new totals.
+- The page warns about a bad sample ratio, about rejected events and about less than 7 days of data.
+- **Stop** ends data collection. **Ship** then writes one variant to the rule, or creates a change request in a protected environment.
+
+The Flags page marks a flag that has a running experiment.
 
 ## Experiment states
 

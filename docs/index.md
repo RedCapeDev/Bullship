@@ -41,6 +41,7 @@ This documentation describes the code in the same commit. A released version can
 | [Go SDK](sdks/go.md) | Local evaluation in your process |
 | [TypeScript SDK](sdks/typescript.md) | Browser and Node, evaluated flags for one context |
 | [Remote clients](sdks/remote-clients.md) | Python, Java, .NET, Rust, PHP and Ruby |
+| [OpenFeature](sdks/openfeature.md) | OFREP providers without a Bullship SDK |
 | [Wire protocol](sdks/protocol.md) | What a new client must implement |
 
 ## Reference

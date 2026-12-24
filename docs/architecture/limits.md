@@ -21,13 +21,23 @@ Each row is a limit that the code has on purpose or for now. Add a row in the sa
 | Metrics are counters and gauges | No latency histograms | Measure latency at the proxy |
 | The server speaks plain HTTP | Tokens are readable on an unencrypted path | End TLS at the proxy, see [harden a deployment](../operations/security.md) |
 
+## SDKs and OpenFeature
+
+| Limit | Effect | What to do |
+|---|---|---|
+| Only the Go and TypeScript SDKs can keep flags across restarts | A new process of another SDK has no flags while the server is down | Choose safe defaults, see [SDKs](../sdks/index.md) |
+| The Go cache file is not bound to the API key | A process with another key for the same URL and environment reads it | Give each application its own file |
+| OFREP has no stream and records no experiment exposures | Changes arrive at the next poll, and experiments miss these users | Use a Bullship SDK |
+
 ## Flag changes
 
 | Limit | Effect | What to do |
 |---|---|---|
 | A flag state write has no version check | Two people who edit the same flag state at once overwrite each other. The last write wins | Require [change requests](../guides/change-requests.md), which check versions |
 | Conditions of a flag rule are not checked for a known `op` | A misspelled operator is stored and never matches | Test the flag in the Playground |
-| There are no regular expression, version or date operators | Such targeting needs a computed context attribute | Compute the attribute in the application |
+| There are no date operators | Date targeting needs a computed context attribute | Compute the attribute in the application |
+| A `regex` value over 4096 bytes does not match | A long attribute is never targeted by a pattern | Send a shorter attribute |
+| Older Go SDKs do not know the version and regex operators | They treat such conditions as not matched | Update the SDK before you use the operators |
 | A `PUT` of a flag without `project` moves it to `default` | A partial update can move a flag | Always send `project` |
 
 ## Access and audit

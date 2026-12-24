@@ -32,7 +32,7 @@ One process owns one SQLite file. All flag reads come from memory. SQLite is the
 | Path | Responsibility |
 |---|---|
 | `cmd/bullship/` | `main()`, subcommands, JSON logs, Go memory limit from the cgroup |
-| `eval/` | Pure evaluation: rules, segments, rollouts, variants, `eval.Config`. Shared with the Go SDK |
+| `eval/` | Pure evaluation: rules, operators, segments, rollouts, variants, explanations, `eval.Config`. Shared with the Go SDK |
 | `internal/config/` | All `BULLSHIP_*` variables, checked at start |
 | `internal/database/` | File lock, connection, migrations, backup and restore |
 | `internal/store/` | Flags, environments, projects, segments, change requests and experiments in memory and SQLite, and the broker for streams |
@@ -40,7 +40,7 @@ One process owns one SQLite file. All flag reads come from memory. SQLite is the
 | `internal/audit/` | Actor in the request context and audit event writes |
 | `internal/scheduler/` | One worker for periodic tasks and durable one-shot jobs |
 | `internal/experiment/` | Experiment statistics |
-| `internal/server/` | HTTP routes, streams, insights, signals, release plans, probes, metrics |
+| `internal/server/` | HTTP routes, streams, OFREP, insights, signals, release plans, probes, metrics |
 | `internal/pipeline/` | Pipeline graphs, blocks, run engine, plan preview |
 | `internal/kube/` | Small `net/http` client for Jobs, pods and logs |
 | `internal/monitor/` | Prometheus range queries and pod parsing |
@@ -92,7 +92,7 @@ One-shot jobs are rows in SQLite. A job that was due while the server was down r
 
 ## Rules that keep the server correct
 
-- Evaluate and stream routes read memory only.
+- Evaluate, stream and OFREP routes read memory only.
 - There is one SQLite connection. Code closes a result set before the next query, and inside a transaction uses only that transaction.
 - Commit first, then change memory and publish.
 - A change and its audit event share one transaction.

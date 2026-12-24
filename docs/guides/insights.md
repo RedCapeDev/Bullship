@@ -14,6 +14,7 @@ Insights shows how often each flag is evaluated, which clients connect and which
 | `POST /api/environments/{env}/evaluate/{key}` | One count for the flag, with the evaluation reason |
 | `POST /api/environments/{env}/evaluate` | One count for each returned flag |
 | A snapshot sent on `GET /api/environments/{env}/stream` | One count for each flag, with the reason `stream` |
+| [OFREP](../sdks/openfeature.md) requests | One count for each evaluated flag, also when the answer is 304 |
 | `POST /api/metrics` | The counts that the SDK reports |
 
 - Only server and client keys count. A request with an admin key, such as a test in the UI, does not.

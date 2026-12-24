@@ -53,12 +53,15 @@ A segment edit changes every rule that uses the segment, at once. The API refuse
 | Page | Actions |
 |---|---|
 | Flags | Create and delete flags, toggle a flag per environment, edit `default` and rules, view the timeline, start a release |
+| Experiments | Run [experiments](experiments.md#experiments-in-the-web-ui) |
 | Segments | Create and delete segments |
 | Projects | Manage projects |
 | Environments | Manage environments |
-| Playground | Evaluate a flag for a context |
+| Playground | [Explain a value](#test-a-context-in-the-playground) for a context |
 
 A toggle in the `production` environment asks for confirmation. When the environment requires approval, the Flags page offers to create a change request instead.
+
+The editors of rules and segments offer all [condition operators](../reference/evaluation.md#condition-operators). Version and regex operators take the value as plain text.
 
 In the rule editor, a new rule has the value `false`. When you add variants to it, set the rule value to `null`, or the save fails.
 
@@ -82,6 +85,7 @@ In the rule editor, a new rule has the value `false`. When you add variants to i
 | `GET /api/segments/{key}/usage` | Signed in user or admin key | List the rules that use a segment |
 | `POST /api/environments/{env}/evaluate/{key}` | Server, client or admin key | Evaluate one flag |
 | `POST /api/environments/{env}/evaluate` | Server, client or admin key | Evaluate all flags |
+| `POST /api/environments/{env}/explain/{key}` | Signed in user or admin key | [Explain a value](../reference/evaluation.md#explain-a-value) |
 
 A flag state has no single-item `GET`. Read it from `GET /api/flags`.
 
@@ -148,7 +152,7 @@ The response is `{"ok":true}`. Returns 404 for an unknown flag. Returns 409 when
 
 The server ignores a `version` in the body and does not compare it. The last write wins.
 
-Returns 400 for an empty or `null` body, an invalid rollout or variant list, or an unknown segment. Returns 404 for an unknown flag or environment. Returns 409 when the environment requires change requests, or when a running experiment locks the rules.
+Returns 400 for an empty or `null` body, an invalid rollout or variant list, an invalid [version or regex value](../reference/evaluation.md#validation-on-save), or an unknown segment. Returns 404 for an unknown flag or environment. Returns 409 when the environment requires change requests, or when a running experiment locks the rules.
 
 ```sh
 curl -X PUT "$BULLSHIP_URL/api/environments/production/flags/new-checkout" \
@@ -216,7 +220,7 @@ curl -X PUT "$BULLSHIP_URL/api/projects/shop" \
 | `name` | string | No | empty | |
 | `description` | string | No | empty | |
 | `project` | string | No | empty (global) | Must exist |
-| `conditions` | array | Yes | | At least one. Each needs a non-empty `attr` and a known `op` |
+| `conditions` | array | Yes | | At least one. Each needs a non-empty `attr`, a known `op` and a [valid value for it](../reference/evaluation.md#validation-on-save) |
 
 Returns 400 for missing or invalid conditions or an unknown project, and 409 in the cases listed under [segments](#segments).
 
@@ -277,4 +281,4 @@ curl -X POST "$BULLSHIP_URL/api/environments/production/evaluate" \
 
 ## Test a context in the playground
 
-The Playground page takes an environment, a flag and a context as JSON, and shows the value and the reason. It calls the evaluate endpoint, so it works when you sign in to the UI with an admin token. With an email and password session the request returns 403.
+The Playground page takes an environment, a flag and a context as a JSON object. It shows the value, the reason and, for each rule, which conditions and rollout matched. It uses the [explain endpoint](../reference/evaluation.md#explain-a-value), so it works with every kind of sign-in and records no evaluation.

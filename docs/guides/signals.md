@@ -87,7 +87,7 @@ A filter has `attr`, `op` and `value`. Bullship turns the signal body into dot p
 | `{"commonLabels":{"severity":"critical"}}` | `commonLabels.severity` |
 | `{"alerts":[{"labels":{"service":"checkout"}}]}` | `alerts.0.labels.service` |
 
-The operators are `eq`, `neq`, `in`, `contains`, `gt` and `lt`. They work as in [flag conditions](../reference/evaluation.md). A filter on a missing path does not match, also with `neq`. A JSON key that contains a dot can produce the same path as a nested value.
+The operators are the [condition operators](../reference/evaluation.md#condition-operators) of flags, and they work the same way. A filter on a missing path does not match, also with `neq`. A JSON key that contains a dot can produce the same path as a nested value.
 
 ## Send a signal
 

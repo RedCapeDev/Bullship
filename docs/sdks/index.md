@@ -18,7 +18,7 @@ description: Which Bullship SDK to use, how all SDKs behave during outages, how 
 | PHP | on the server | client (or server) | stream, blocking loop | PHP 8.1 | [Remote clients](remote-clients.md#php-sdk) |
 | Ruby | on the server | client (or server) | stream, background thread | Ruby 3.1 | [Remote clients](remote-clients.md#ruby-sdk) |
 
-For another language, follow the [wire protocol](protocol.md).
+For another language, follow the [wire protocol](protocol.md) or use an [OpenFeature OFREP provider](openfeature.md).
 
 A remote-evaluation client holds values for one context, such as one user. It fits a browser or a mobile application. A server that handles many users needs the Go SDK or one `evaluate` request per user ([protocol](protocol.md#evaluate-flags-with-one-request)).
 
@@ -30,14 +30,14 @@ The repository's release workflow publishes the server image and the Helm chart.
 
 A Bullship server runs as one pod. An upgrade or a node drain stops it for a few seconds. Every SDK keeps the last flags it received and uses them while the server is down, and reconnects by itself. An outage means that nobody can change flags.
 
-The SDKs keep the flags in memory only. A process that starts while the server is down has no flags.
+A process that starts while the server is down has no flags. The Go SDK can keep the last config in a file ([`CacheFile`](go.md#keep-the-config-across-restarts)) and the TypeScript SDK can keep the last values in your storage ([`storage`](typescript.md#keep-values-across-restarts)). Both then start from the stored copy. The other SDKs keep flags in memory only.
 
 ## Differences between the SDKs
 
 | SDK | 401 or 403 | Longest reconnect wait | Honours `Retry-After` | Replaces a silent stream after | Reports errors through |
 |---|---|---|---|---|---|
 | Go | retries forever | 30 s, configurable | no | 50 s | `OnError` |
-| TypeScript | stops, `ready()` rejects | 30 s, configurable | yes, capped at the longest wait | 50 s, configurable | nothing; only `ready()`. `onError` covers experiment events |
+| TypeScript | stops, `ready()` rejects | 30 s, configurable | yes, capped at the longest wait | 50 s, configurable | `ready()`; `onError` covers only experiment events and [storage](typescript.md#keep-values-across-restarts) |
 | Python | stops, `ready()` raises | 30 s, configurable | no | 50 s, configurable | `on_error` |
 | Java | stops, `ready()` throws | 30 s, configurable | no | 50 s | `java.util.logging` |
 | .NET | stops, `ReadyAsync` throws | 30 s, configurable | no | 50 s, configurable | `onError`, else stderr |
@@ -72,7 +72,7 @@ flags.ready().then(() => (flagsLoaded = true), (e) => console.error(e))
 app.get('/readyz', (_req, res) => res.sendStatus(flagsLoaded ? 200 : 503))
 ```
 
-A pod that is already running keeps its flags while Bullship is down. Only new pods wait. If Bullship is down during a rollout of your application, the rollout waits too, and the old pods keep serving with their flags.
+A pod that is already running keeps its flags while Bullship is down. Only new pods wait. If Bullship is down during a rollout of your application, the rollout waits too, and the old pods keep serving with their flags. With a stored copy, new pods of a Go or TypeScript application become ready from it instead.
 
 Where nothing can wait, such as a script or a browser page, wait with a timeout, for example `await flags.ready({ timeoutMs: 3000 })`, and continue with the defaults after it. The client keeps trying after the timeout.
 
@@ -91,7 +91,7 @@ Set both to the value that is safe when nobody has decided anything: the old cod
 
 - A 401 or 403 does not go away on its own. The Go SDK keeps trying and passes each failure to `Options.OnError`, so log it. The other SDKs stop for good. Create a new client after you fix the key.
 - A server key or client key that names another environment gets 403.
-- A 401 also follows when the key is revoked or its environment is deleted. A client that was ready keeps its last values. TypeScript reports nothing then, because its `ready()` promise has already resolved.
+- A 401 also follows when the key is revoked or its environment is deleted. A client that was ready keeps its last values. TypeScript reports nothing then, because its `ready()` promise has already resolved, unless it still serves [stored values](typescript.md#keep-values-across-restarts).
 - A 404, a 5xx and a connection error are retried.
 - A server with no free stream answers 503 with `Retry-After`. The TypeScript SDK waits that long before it tries again. The Go SDK reads the config with plain requests until it gets a stream.
 
