@@ -121,7 +121,7 @@ At each OIDC sign-in, Bullship updates the membership of every group that has a 
 
 | Type | Environment | Projects | Use |
 |---|---|---|---|
-| `admin` | None | All | Management API and SDK routes |
+| `admin` | None | All, or what the [service account](#service-accounts) can see | Management API and SDK routes |
 | `server` | One, required | A list, default `["*"]` | Evaluate, stream, config, metrics, experiment events |
 | `client` | One, required | A list, default `["*"]` | Evaluate and flag stream. Public, safe for a browser |
 
@@ -182,6 +182,8 @@ curl -X POST "$BULLSHIP_URL/api/service-accounts/1/keys" \
   -H "Authorization: Bearer $TOKEN" \
   -d '{"name":"alert-bot-key"}'
 ```
+
+On the evaluate, config and stream routes, a service account gets only the flags of projects it can see, see [project visibility](#project-visibility). An account with the `admin` root role gets all flags. An open stream follows changes to project visibility and access. For applications, use a server key.
 
 The response has the same shape as `POST /api/api-keys`. Deleting a service account revokes its keys and removes its project assignments.
 
