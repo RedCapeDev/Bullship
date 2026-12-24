@@ -16,18 +16,19 @@ import (
 	bullship "github.com/bullship-industries/bullship/sdk/go"
 )
 
-// streamClock is a client's transport. It records when the client's config
-// stream opened.
+// streamClock is a client's transport. It records when the client asked for each
+// config stream that opened.
 type streamClock struct {
 	mu     sync.Mutex
 	opened []time.Time
 }
 
 func (s *streamClock) RoundTrip(r *http.Request) (*http.Response, error) {
+	asked := time.Now()
 	res, err := http.DefaultTransport.RoundTrip(r)
 	if err == nil && res.StatusCode == 200 && strings.HasSuffix(r.URL.Path, "/config/stream") {
 		s.mu.Lock()
-		s.opened = append(s.opened, time.Now())
+		s.opened = append(s.opened, asked)
 		s.mu.Unlock()
 	}
 	return res, err

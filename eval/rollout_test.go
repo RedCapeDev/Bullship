@@ -8,7 +8,15 @@ import (
 	"testing"
 )
 
-func TestBucketMatchesFNV1a(t *testing.T) {
+func TestFmix32KnownValues(t *testing.T) {
+	for in, want := range map[uint32]uint32{0: 0, 1: 0x514e28b7, 0xffffffff: 0x81f16f39} {
+		if got := fmix32(in); got != want {
+			t.Errorf("fmix32(%#x) = %#x, want %#x", in, got, want)
+		}
+	}
+}
+
+func TestBucketIsMixedFNV1a(t *testing.T) {
 	for _, c := range []struct {
 		seed, value string
 		n           uint32
@@ -20,8 +28,38 @@ func TestBucketMatchesFNV1a(t *testing.T) {
 	} {
 		h := fnv.New32a()
 		_, _ = h.Write([]byte(c.seed + ":" + c.value))
-		if got, want := bucket(c.seed, c.value, c.n), h.Sum32()%c.n; got != want {
+		if got, want := bucket(c.seed, c.value, c.n), fmix32(h.Sum32())%c.n; got != want {
 			t.Errorf("bucket(%q,%q,%d) = %d, want %d", c.seed, c.value, c.n, got, want)
+		}
+	}
+}
+
+func TestBucketsOfDifferentFlagsAreIndependent(t *testing.T) {
+	flags := []string{"new-checkout", "new-search", "exp-a", "exp-c", "banner1", "banner3", "search-v2", "pricing"}
+	const users = 20000
+	limit := 5 / math.Sqrt(users)
+	for _, space := range []struct {
+		suffix string
+		n      uint32
+	}{{"", 10000}, {":variant", 1000}} {
+		sides := make([][]bool, len(flags))
+		for f, key := range flags {
+			for i := 0; i < users; i++ {
+				sides[f] = append(sides[f], bucket(key+space.suffix, "user-"+strconv.Itoa(i), space.n) < space.n/2)
+			}
+		}
+		for a := range flags {
+			for b := a + 1; b < len(flags); b++ {
+				same := 0
+				for i := 0; i < users; i++ {
+					if sides[a][i] == sides[b][i] {
+						same++
+					}
+				}
+				if r := 2*float64(same)/users - 1; math.Abs(r) > limit {
+					t.Errorf("%s and %s in %d buckets: correlation %.3f, want within %.3f", flags[a], flags[b], space.n, r, limit)
+				}
+			}
 		}
 	}
 }
