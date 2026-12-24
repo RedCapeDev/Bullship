@@ -42,6 +42,8 @@ type App struct {
 	counters *Counters
 	clients  *ClientTracker
 
+	metrics metricState
+
 	sigMu    sync.Mutex
 	sigHooks []func(context.Context, string, map[string]any)
 }
@@ -122,6 +124,7 @@ func New(cfg config.Config) (*App, error) {
 	a.OnChangeRequest(a.shipRequestDone)
 	a.sched.Every("experiments.purge", experimentPurgeEvery, a.store.PurgeExperiments)
 	a.sched.Start(context.Background())
+	a.startMetricChecks()
 	return a, nil
 }
 
@@ -230,6 +233,7 @@ func kubeClient(cfg config.Config) *kube.Kube {
 
 // Close stops the background work and closes the database.
 func (a *App) Close() error {
+	a.stopMetricChecks()
 	if a.engine != nil {
 		a.engine.Stop()
 	}

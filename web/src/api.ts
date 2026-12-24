@@ -153,7 +153,8 @@ export type ClientInfo = { key_id: string; app: string; sdk: string; last_seen: 
 export type StaleFlag = { flag: string; project: string; kind: 'unused' | 'constant'; last_evaluated?: string; value?: unknown }
 export type ReleaseMilestone = { name: string; rules: Rule[]; advance_after: string }
 export type ReleaseTemplate = { key: string; name: string; description: string; milestones: ReleaseMilestone[] }
-export type Safeguard = { endpoint: string; filters?: Condition[]; rollback: boolean }
+export type Safeguard = { endpoint?: string; filters?: Condition[]; query?: string; op?: '<' | '>'; value?: number; rollback: boolean }
+export type MetricCheck = { safeguard: number; at?: string; value?: number; error?: string }
 export type ReleasePlan = {
   id: number
   template: string
@@ -168,7 +169,7 @@ export type ReleasePlan = {
   milestone_started_at: string
   pending_cr: number | null
 }
-export type ReleaseView = ReleasePlan & { milestones: ReleaseMilestone[] }
+export type ReleaseView = ReleasePlan & { milestones: ReleaseMilestone[]; checks?: MetricCheck[] }
 export type ReleaseVerb = 'advance' | 'pause' | 'resume' | 'rollback' | 'stop'
 export type SignalEndpoint = { key: string; name: string; created_at: string }
 export type SignalRecord = { id: number; received_at: string; payload: unknown }

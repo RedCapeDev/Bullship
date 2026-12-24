@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte'
-  import { getRelease, releaseAction, releaseTemplates, startRelease, type ReleaseTemplate, type ReleaseVerb, type ReleaseView, type Safeguard } from '../api'
+  import { getRelease, monitorStatus, quietly, releaseAction, releaseTemplates, startRelease, type ReleaseTemplate, type ReleaseVerb, type ReleaseView, type Safeguard } from '../api'
   import { errMsg, go, notify, ui } from '../store.svelte'
   import Spinner from '../Spinner.svelte'
 
@@ -9,7 +9,11 @@
   let plan = $state<ReleaseView | null>(null)
   let templates = $state<ReleaseTemplate[]>([])
   let template = $state('')
-  let safeguards = $state('')
+  type Draft = { id: number; kind: 'signal' | 'query'; endpoint: string; query: string; op: '<' | '>'; value: number | null; rollback: boolean }
+  const maxSafeguards = 20
+  let safeguards = $state<Draft[]>([])
+  let nextId = 0
+  let prometheus = $state<boolean | null>(null)
   let loading = $state(true)
   let busy = $state('')
   let error = $state('')
@@ -23,6 +27,7 @@
     return new Date(plan.milestone_started_at).getTime() + millis(after)
   })
 
+  const measured = $derived(unfinished && !!plan?.safeguards.some((s) => s.query))
   const units: Record<string, number> = { ns: 1e-6, us: 1e-3, µs: 1e-3, ms: 1, s: 1000, m: 60000, h: 3600000 }
 
   function millis(duration: string) {
@@ -41,9 +46,15 @@
 
   onMount(() => {
     void load()
+    void monitorStatus().then(
+      (status) => (prometheus = status.prometheus),
+      () => (prometheus = null),
+    )
     let seen = 0
+    let ticks = 0
     const tick = setInterval(() => {
       now = Date.now()
+      if (++ticks % 10 === 0 && measured && !busy && !loading) void refresh()
       if (due && due !== seen && now > due + 2000 && !busy && !loading) {
         seen = due
         void changed()
@@ -63,6 +74,16 @@
     } finally {
       loading = false
     }
+  }
+
+  async function refresh() {
+    const before = `${plan?.current}/${plan?.state}`
+    try {
+      plan = await quietly(() => getRelease(env, flag))
+    } catch {
+      return
+    }
+    if (`${plan?.current}/${plan?.state}` !== before) await onchange()
   }
 
   async function changed() {
@@ -87,21 +108,30 @@
     }
   }
 
-  function parseSafeguards(): Safeguard[] {
-    return safeguards
-      .split('\n')
-      .map((line) => line.trim())
-      .filter(Boolean)
-      .map((line) => {
-        const [endpoint, mode, ...rest] = line.split(':')
-        if (rest.length || (mode !== undefined && mode !== 'rollback')) throw new Error(`Write "${line}" as endpoint or endpoint:rollback`)
-        return { endpoint, rollback: mode === 'rollback' }
-      })
+  function addSafeguard() {
+    safeguards.push({ id: ++nextId, kind: 'signal', endpoint: '', query: '', op: '>', value: null, rollback: false })
   }
+
+  function buildSafeguards(): Safeguard[] {
+    return safeguards.map((s, i) => {
+      const name = `Safeguard ${i + 1}`
+      if (s.kind === 'signal') {
+        if (!s.endpoint.trim()) throw new Error(`${name} needs a signal endpoint`)
+        return { endpoint: s.endpoint.trim(), rollback: s.rollback }
+      }
+      if (!s.query.trim()) throw new Error(`${name} needs a Prometheus query`)
+      if (s.value === null) throw new Error(`${name} needs a threshold`)
+      return { query: s.query.trim(), op: s.op, value: s.value, rollback: s.rollback }
+    })
+  }
+
+  const action = (s: Safeguard) => (s.rollback ? 'rolls back' : 'pauses')
+  const checkOf = (i: number) => plan?.checks?.find((c) => c.safeguard === i)
+  const clock = (at: string) => new Date(at).toLocaleTimeString()
 
   function start(ev: SubmitEvent) {
     ev.preventDefault()
-    void run('start', async () => startRelease(env, flag, template, parseSafeguards()), `Release of ${flag} started`)
+    void run('start', async () => startRelease(env, flag, template, buildSafeguards()), `Release of ${flag} started`)
   }
 
   function act(verb: ReleaseVerb) {
@@ -139,7 +169,25 @@
       </ol>
       {#if plan.reason}<p class="dim">{plan.reason}</p>{/if}
       {#if plan.safeguards.length}
-        <p class="dim">Safeguards: {plan.safeguards.map((s) => (s.rollback ? `${s.endpoint} (rolls back)` : `${s.endpoint} (pauses)`)).join(', ')}</p>
+        <ul class="guards" aria-label="Safeguards">
+          {#each plan.safeguards as s, i}
+            {@const check = checkOf(i)}
+            <li>
+              {#if s.query}
+                <span><code class="mono">{s.query}</code> {s.op} {s.value} ({action(s)})</span>
+                {#if check?.error}
+                  <span class="error">Last check{check.at ? ` at ${clock(check.at)}` : ''}: {check.error}</span>
+                {:else if check?.at}
+                  <span class="dim">Last check at {clock(check.at)}: {check.value}</span>
+                {:else if unfinished}
+                  <span class="dim">Not checked yet</span>
+                {/if}
+              {:else}
+                <span>Signal <span class="mono">{s.endpoint}</span> ({action(s)})</span>
+              {/if}
+            </li>
+          {/each}
+        </ul>
       {/if}
       {#if plan.pending_cr}
         <p><button class="link" type="button" onclick={() => plan?.pending_cr && openRequest(plan.pending_cr)}>Waiting for change request #{plan.pending_cr}</button></p>
@@ -162,10 +210,51 @@
               {#each templates as t (t.key)}<option value={t.key}>{t.key}</option>{/each}
             </select>
           </label>
-          <label>Safeguards, one per line
-            <textarea class="mono" rows="2" placeholder="alertmanager:rollback" bind:value={safeguards}></textarea>
-          </label>
         </div>
+        <fieldset>
+          <legend>Safeguards</legend>
+          {#each safeguards as s, i (s.id)}
+            <div class="guard fields" role="group" aria-label={`Safeguard ${i + 1}`}>
+              <label>Type
+                <select bind:value={s.kind}>
+                  <option value="signal">Signal</option>
+                  <option value="query">Prometheus query</option>
+                </select>
+              </label>
+              {#if s.kind === 'signal'}
+                <label class="wide">Signal endpoint
+                  <input class="mono" placeholder="alertmanager" bind:value={s.endpoint} />
+                </label>
+              {:else}
+                <label class="wide">Query
+                  <textarea class="mono" rows="2" maxlength="2000" placeholder={'sum(rate(http_requests_total{code=~"5.."}[5m]))'} bind:value={s.query}></textarea>
+                </label>
+                <label>Trips when
+                  <select bind:value={s.op}>
+                    <option value=">">above (&gt;)</option>
+                    <option value="<">below (&lt;)</option>
+                  </select>
+                </label>
+                <label>Threshold
+                  <input type="number" step="any" bind:value={s.value} />
+                </label>
+              {/if}
+              <label>Then
+                <select bind:value={s.rollback}>
+                  <option value={false}>pause</option>
+                  <option value={true}>roll back</option>
+                </select>
+              </label>
+              <button class="sm" type="button" aria-label={`Remove safeguard ${i + 1}`} onclick={() => safeguards.splice(i, 1)}>Remove</button>
+            </div>
+          {/each}
+          {#if prometheus === false && safeguards.some((s) => s.kind === 'query')}
+            <p class="error" role="status">No Prometheus is configured. Set BULLSHIP_PROMETHEUS_URL to use a query.</p>
+          {:else if prometheus === null && safeguards.some((s) => s.kind === 'query')}
+            <p class="dim">Only an admin can use a Prometheus query.</p>
+          {/if}
+          <div><button class="sm" type="button" disabled={safeguards.length >= maxSafeguards} onclick={addSafeguard}>Add safeguard</button></div>
+        </fieldset>
         <div><button class="primary" type="submit" disabled={!!busy} aria-busy={busy === 'start'}>{#if busy === 'start'}<Spinner />{/if}Start release</button></div>
       </form>
     {:else if !error}
@@ -182,6 +271,13 @@
   li { padding: 6px 14px; border-radius: 999px; background: var(--chip); color: var(--chip-text); font-size: 12.5px; }
   li.past { color: var(--on); }
   li.current { background: var(--accent); color: var(--on-accent); font-weight: 600; }
+  .guards { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0; list-style: none; font-size: 13px; }
+  .guards li { display: flex; flex-direction: column; gap: 2px; padding: 0; border-radius: 0; background: none; color: inherit; }
+  .guards code { overflow-wrap: anywhere; }
+  fieldset { display: flex; flex-direction: column; gap: 12px; margin: 0; padding: 0; border: 0; min-width: 0; }
+  legend { padding: 0; margin-bottom: 8px; font-weight: 600; }
+  .guard { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-end; padding: 12px; border: 1px solid var(--line); border-radius: var(--r-field); }
+  .guard .wide { flex: 1 1 240px; }
   .actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
   textarea { padding: 10px 14px; border-radius: var(--r-field); border: 1px solid var(--input-line); background: var(--field); color: var(--strong); font-size: 13px; outline: none; resize: vertical; }
 </style>
