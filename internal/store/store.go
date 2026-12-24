@@ -1,9 +1,11 @@
 package store
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -425,6 +427,26 @@ func (s *Store) WithTx(ctx context.Context, fn func(*sql.Tx) error) error {
 	return nil
 }
 
+func (s *Store) checkRecreate(ctx context.Context, tx *sql.Tx, d FlagDef) error {
+	var project string
+	err := tx.QueryRowContext(ctx, `SELECT project FROM deleted_flags WHERE flag_key=?`, d.Key).Scan(&project)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if project != d.Project {
+		for env := range s.envs {
+			if s.crProtected(project, env) {
+				return fmt.Errorf("%w: %s was deleted from project %s, which requires change requests in %s, so it can only be created there again", ErrConflict, d.Key, project, env)
+			}
+		}
+	}
+	_, err = tx.ExecContext(ctx, `DELETE FROM deleted_flags WHERE flag_key=?`, d.Key)
+	return err
+}
+
 // PutFlag creates a flag or updates its description and project (empty means
 // "default"; unknown project is ErrNotFound); per-environment state is untouched.
 func (s *Store) PutFlag(ctx context.Context, d FlagDef) error {
@@ -473,6 +495,8 @@ func (s *Store) PutFlag(ctx context.Context, d FlagDef) error {
 				return err
 			}
 			before = encoded
+		} else if err := s.checkRecreate(ctx, tx, d); err != nil {
+			return err
 		}
 		_, err := tx.ExecContext(ctx, `INSERT INTO flags(key,description,project) VALUES(?,?,?)
 			ON CONFLICT(key) DO UPDATE SET description=excluded.description, project=excluded.project`, d.Key, d.Description, d.Project)
@@ -500,6 +524,10 @@ func (s *Store) PutFlag(ctx context.Context, d FlagDef) error {
 	return nil
 }
 
+func servesValue(st State) bool {
+	return st.Enabled || len(st.Default) > 0 && string(bytes.TrimSpace(st.Default)) != "false"
+}
+
 func (s *Store) DeleteFlag(ctx context.Context, key string) error {
 	if !ValidKey(key) {
 		return fmt.Errorf("%w: flag key %q", ErrInvalid, key)
@@ -511,7 +539,7 @@ func (s *Store) DeleteFlag(ctx context.Context, key string) error {
 	}
 	project := s.defs[key].Project
 	for env, states := range s.state {
-		if states[key].Enabled && s.crProtected(project, env) && !CRBypass(ctx) {
+		if st, ok := states[key]; ok && servesValue(st) && s.crProtected(project, env) && !CRBypass(ctx) {
 			return fmt.Errorf("%w: change request required", ErrConflict)
 		}
 	}
@@ -532,6 +560,10 @@ func (s *Store) DeleteFlag(ctx context.Context, key string) error {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM flags WHERE key=?`, key); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO deleted_flags(flag_key,project) VALUES(?,?)
+			ON CONFLICT(flag_key) DO UPDATE SET project=excluded.project`, key, project); err != nil {
 			return err
 		}
 		return recordEvent(ctx, tx, Event{Type: "flag.deleted", Project: project, Flag: key, Before: beforeJSON})

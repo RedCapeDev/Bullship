@@ -204,7 +204,7 @@ Definitions (`PUT /api/flags/{key}`) and environments (`PUT /api/environments/{e
 4. Scheduled applies are durable `cr.apply` jobs on the shared scheduler; overdue jobs run when the scheduler starts. The scheduler uses its supplied transaction and runs registered after-commit callbacks only after a successful commit.
 5. Every transition records an audit event. `OnChangeRequest` hooks run within the transaction for applied, rejected, cancelled, conflict and failed outcomes.
 
-6. Protection also covers the indirect ways to change a protected state: a flag cannot leave a project that requires change requests anywhere, a flag with a state cannot move into one, and the conditions of a segment used there cannot change (all 409). Raising `required_approvals` applies to requests that are already approved. Deleting a protected environment stays possible with `env.manage`.
+6. Protection also covers the indirect ways to change a protected state: a flag cannot leave a project that requires change requests anywhere, a flag with a state cannot move into one, and the conditions of a segment used there cannot change (all 409). A key deleted from such a project cannot be created in another one (`deleted_flags` remembers its project), and deleting a flag that is enabled or has a default other than `false` there needs a request. A request stores a hash of the conditions of every segment it uses; if one changes, approve and schedule answer 409 and apply ends in `conflict`. Raising `required_approvals` applies to requests that are already approved. Deleting a protected environment stays possible with `env.manage`.
 
 ---
 

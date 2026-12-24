@@ -340,7 +340,12 @@ CREATE TABLE flag_env_versions (
 	env_key  TEXT NOT NULL,
 	version  INTEGER NOT NULL,
 	PRIMARY KEY(flag_key, env_key)
-) WITHOUT ROWID;`)
+) WITHOUT ROWID;
+CREATE TABLE deleted_flags (
+	flag_key TEXT PRIMARY KEY,
+	project  TEXT NOT NULL
+) WITHOUT ROWID;
+ALTER TABLE change_requests ADD COLUMN segments TEXT NOT NULL DEFAULT '{}';`)
 	return err
 }
 

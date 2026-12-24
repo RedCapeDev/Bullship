@@ -880,3 +880,79 @@ func TestCRApplyFailsWhenFlagMovedProject(t *testing.T) {
 		t.Fatal("change request approved in default changed a flag in p2")
 	}
 }
+
+func TestSegmentEditAfterApprovalStopsApply(t *testing.T) {
+	segment := func(value string) string {
+		return `{"name":"Beta","conditions":[{"attr":"plan","op":"eq","value":"` + value + `"}]}`
+	}
+	a, srv := crSetup(t, 1)
+	alice, _ := newUser(t, a, "alice-segment@example.test", "editor")
+	bob, _ := newUser(t, a, "bob-segment@example.test", "admin")
+	body := `{"title":"Target beta","changes":[{"op":"set_state","flag":"f","payload":{"enabled":true,"default":false,"rules":[{"segments":["beta"],"value":true}]}}]}`
+	path := func(cr ChangeRequest) string { return "/api/change-requests/" + itoa(cr.ID) }
+	put(t, srv, "/api/segments/beta", segment("beta"))
+
+	create := strings.Replace(body, `{"title"`, `{"project":"default","env":"production","title"`, 1)
+	cr := createCR(t, srv, alice, create)
+	crAct(t, srv, alice, cr.ID, "submit", "")
+	reviewed := createGet(t, srv, cr.ID)
+	put(t, srv, "/api/segments/beta", segment("free"))
+	if code, out := crAct(t, srv, bob, cr.ID, "approve", ""); code != http.StatusConflict {
+		t.Fatalf("approve with a changed segment: %d %s, want 409", code, out)
+	}
+	if code, out := doUser(t, srv, alice, http.MethodPut, path(cr), body); code != 200 {
+		t.Fatalf("edit: %d %s", code, out)
+	}
+	if createGet(t, srv, cr.ID).Revision == reviewed.Revision {
+		t.Fatal("revision does not cover the segment")
+	}
+	if code, out := crAct(t, srv, bob, cr.ID, "approve", ""); code != 200 {
+		t.Fatalf("approve: %d %s", code, out)
+	}
+	put(t, srv, "/api/segments/beta", segment("everyone"))
+	if code, out := crAct(t, srv, alice, cr.ID, "schedule", `{"scheduled_at":"`+time.Now().Add(time.Hour).UTC().Format(time.RFC3339)+`"}`); code != http.StatusConflict {
+		t.Fatalf("schedule with a changed segment: %d %s, want 409", code, out)
+	}
+	if code, out := crAct(t, srv, alice, cr.ID, "apply", ""); code != http.StatusConflict {
+		t.Fatalf("apply with a changed segment: %d %s, want 409", code, out)
+	}
+	if got := createGet(t, srv, cr.ID); got.State != "conflict" {
+		t.Fatalf("state = %s, want conflict", got.State)
+	}
+	if f, _ := a.store.Get("production", "f"); f.Enabled {
+		t.Fatal("unapproved targeting was applied")
+	}
+
+	again := createCR(t, srv, alice, create)
+	crAct(t, srv, alice, again.ID, "submit", "")
+	crAct(t, srv, bob, again.ID, "approve", "")
+	put(t, srv, "/api/segments/beta", `{"name":"Renamed","conditions":[{"attr":"plan","op":"eq","value":"everyone"}]}`)
+	if code, out := crAct(t, srv, alice, again.ID, "apply", ""); code != 200 {
+		t.Fatalf("apply after a rename: %d %s", code, out)
+	}
+}
+
+func TestRecreateCannotBypassProtection(t *testing.T) {
+	a, srv := newTestApp(t)
+	alice, _ := newUser(t, a, "alice-recreate@example.test", "editor")
+	put(t, srv, "/api/projects/p2", `{"name":"P2"}`)
+	put(t, srv, "/api/flags/f", `{"description":"x"}`)
+	put(t, srv, "/api/flags/valued", `{"description":"x"}`)
+	put(t, srv, "/api/flags/free", `{"description":"x","project":"p2"}`)
+	put(t, srv, "/api/environments/production/flags/valued", `{"enabled":false,"default":"blue"}`)
+	protect(t, srv, "default", "production", 1)
+	if code, body := doUser(t, srv, alice, http.MethodDelete, "/api/flags/valued", ""); code != http.StatusConflict {
+		t.Fatalf("delete a disabled flag that serves a value: %d %s, want 409", code, body)
+	}
+	if code, body := doUser(t, srv, alice, http.MethodDelete, "/api/flags/f", ""); code/100 != 2 {
+		t.Fatalf("delete: %d %s", code, body)
+	}
+	if code, body := doUser(t, srv, alice, http.MethodPut, "/api/flags/f", `{"description":"x","project":"p2"}`); code != http.StatusConflict {
+		t.Fatalf("recreate in an unprotected project: %d %s, want 409", code, body)
+	}
+	put(t, srv, "/api/flags/f", `{"description":"x"}`)
+	if code, _ := do(t, srv, http.MethodDelete, "/api/flags/free", ""); code/100 != 2 {
+		t.Fatalf("delete free flag: %d", code)
+	}
+	put(t, srv, "/api/flags/free", `{"description":"x","project":"default"}`)
+}

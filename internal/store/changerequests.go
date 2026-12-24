@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sort"
 	"strconv"
 	"sync"
 	"time"
@@ -26,20 +27,21 @@ type Approval struct {
 }
 
 type ChangeRequest struct {
-	ID          int64      `json:"id"`
-	Project     string     `json:"project"`
-	Env         string     `json:"env"`
-	Title       string     `json:"title"`
-	State       string     `json:"state"`
-	AuthorID    int64      `json:"author_id"`
-	Changes     []Change   `json:"changes"`
-	Approvals   []Approval `json:"approvals"`
-	ScheduledAt *time.Time `json:"scheduled_at,omitempty"`
-	Error       string     `json:"error,omitempty"`
-	CreatedAt   time.Time  `json:"created_at"`
-	UpdatedAt   time.Time  `json:"updated_at"`
-	Revision    string     `json:"revision"`
-	JobID       int64      `json:"-"`
+	ID          int64             `json:"id"`
+	Project     string            `json:"project"`
+	Env         string            `json:"env"`
+	Title       string            `json:"title"`
+	State       string            `json:"state"`
+	AuthorID    int64             `json:"author_id"`
+	Changes     []Change          `json:"changes"`
+	Approvals   []Approval        `json:"approvals"`
+	ScheduledAt *time.Time        `json:"scheduled_at,omitempty"`
+	Error       string            `json:"error,omitempty"`
+	CreatedAt   time.Time         `json:"created_at"`
+	UpdatedAt   time.Time         `json:"updated_at"`
+	Revision    string            `json:"revision"`
+	Segments    map[string]string `json:"-"`
+	JobID       int64             `json:"-"`
 }
 
 type CRScheduler interface {
@@ -97,12 +99,12 @@ func WithCRActor(ctx context.Context, actor CRActor) context.Context {
 }
 
 func (s *Store) GetChangeRequest(id int64) (ChangeRequest, error) {
-	return scanChangeRequest(s.db.QueryRow(`SELECT id,project,env,title,state,author_id,changes,approvals,scheduled_at,error,created_at,updated_at,job_id
+	return scanChangeRequest(s.db.QueryRow(`SELECT id,project,env,title,state,author_id,changes,approvals,scheduled_at,error,created_at,updated_at,job_id,segments
 		FROM change_requests WHERE id=?`, id))
 }
 
 func (s *Store) ChangeRequests(project, env, state string) ([]ChangeRequest, error) {
-	rows, err := s.db.Query(`SELECT id,project,env,title,state,author_id,changes,approvals,scheduled_at,error,created_at,updated_at,job_id
+	rows, err := s.db.Query(`SELECT id,project,env,title,state,author_id,changes,approvals,scheduled_at,error,created_at,updated_at,job_id,segments
 		FROM change_requests
 		WHERE (?='' OR project=?) AND (?='' OR env=?) AND (?='' OR state=?)
 		ORDER BY id DESC`, project, project, env, env, state, state)
@@ -127,11 +129,11 @@ type rowScanner interface {
 
 func scanChangeRequest(row rowScanner) (ChangeRequest, error) {
 	var cr ChangeRequest
-	var changes, approvals, created, updated string
+	var changes, approvals, created, updated, segments string
 	var scheduled sql.NullString
 	var jobID sql.NullInt64
 	if err := row.Scan(&cr.ID, &cr.Project, &cr.Env, &cr.Title, &cr.State, &cr.AuthorID,
-		&changes, &approvals, &scheduled, &cr.Error, &created, &updated, &jobID); err != nil {
+		&changes, &approvals, &scheduled, &cr.Error, &created, &updated, &jobID, &segments); err != nil {
 		if err == sql.ErrNoRows {
 			return ChangeRequest{}, fmt.Errorf("%w: change request", ErrNotFound)
 		}
@@ -146,7 +148,10 @@ func scanChangeRequest(row rowScanner) (ChangeRequest, error) {
 	if err := json.Unmarshal([]byte(approvals), &cr.Approvals); err != nil {
 		return ChangeRequest{}, fmt.Errorf("decode change request %d approvals: %w", cr.ID, err)
 	}
-	cr.Revision = crRevision(cr.Title, []byte(changes))
+	if err := json.Unmarshal([]byte(segments), &cr.Segments); err != nil {
+		return ChangeRequest{}, fmt.Errorf("decode change request %d segments: %w", cr.ID, err)
+	}
+	cr.Revision = crRevision(cr.Title, []byte(changes), []byte(segments))
 	if cr.Changes == nil {
 		cr.Changes = []Change{}
 	}
@@ -170,11 +175,63 @@ func scanChangeRequest(row rowScanner) (ChangeRequest, error) {
 	return cr, nil
 }
 
-func crRevision(title string, changes []byte) string {
+func crRevision(title string, changes, segments []byte) string {
 	h := sha256.New()
-	fmt.Fprintf(h, "%d:%s", len(title), title)
-	h.Write(changes)
+	fmt.Fprintf(h, "%d:%s%d:%s", len(title), title, len(changes), changes)
+	h.Write(segments)
 	return hex.EncodeToString(h.Sum(nil)[:16])
+}
+
+func (s *Store) segmentHashes(changes []Change) (map[string]string, error) {
+	hashes := map[string]string{}
+	for _, change := range changes {
+		if change.Payload == nil {
+			continue
+		}
+		for _, rule := range change.Payload.Rules {
+			for _, key := range rule.Segments {
+				hash, err := s.segmentHash(key)
+				if err != nil {
+					return nil, err
+				}
+				hashes[key] = hash
+			}
+		}
+	}
+	return hashes, nil
+}
+
+func (s *Store) segmentHash(key string) (string, error) {
+	s.mu.RLock()
+	d, ok := s.segments[key]
+	s.mu.RUnlock()
+	if !ok {
+		return "", nil
+	}
+	conditions, err := json.Marshal(d.Conditions)
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256(conditions)
+	return hex.EncodeToString(sum[:]), nil
+}
+
+func (s *Store) changedSegment(cr ChangeRequest) (string, error) {
+	current, err := s.segmentHashes(cr.Changes)
+	if err != nil {
+		return "", err
+	}
+	keys := make([]string, 0, len(current))
+	for key := range current {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	for _, key := range keys {
+		if reviewed, ok := cr.Segments[key]; !ok || reviewed != current[key] {
+			return key, nil
+		}
+	}
+	return "", nil
 }
 
 func (s *Store) insertChangeRequest(ctx context.Context, tx *sql.Tx, cr ChangeRequest) (ChangeRequest, error) {
@@ -186,13 +243,21 @@ func (s *Store) insertChangeRequest(ctx context.Context, tx *sql.Tx, cr ChangeRe
 	if err != nil {
 		return ChangeRequest{}, err
 	}
-	at := cr.CreatedAt.UTC().Format(time.RFC3339Nano)
-	result, err := tx.ExecContext(ctx, `INSERT INTO change_requests(project,env,title,state,author_id,changes,approvals,error,created_at,updated_at)
-		VALUES(?,?,?,?,?,?,?,'',?,?)`, cr.Project, cr.Env, cr.Title, cr.State, cr.AuthorID, string(changes), string(approvals), at, at)
+	cr.Segments, err = s.segmentHashes(cr.Changes)
 	if err != nil {
 		return ChangeRequest{}, err
 	}
-	cr.Revision = crRevision(cr.Title, changes)
+	segments, err := json.Marshal(cr.Segments)
+	if err != nil {
+		return ChangeRequest{}, err
+	}
+	at := cr.CreatedAt.UTC().Format(time.RFC3339Nano)
+	result, err := tx.ExecContext(ctx, `INSERT INTO change_requests(project,env,title,state,author_id,changes,approvals,error,created_at,updated_at,segments)
+		VALUES(?,?,?,?,?,?,?,'',?,?,?)`, cr.Project, cr.Env, cr.Title, cr.State, cr.AuthorID, string(changes), string(approvals), at, at, string(segments))
+	if err != nil {
+		return ChangeRequest{}, err
+	}
+	cr.Revision = crRevision(cr.Title, changes, segments)
 	cr.ID, err = result.LastInsertId()
 	return cr, err
 }
@@ -232,7 +297,7 @@ func (s *Store) UpdateChangeRequest(ctx context.Context, id int64, title string,
 	defer s.wmu.Unlock()
 	var updated ChangeRequest
 	err := s.tx(ctx, func(tx *sql.Tx) error {
-		cr, err := scanChangeRequest(tx.QueryRowContext(ctx, `SELECT id,project,env,title,state,author_id,changes,approvals,scheduled_at,error,created_at,updated_at,job_id
+		cr, err := scanChangeRequest(tx.QueryRowContext(ctx, `SELECT id,project,env,title,state,author_id,changes,approvals,scheduled_at,error,created_at,updated_at,job_id,segments
 			FROM change_requests WHERE id=?`, id))
 		if err != nil {
 			return err
@@ -257,6 +322,14 @@ func (s *Store) UpdateChangeRequest(ctx context.Context, id int64, title string,
 		if err != nil {
 			return err
 		}
+		hashes, err := s.segmentHashes(changes)
+		if err != nil {
+			return err
+		}
+		encodedSegments, err := json.Marshal(hashes)
+		if err != nil {
+			return err
+		}
 		before, err := json.Marshal(cr)
 		if err != nil {
 			return err
@@ -266,14 +339,15 @@ func (s *Store) UpdateChangeRequest(ctx context.Context, id int64, title string,
 			now = s.crNow().UTC()
 		}
 		encodedApprovals := []byte("[]")
-		if _, err := tx.ExecContext(ctx, `UPDATE change_requests SET title=?,state=?,changes=?,approvals=?,error='',updated_at=? WHERE id=?`,
-			title, state, string(encodedChanges), string(encodedApprovals), now.Format(time.RFC3339Nano), id); err != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE change_requests SET title=?,state=?,changes=?,approvals=?,error='',updated_at=?,segments=? WHERE id=?`,
+			title, state, string(encodedChanges), string(encodedApprovals), now.Format(time.RFC3339Nano), string(encodedSegments), id); err != nil {
 			return err
 		}
 		updated = cr
+		updated.Segments = hashes
 		updated.Title, updated.State, updated.Changes, updated.Approvals = title, state, changes, []Approval{}
 		updated.Error, updated.UpdatedAt = "", now
-		updated.Revision = crRevision(title, encodedChanges)
+		updated.Revision = crRevision(title, encodedChanges, encodedSegments)
 		data, err := crEventData(updated)
 		if err != nil {
 			return err
@@ -303,7 +377,7 @@ func (s *Store) CRAction(ctx context.Context, id int64, action string, in CRInpu
 	defer s.wmu.Unlock()
 	var updated ChangeRequest
 	err := s.tx(ctx, func(tx *sql.Tx) error {
-		cr, err := scanChangeRequest(tx.QueryRowContext(ctx, `SELECT id,project,env,title,state,author_id,changes,approvals,scheduled_at,error,created_at,updated_at,job_id
+		cr, err := scanChangeRequest(tx.QueryRowContext(ctx, `SELECT id,project,env,title,state,author_id,changes,approvals,scheduled_at,error,created_at,updated_at,job_id,segments
 			FROM change_requests WHERE id=?`, id))
 		if err != nil {
 			return err
@@ -335,6 +409,15 @@ func (s *Store) CRAction(ctx context.Context, id int64, action string, in CRInpu
 		next, err := NextCRState(cr.State, action, approvals, s.CRSettings(cr.Project, cr.Env).RequiredApprovals)
 		if err != nil {
 			return err
+		}
+		if action == "approve" || action == "schedule" {
+			segment, err := s.changedSegment(cr)
+			if err != nil {
+				return err
+			}
+			if segment != "" {
+				return fmt.Errorf("%w: segment %s changed after this request was written; the author must edit the request to start a new review", ErrConflict, segment)
+			}
 		}
 		var jobID int64
 		var scheduledAt *time.Time
@@ -413,7 +496,7 @@ func (s *Store) CRAction(ctx context.Context, id int64, action string, in CRInpu
 }
 
 func (s *Store) applyCRTx(ctx context.Context, tx *sql.Tx, id int64, action string) (ChangeRequest, error) {
-	cr, err := scanChangeRequest(tx.QueryRowContext(ctx, `SELECT id,project,env,title,state,author_id,changes,approvals,scheduled_at,error,created_at,updated_at,job_id
+	cr, err := scanChangeRequest(tx.QueryRowContext(ctx, `SELECT id,project,env,title,state,author_id,changes,approvals,scheduled_at,error,created_at,updated_at,job_id,segments
 		FROM change_requests WHERE id=?`, id))
 	if err != nil {
 		return ChangeRequest{}, err
@@ -446,6 +529,17 @@ func (s *Store) applyCRTx(ctx context.Context, tx *sql.Tx, id int64, action stri
 			}
 			return cr, nil
 		}
+	}
+
+	segment, err := s.changedSegment(cr)
+	if err != nil {
+		return ChangeRequest{}, err
+	}
+	if segment != "" {
+		cr.State = "conflict"
+		cr.Error = fmt.Sprintf("segment changed after review: %s", segment)
+		cr.UpdatedAt = s.crNow().UTC()
+		return cr, s.persistCROutcome(ctx, tx, cr, "cr.conflict", action == "run")
 	}
 
 	savepointLen := s.afterCommitLen(tx)
@@ -527,7 +621,7 @@ func (s *Store) runCR(ctx context.Context, tx *sql.Tx, ref string) error {
 	if err != nil || id < 1 {
 		return fmt.Errorf("%w: invalid change request job reference", ErrInvalid)
 	}
-	cr, err := scanChangeRequest(tx.QueryRowContext(ctx, `SELECT id,project,env,title,state,author_id,changes,approvals,scheduled_at,error,created_at,updated_at,job_id
+	cr, err := scanChangeRequest(tx.QueryRowContext(ctx, `SELECT id,project,env,title,state,author_id,changes,approvals,scheduled_at,error,created_at,updated_at,job_id,segments
 		FROM change_requests WHERE id=?`, id))
 	if err != nil {
 		return err
