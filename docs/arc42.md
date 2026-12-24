@@ -130,6 +130,7 @@ Convention: a simplification with a known limit is listed in section 11 with the
 | Insights | `internal/server/insights.go` | `Counters`, `ClientTracker`, count flush and rollup, `POST /api/metrics` and the insights routes |
 | Signals and actions | `internal/server/signals.go` | Signal endpoints, stored payloads, action sets and runs, their routes, and `App.OnSignal` for later consumers of signals |
 | Release templates | `internal/server/release_templates.go`, `internal/store/releaseplans.go` | Templates, release plans and their state machine; uses the scheduler job `release.advance`, `App.OnSignal` and `App.OnChangeRequest`. The Store ends plans in the transaction that deletes or moves a flag or deletes an environment. Not related to pipeline releases (`/api/releases`) |
+| Experiments | `internal/store/experiments.go`, `internal/store/experiment_events.go`, `internal/server/experiments.go`, `internal/experiment` | Experiment states, the lock on the rules of a running experiment, the event ingest with running totals, the routes, and the statistics. Each batch of events is one transaction under the Store write lock. Totals change in that transaction, so results never scan the rows per user. `experiments.purge` runs every 10 minutes |
 | Middleware and JSON helpers | `internal/server/middleware.go`, `respond.go` | `require` (key type and environment binding), CORS, `reply` (maps the errors to status codes), `decode` |
 | Operations | `internal/server/ops.go` | Probes, the hand-written Prometheus endpoint, the access log |
 | Live streams | `internal/server/stream.go` | `serveSSE`, `streamHandler` (flags stream) and `configStreamHandler` (config stream) |
@@ -344,6 +345,8 @@ Lightweight ADR log. Add a row (or split into `docs/adr/`) when a decision is ma
 | 42 | Safeguards are signal-driven; Bullship computes no metrics | Accepted | Thresholds belong to the alerting system |
 | 43 | A release rollback bypasses change requests | Accepted | An emergency stop cannot wait for an approval. It only restores a state that was live, and only if nobody changed the flag since |
 | 44 | A release never overwrites a change made outside it | Accepted | A kill switch or a manual edit must survive a later timer. Stop ends the plan without a write |
+| 45 | The rules of a running experiment are locked, also for approved change requests | Accepted | A changed rule, value or segment mixes users between variants and makes the result wrong. Disabling the flag, changing its default and raising the rollout percent stay possible |
+| 46 | An experiment stores an HMAC of the user id with a random salt per experiment | Accepted | No raw user id on disk, and ids cannot be joined across experiments. The salt is deleted with the rows per user, 90 days after the stop |
 
 ---
 

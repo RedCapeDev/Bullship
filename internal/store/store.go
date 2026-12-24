@@ -78,6 +78,7 @@ type Store struct {
 	segments    map[string]SegmentDef
 	state       map[string]map[string]State // env key -> flag key -> state
 	crSettings  map[[2]string]CRSettings
+	experiments map[string]*Experiment
 	crHooks     []func(context.Context, *sql.Tx, ChangeRequest)
 	sched       CRScheduler
 	afterMu     sync.Mutex
@@ -209,6 +210,12 @@ func New(db *sql.DB) (*Store, error) {
 	if err := crows.Err(); err != nil {
 		return nil, err
 	}
+	if err := crows.Close(); err != nil {
+		return nil, err
+	}
+	if s.experiments, err = loadExperiments(db); err != nil {
+		return nil, err
+	}
 	s.rebuildAll()
 	return s, nil
 }
@@ -311,7 +318,11 @@ func (s *Store) merged(env, key string) (eval.Flag, bool) {
 	if !ok {
 		st = zeroState()
 	}
-	return eval.Flag{Key: key, Description: d.Description, Enabled: st.Enabled, Default: st.Default, Rules: st.Rules}, true
+	f := eval.Flag{Key: key, Description: d.Description, Enabled: st.Enabled, Default: st.Default, Rules: st.Rules}
+	if e := s.runningExperiment(env, key); e != nil {
+		f.Experiment = e.marker()
+	}
+	return f, true
 }
 
 // Get returns the flag as configured in env; false when env or flag is unknown.
@@ -462,6 +473,9 @@ func (s *Store) PutFlag(ctx context.Context, d FlagDef) error {
 		return fmt.Errorf("%w: project %s", ErrNotFound, d.Project)
 	}
 	if old, ok := s.defs[d.Key]; ok && old.Project != d.Project {
+		if err := s.checkNoExperiment("it cannot move to another project", func(e *Experiment) bool { return e.Flag == d.Key }); err != nil {
+			return err
+		}
 		for env := range s.envs {
 			if s.crProtected(old.Project, env) {
 				return fmt.Errorf("%w: project %s requires change requests in %s, so %s cannot leave it", ErrConflict, old.Project, env, d.Key)
@@ -542,6 +556,10 @@ func (s *Store) DeleteFlag(ctx context.Context, key string) error {
 	if _, ok := s.defs[key]; !ok {
 		return fmt.Errorf("%w: flag %s", ErrNotFound, key)
 	}
+	ofFlag := func(e *Experiment) bool { return e.Flag == key }
+	if err := s.checkNoExperiment("it cannot be deleted", ofFlag); err != nil {
+		return err
+	}
 	project := s.defs[key].Project
 	for env, states := range s.state {
 		if st, ok := states[key]; ok && servesValue(st) && s.crProtected(project, env) && !CRBypass(ctx) {
@@ -559,6 +577,9 @@ func (s *Store) DeleteFlag(ctx context.Context, key string) error {
 			return err
 		}
 		if err := s.endReleasePlans(ctx, tx, "flag=?", key, "flag deleted"); err != nil {
+			return err
+		}
+		if err := s.dropExperiments(ctx, tx, ofFlag); err != nil {
 			return err
 		}
 		if err := keepVersions(ctx, tx, "flag_key=?", key); err != nil {
@@ -587,6 +608,7 @@ func (s *Store) DeleteFlag(ctx context.Context, key string) error {
 	}
 	s.mu.Lock()
 	delete(s.defs, key)
+	s.forgetExperiments(ofFlag)
 	for _, m := range s.state {
 		delete(m, key)
 	}
@@ -665,6 +687,10 @@ func (s *Store) DeleteEnv(ctx context.Context, key string) error {
 	if len(s.envs) == 1 {
 		return fmt.Errorf("%w: cannot delete the last environment", ErrConflict)
 	}
+	ofEnv := func(e *Experiment) bool { return e.Env == key }
+	if err := s.checkNoExperiment("the environment cannot be deleted", ofEnv); err != nil {
+		return err
+	}
 	for id, setting := range s.crSettings {
 		if id[1] == key && setting.Enabled {
 			return fmt.Errorf("%w: environment %s still requires change requests in at least one project; turn that off first", ErrConflict, key)
@@ -684,6 +710,9 @@ func (s *Store) DeleteEnv(ctx context.Context, key string) error {
 			return err
 		}
 		if err := s.endReleasePlans(ctx, tx, "env=?", key, "environment deleted"); err != nil {
+			return err
+		}
+		if err := s.dropExperiments(ctx, tx, ofEnv); err != nil {
 			return err
 		}
 		if err := keepVersions(ctx, tx, "env_key=?", key); err != nil {
@@ -711,6 +740,7 @@ func (s *Store) DeleteEnv(ctx context.Context, key string) error {
 	}
 	s.mu.Lock()
 	delete(s.envs, key)
+	s.forgetExperiments(ofEnv)
 	delete(s.state, key)
 	delete(s.snaps, key)
 	delete(s.versions, key)
@@ -764,6 +794,9 @@ func (s *Store) PutStateTx(ctx context.Context, tx *sql.Tx, env, key string, st 
 	err = s.validateRuleSegments(project, st.Rules)
 	s.mu.RUnlock()
 	if err != nil {
+		return err
+	}
+	if err := s.checkExperimentState(env, key, &st); err != nil {
 		return err
 	}
 	before := json.RawMessage("null")
@@ -922,6 +955,9 @@ func (s *Store) ClearStateTx(ctx context.Context, tx *sql.Tx, env, key string) e
 	}
 	if s.crProtected(project, env) && !CRBypass(ctx) {
 		return fmt.Errorf("%w: change request required", ErrConflict)
+	}
+	if err := s.checkExperimentState(env, key, nil); err != nil {
+		return err
 	}
 	before := json.RawMessage("null")
 	var current State

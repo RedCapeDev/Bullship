@@ -576,6 +576,9 @@ func (a *App) startRelease(ctx context.Context, env, flag, project, template str
 		if unfinished > 0 {
 			return fmt.Errorf("%w: %s already has an unfinished release in %s", store.ErrConflict, flag, env)
 		}
+		if key, ok := a.store.RunningExperiment(env, flag); ok {
+			return fmt.Errorf("%w: experiment %s is running on %s in %s", store.ErrConflict, key, flag, env)
+		}
 		if p.segments, err = a.segmentsOf(append(p.milestoneStates(), p.base)...); err != nil {
 			return err
 		}

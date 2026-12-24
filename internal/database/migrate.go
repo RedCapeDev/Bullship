@@ -11,7 +11,7 @@ import (
 // once released; PRAGMA user_version records how many have run.
 type migration func(tx *sql.Tx) error
 
-var migrations = []migration{migration0, migration1, migration2, migration3, migration4, migration5, migration6, migration7, migration8, migration9, migration10, migration11, migration12, migration13, migration14, migration15}
+var migrations = []migration{migration0, migration1, migration2, migration3, migration4, migration5, migration6, migration7, migration8, migration9, migration10, migration11, migration12, migration13, migration14, migration15, migration16}
 
 func migrate(db *sql.DB) error { return runMigrations(db, migrations) }
 
@@ -452,6 +452,76 @@ CREATE TABLE release_plans (
 CREATE UNIQUE INDEX release_plans_unfinished ON release_plans(flag, env) WHERE state IN ('active','paused','awaiting_approval');
 CREATE INDEX release_plans_target ON release_plans(flag, env, id);
 CREATE INDEX release_plans_pending_cr ON release_plans(pending_cr) WHERE pending_cr IS NOT NULL;`)
+	return err
+}
+
+func migration16(tx *sql.Tx) error {
+	_, err := tx.Exec(`
+CREATE TABLE experiments (
+	id         INTEGER PRIMARY KEY AUTOINCREMENT,
+	key        TEXT NOT NULL UNIQUE,
+	name       TEXT NOT NULL,
+	env        TEXT NOT NULL,
+	flag       TEXT NOT NULL,
+	rule       INTEGER NOT NULL,
+	unit_attr  TEXT NOT NULL,
+	control    INTEGER NOT NULL,
+	variants   TEXT NOT NULL,
+	metrics    TEXT NOT NULL,
+	salt       BLOB NOT NULL,
+	state      TEXT NOT NULL,
+	created_at INTEGER NOT NULL,
+	started_at INTEGER,
+	stopped_at INTEGER,
+	shipped    INTEGER,
+	shipping   INTEGER,
+	ship_request INTEGER,
+	mismatched INTEGER NOT NULL DEFAULT 0,
+	purged     INTEGER NOT NULL DEFAULT 0
+);
+CREATE UNIQUE INDEX experiments_running ON experiments(env, flag) WHERE state = 'running';
+CREATE TABLE experiment_units (
+	experiment INTEGER NOT NULL,
+	unit       INTEGER NOT NULL,
+	variant    INTEGER NOT NULL,
+	exposed_at INTEGER NOT NULL,
+	PRIMARY KEY(experiment, unit)
+) WITHOUT ROWID;
+CREATE TABLE experiment_values (
+	experiment INTEGER NOT NULL,
+	metric     INTEGER NOT NULL,
+	unit       INTEGER NOT NULL,
+	n          INTEGER NOT NULL,
+	sum        REAL NOT NULL,
+	PRIMARY KEY(experiment, metric, unit)
+) WITHOUT ROWID;
+CREATE TABLE experiment_totals (
+	experiment INTEGER NOT NULL,
+	metric     INTEGER NOT NULL,
+	variant    INTEGER NOT NULL,
+	units      INTEGER NOT NULL,
+	converted  INTEGER NOT NULL,
+	sum        REAL NOT NULL,
+	sum_sq     REAL NOT NULL,
+	PRIMARY KEY(experiment, metric, variant)
+) WITHOUT ROWID;
+CREATE TABLE experiment_pending (
+	id          INTEGER PRIMARY KEY,
+	experiment  INTEGER NOT NULL,
+	metric      INTEGER NOT NULL,
+	unit        INTEGER NOT NULL,
+	value       REAL NOT NULL,
+	at          INTEGER NOT NULL,
+	received_at INTEGER NOT NULL
+);
+CREATE INDEX experiment_pending_unit ON experiment_pending(experiment, unit);
+CREATE INDEX experiment_pending_received ON experiment_pending(received_at);
+CREATE TABLE experiment_batches (
+	id TEXT PRIMARY KEY,
+	at INTEGER NOT NULL
+) WITHOUT ROWID;
+CREATE INDEX experiment_batches_at ON experiment_batches(at);
+CREATE TABLE experiment_purges (experiment INTEGER PRIMARY KEY);`)
 	return err
 }
 

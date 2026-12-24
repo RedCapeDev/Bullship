@@ -78,6 +78,7 @@ var EventTypes = []string{
 	"action_set.put", "action_set.deleted", "action.run",
 	"release_template.put", "release_template.deleted",
 	"release.started", "release.advanced", "release.paused", "release.resumed", "release.completed", "release.rolled_back",
+	"experiment.created", "experiment.updated", "experiment.started", "experiment.stopped", "experiment.shipped", "experiment.deleted",
 }
 
 func WithTx(ctx context.Context, db *sql.DB, fn func(*sql.Tx) error) error {
