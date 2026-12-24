@@ -136,7 +136,7 @@ Convention: a simplification with a known limit is listed in section 11 with the
 | Live streams | `internal/server/stream.go` | `serveSSE`, `streamHandler` (flags stream) and `configStreamHandler` (config stream) |
 | Embedded UI | `web/embed.go` | `web.Dist`: the built UI (`go:embed all:dist`) |
 | Evaluation engine | `eval/` | `eval.Config`, `Flag`, `Rule`, `Condition` types and evaluation logic shared between server and SDKs |
-| Go SDK | `sdk/go/` | Package `bullship` (`github.com/bullship-industries/bullship/sdk/go`): local evaluation via config stream and polling fallback; `metrics.go` reports evaluation counts and the client identity every minute |
+| Go SDK | `sdk/go/` | Package `bullship` (`github.com/bullship-industries/bullship/sdk/go`): local evaluation via config stream and polling fallback; `metrics.go` reports evaluation counts and the client identity every minute; `experiments.go` queues exposures and tracked values (at most 10,000) and sends them every 10 s |
 | TypeScript SDK | `sdk/js/` | Package `@bullship/sdk`: remote evaluation over the flags stream |
 | Pipelines | `internal/pipeline/` | Pipeline definitions (immutable versions), the run engine (one goroutine per run), the block catalogue, plan and export |
 | Kubernetes client | `internal/kube/` | Minimal `net/http` client for Jobs, pods and pod logs; in-cluster service account or `BULLSHIP_KUBE_API` |

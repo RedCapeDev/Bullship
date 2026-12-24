@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/bullship-industries/bullship/eval"
+	"github.com/bullship-industries/bullship/internal/auth"
 	"github.com/bullship-industries/bullship/internal/store"
 )
 
@@ -18,8 +20,8 @@ const (
 )
 
 // serveSSE is the shared SSE loop: subscribe before the first snapshot, send the
-// snapshot, then send again on every change (deduplicated) and heartbeat.
-func serveSSE(w http.ResponseWriter, r *http.Request, st *store.Store, heartbeat time.Duration, env, event string, snapshot func() ([]byte, bool)) {
+// snapshot (complete events), then send again on every change (deduplicated) and heartbeat.
+func serveSSE(w http.ResponseWriter, r *http.Request, st *store.Store, heartbeat time.Duration, env string, snapshot func() ([]byte, bool)) {
 	if _, ok := st.Config(env, nil); !ok {
 		http.Error(w, "environment not found: "+env, http.StatusNotFound)
 		return
@@ -42,7 +44,7 @@ func serveSSE(w http.ResponseWriter, r *http.Request, st *store.Store, heartbeat
 		_, err := fmt.Fprintf(w, format, a...)
 		return err == nil && rc.Flush() == nil
 	}
-	write := func(data []byte) bool { return send("event: %s\ndata: %s\n\n", event, data) }
+	write := func(events []byte) bool { return send("%s", events) }
 
 	data, ok := snapshot()
 	if !ok {
@@ -85,6 +87,31 @@ func serveSSE(w http.ResponseWriter, r *http.Request, st *store.Store, heartbeat
 	}
 }
 
+func appendEvent(out []byte, event string, v any) ([]byte, bool) {
+	data, err := json.Marshal(v)
+	return fmt.Appendf(out, "event: %s\ndata: %s\n\n", event, data), err == nil
+}
+
+type streamAssignment struct {
+	Experiment string   `json:"experiment"`
+	Unit       string   `json:"unit"`
+	Variant    int      `json:"variant"`
+	Metrics    []string `json:"metrics"`
+}
+
+func assignments(cfg *eval.Config, ctx map[string]any) map[string]streamAssignment {
+	out := map[string]streamAssignment{}
+	for key, flag := range cfg.Flags {
+		if flag.Experiment == nil {
+			continue
+		}
+		if _, _, a, _ := cfg.EvaluateAssigned(key, ctx); a != nil {
+			out[key] = streamAssignment{a.Experiment, a.Unit, a.Variant, flag.Experiment.Metrics}
+		}
+	}
+	return out
+}
+
 // streamHandler serves GET /api/environments/{env}/stream: the evaluated flag map for the
 // request context, sent once on connect and again after every change to the environment.
 func (a *App) streamHandler(heartbeat time.Duration) http.HandlerFunc {
@@ -115,19 +142,26 @@ func (a *App) streamHandler(heartbeat time.Duration) http.HandlerFunc {
 			}
 		}
 		call := sdkCallFrom(r.Context())
+		principal, _ := auth.PrincipalFrom(r.Context())
+		experiments := r.Header.Get("Bullship-Experiments") == "1" && principal.KeyType == auth.KeyServer
 		snapshot := func() ([]byte, bool) {
 			cfg, ok := a.store.Config(env, a.sdkProjects(r))
 			if !ok {
 				return nil, false
 			}
-			data, err := json.Marshal(cfg.EvaluateAll(ctx))
-			if err != nil {
+			var out []byte
+			if experiments {
+				if out, ok = appendEvent(out, "experiments", assignments(cfg, ctx)); !ok {
+					return nil, false
+				}
+			}
+			if out, ok = appendEvent(out, "flags", cfg.EvaluateAll(ctx)); !ok {
 				return nil, false
 			}
 			call.countStream(env, cfg)
-			return data, true
+			return out, true
 		}
-		serveSSE(w, r, a.store, heartbeat, env, "flags", snapshot)
+		serveSSE(w, r, a.store, heartbeat, env, snapshot)
 	}
 }
 
@@ -141,9 +175,8 @@ func (a *App) configStreamHandler(heartbeat time.Duration) http.HandlerFunc {
 			if !ok {
 				return nil, false
 			}
-			data, err := json.Marshal(cfg)
-			return data, err == nil
+			return appendEvent(nil, "config", cfg)
 		}
-		serveSSE(w, r, a.store, heartbeat, env, "config", snapshot)
+		serveSSE(w, r, a.store, heartbeat, env, snapshot)
 	}
 }
