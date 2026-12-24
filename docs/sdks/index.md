@@ -41,16 +41,11 @@ The SDKs keep the flags in memory only. A process that starts while the server i
 | Python | stops, `ready()` raises | 30 s, configurable | no | 50 s, configurable | `on_error` |
 | Java | stops, `ready()` throws | 30 s, configurable | no | 50 s | `java.util.logging` |
 | .NET | stops, `ReadyAsync` throws | 30 s, configurable | no | 50 s, configurable | `onError`, else stderr |
-| Rust | stops, `ready` returns `Err` | 30 s | no | no idle check; ends each stream after 60 s | stderr |
+| Rust | stops, `ready` returns `Err` | 30 s | no | 50 s | stderr |
 | PHP | `run()` throws | 30 s, configurable | no | 55 s | `error_log` |
 | Ruby | stops, `ready` raises | 30 s, configurable | no | 50 s, configurable | `on_error`, else stderr |
 
-Every SDK waits a random time before it reconnects, so that clients do not all return at the same moment after a restart. The first wait is below 1 s. In Go, TypeScript, Python, Java, .NET, Rust and PHP the limit doubles after failures. The counter does not reset at the same point everywhere:
-
-- Go, TypeScript, Python and Rust reset it when flags arrive.
-- .NET and PHP reset it only when a stream ends without an error.
-- Java never resets it, so after several reconnects the wait can be up to the longest wait.
-- Ruby keeps the wait below 1 s for non-200 answers such as 404 and 503. It backs off only after connection errors.
+Every SDK waits a random time before it reconnects, so that clients do not all return at the same moment after a restart. The first wait is below 1 s, and the limit doubles after each failed attempt, up to the longest wait. The wait starts again below 1 s only after flags arrive, so a server that answers with errors is asked less and less often.
 
 ## Gate readiness on the first config
 

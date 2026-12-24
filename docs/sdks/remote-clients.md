@@ -51,7 +51,7 @@ All constructor arguments are keyword arguments.
 | `context` | `dict` or None | `{}` | context |
 | `reconnect_max` | `float`, seconds | 30.0 | longest reconnect wait; at least 0.01 |
 | `idle_timeout` | `float`, seconds | 50.0 | socket timeout for a silent stream; at least 0.1 |
-| `on_error` | callable taking the exception, or None | None | called from the worker thread for retryable errors. It must not raise, or the worker stops |
+| `on_error` | callable taking the exception, or None | None | called from the worker thread for retryable errors. An exception from it is logged with the logger `bullship` |
 
 The constructor raises `ValueError` for invalid arguments.
 
@@ -110,7 +110,7 @@ The constructor throws `IllegalArgumentException` for invalid arguments.
 | `<T> T getValue(String flag, T fallback)` | value or `fallback`. Unchecked cast: a wrong `T` fails with `ClassCastException` where you use the value |
 | `void close()` | stops the client, waits up to 2 s for the worker. Safe to call more than once |
 
-The client is thread safe and uses daemon threads. The connect timeout is 10 s. A stream that is silent for 50 s is closed. The client logs retryable errors with `java.util.logging`. The attempt counter for the reconnect wait never resets.
+The client is thread safe and uses daemon threads. The connect timeout is 10 s. A stream that is silent for 50 s is closed. The client logs retryable errors with `java.util.logging`.
 
 ## .NET SDK
 
@@ -141,7 +141,7 @@ if (flags.IsEnabled("new-checkout"))
 | `context` | `IReadOnlyDictionary<string, object?>?` | empty | context |
 | `reconnectMax` | `TimeSpan?` | 30 s (also for 0 or less) | longest reconnect wait |
 | `idleTimeout` | `TimeSpan?` | 50 s (also for 0 or less) | longest silence on a stream |
-| `onError` | `Action<Exception>?` | writes to standard error | called for exceptions. A failed status other than 401 or 403 is not reported. It must not throw |
+| `onError` | `Action<Exception>?` | writes to standard error | called for exceptions. A failed status other than 401 or 403 is not reported. An exception from it goes to standard error |
 
 The constructor throws `ArgumentException` for invalid arguments.
 
@@ -196,7 +196,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 | `async fn get_value(&self, key: &str) -> Option<Value>` | a clone of the value, or `None` |
 | `async fn close(self)` | stops the task and waits for it. Dropping the client also ends the task |
 
-The Rust SDK has no options. Its reconnect wait is random below min(30 s, 1 s times 2 to the power of the attempt). Each request has a total limit of 60 s, which also applies to the stream. The client therefore ends and reopens the stream every 60 s and writes `Bullship stream read failed` to standard error. It has no separate idle check. It writes all errors to standard error.
+The Rust SDK has no options. Its reconnect wait is random below min(30 s, 1 s times 2 to the power of the attempt). It replaces a stream that is silent for 50 s and uses a 10 s connect timeout. It writes all errors to standard error.
 
 ## PHP SDK
 
@@ -243,8 +243,6 @@ The constructor throws `InvalidArgumentException` for invalid arguments.
 
 The PHP client has no `ready` method. The first `onChange` call is the readiness signal. The client ends a stream that is silent for 55 s and uses a 10 s connect timeout. It writes retryable errors with `error_log`.
 
-The PHP client reads the socket itself and does not decode chunked transfer encoding. It relies on the server, or the proxy in front of it, to send each event inside one chunk.
-
 ## Ruby SDK
 
 The gem `bullship-sdk` 0.1.0 needs Ruby 3.1 and the `base64` library. Add it from a checkout. Ruby 3.4 and later need `base64` in your Gemfile.
@@ -278,8 +276,8 @@ The context keys are sent as written. Use the attribute names of your rules, for
 | `context:` | `{}` | a Hash |
 | `reconnect_max:` | 30 (seconds) | longest reconnect wait; at least 0.01 |
 | `idle_timeout:` | 50 (seconds) | read timeout; at least 0.1 |
-| `on_change:` | nil | called from the worker thread with the values Hash, for the first values and when they change. It must not raise |
-| `on_error:` | writes a warning | called for retryable connection, timeout and JSON errors. It must not raise |
+| `on_change:` | nil | called from the worker thread with the values Hash, for the first values and when they change |
+| `on_error:` | writes a warning | called for retryable errors: connection, DNS, TLS, timeout, a status other than 200, 401 and 403, and JSON. An exception from it is written as a warning |
 
 The constructor raises `ArgumentError` for invalid arguments.
 
@@ -290,7 +288,4 @@ The constructor raises `ArgumentError` for invalid arguments.
 | `get_value(key, fallback = nil)` | value or `fallback`; keys are strings |
 | `close` | kills the worker thread and waits up to 2 s |
 
-Reads are thread safe. Known limits of the Ruby client:
-
-- A host name that does not resolve, or a TLS error, ends the worker thread. The client does not reconnect after it, and `ready` without a timeout does not return. Check the `url` and use a timeout.
-- A non-200 answer such as 404 or 503 is retried within 1 s each time, with no growing wait and no `on_error` call.
+Reads are thread safe. An exception from `on_change` drops the connection, and the client connects again.
