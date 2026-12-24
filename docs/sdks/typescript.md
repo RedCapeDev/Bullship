@@ -9,7 +9,7 @@ The TypeScript SDK `@bullship/sdk` receives the flag values that the server eval
 
 ## Install the TypeScript SDK
 
-The package `@bullship/sdk` (version 0.1.0) is not published by the repository's workflows. Build it from a source checkout and install the directory:
+The package `@bullship/sdk` (version 0.2.0) is not published by the repository's workflows. Build it from a source checkout and install the directory:
 
 ```bash
 cd bullship/sdk/js

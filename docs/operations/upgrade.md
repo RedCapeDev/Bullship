@@ -17,7 +17,7 @@ helm upgrade bullship oci://ghcr.io/bullship-industries/charts/bullship --versio
 - A new version changes the database schema when it starts. It runs all pending migration steps in order, in one transaction, so an upgrade from any older version works.
 - There is one pod, so the server is down while it restarts. Applications that use an SDK keep the last flags they received.
 - Pipeline runs that are active continue after the restart. See [runs and restarts](../guides/pipelines.md#restarts-and-unfinished-runs).
-- The server deletes audit and login events older than `audit_retention_days` (default 365) at start and then daily. The first start after an upgrade from `0.1.0` already removes older events. Back up first if you need them. See [audit](../guides/audit.md).
+- The server deletes audit and login events older than `audit_retention_days` (default 365) at start and then daily. The first start after an upgrade from `0.1.0` or `0.1.1` already removes older events. Back up first if you need them. See [audit](../guides/audit.md).
 
 Do not change `nameOverride`, `fullnameOverride` or the `persistence` values in an upgrade. See the [Helm chart](../reference/helm-chart.md).
 
