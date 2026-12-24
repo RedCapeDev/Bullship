@@ -75,6 +75,7 @@ Convention: simplifications with a known ceiling are marked in code with a `pony
 | Insights | HTTP/JSON: `GET /api/insights/flags/{key}`, `/sparklines`, `/clients`, `/stale` | Management reads, filtered by project visibility |
 | Client identity | Request headers `X-Bullship-App`, `X-Bullship-Instance` and `User-Agent` | Optional; used only for the connected clients list |
 | Signals | HTTP/JSON: `POST /api/signals/{endpoint}` with a JSON object of at most 64 KiB and the endpoint token as bearer token | For Alertmanager and other webhooks. 202 with the signal id and the keys of the action sets that fired |
+| Release templates and plans | HTTP/JSON: `GET /api/release-templates`, `PUT` and `DELETE /api/release-templates/{key}`; `GET`, `POST` and `DELETE /api/environments/{env}/flags/{key}/release`, `POST .../release/{advance,pause,resume,rollback}` | Template writes need the `admin` root role or an admin key. Plan reads follow project visibility; every plan write needs `state.write` on the flag's project and the environment |
 | Web UI | Static files served from `/` | Embedded in the binary (`go:embed all:dist` in `web/embed.go`); login with admin token |
 | CORS | HTTP preflight (`OPTIONS`) & headers | Configured via `BULLSHIP_CORS_ORIGINS`; evaluate and stream routes only; allows `Authorization` and `Bullship-Context`, exposes `Retry-After` |
 | Storage | Local SQLite file | Path from `BULLSHIP_DB` (default `bullship.db`; `/data/bullship.db` in the image) |
@@ -128,6 +129,7 @@ Convention: simplifications with a known ceiling are marked in code with a `pony
 | Routes | `internal/server/flags.go`, `envs.go`, `projects.go`, `audit.go`, `changerequests.go` | Flag, environment, state, project, audit and change-request routes; audit listing and NDJSON export require `audit.read` |
 | Insights | `internal/server/insights.go` | `Counters`, `ClientTracker`, count flush and rollup, `POST /api/metrics` and the insights routes |
 | Signals and actions | `internal/server/signals.go` | Signal endpoints, stored payloads, action sets and runs, their routes, and `App.OnSignal` for later consumers of signals |
+| Release templates | `internal/server/release_templates.go`, `internal/store/releaseplans.go` | Templates, release plans and their state machine; uses the scheduler job `release.advance`, `App.OnSignal` and `App.OnChangeRequest`. The Store ends plans in the transaction that deletes or moves a flag or deletes an environment. Not related to pipeline releases (`/api/releases`) |
 | Middleware and JSON helpers | `internal/server/middleware.go`, `respond.go` | `require` (key type and environment binding), CORS, `reply` (maps the errors to status codes), `decode` |
 | Operations | `internal/server/ops.go` | Probes, the hand-written Prometheus endpoint, the access log |
 | Live streams | `internal/server/stream.go` | `serveSSE`, `streamHandler` (flags stream) and `configStreamHandler` (config stream) |
@@ -140,7 +142,7 @@ Convention: simplifications with a known ceiling are marked in code with a `pony
 | Pipeline routes | `internal/server/pipelines.go` | `/api/pipelines/...` routes (admin key), including `GET /api/pipelines/export` |
 | Monitoring | `internal/monitor/`, `internal/server/monitor.go` | Prometheus range queries and pod parsing; `/api/monitor/...` routes (admin key) for the Monitoring page |
 | Helm chart | `charts/bullship/` | StatefulSet with one replica and a PVC, Pod Security "restricted", optional Ingress, HTTPRoute, NetworkPolicy, ServiceMonitor; with `pipelines.enabled`, a Role and RoleBinding for Jobs per namespace and an optional Git export CronJob |
-| Web UI | `web/src/` | Svelte 5 app: flag detail includes a paged audit timeline with JSON diffs; global Audit supports filtering, paging and NDJSON export; Change requests manages protection policies, approvals and scheduled apply; Insights shows flag usage, connected clients and stale flags; Signals manages endpoints and action sets and shows payloads and runs |
+| Web UI | `web/src/` | Svelte 5 app: flag detail includes a paged audit timeline with JSON diffs; global Audit supports filtering, paging and NDJSON export; Change requests manages protection policies, approvals and scheduled apply; Insights shows flag usage, connected clients and stale flags; Signals manages endpoints and action sets and shows payloads and runs; Release templates manages templates, and the flag detail panel starts and controls a release |
 
 ### 5.3 Evaluation model
 - A flag has `enabled`, a `default` (any JSON value) and an ordered list of `rules`; these live in the flag's state for one environment.
@@ -150,7 +152,7 @@ Convention: simplifications with a known ceiling are marked in code with a `pony
 - Not yet supported: regex and semver.
 
 ### 5.4 Data model
-A flag is a global **definition** (`key`, `description`, `project`) plus one **state** per environment (`enabled`, `default`, `rules`). `Store` keeps `defs`, `projects`, `envs` and `state` maps under one `RWMutex`; `Store.Get(env, key)` merges definition and state into a `Flag`, so the evaluation engine is unaware of environments. Design spec: [milestone-1-flags-environments.md](milestone-1-flags-environments.md). API keys are stored in `api_keys` and mirrored in `Auth`; RBAC state is stored in roles, groups, memberships and assignments. Pipeline and domain audit events share the `events` table, with project/environment/flag metadata and actor type added by migration 7. Domain changes and their events commit atomically. Design specs: [pipelines](design/2026-12-06-pipelines-design.md) and [core milestones](design/2026-10-20-core-milestones-m2-m5-design.md).
+A flag is a global **definition** (`key`, `description`, `project`) plus one **state** per environment (`enabled`, `default`, `rules`). `Store` keeps `defs`, `projects`, `envs` and `state` maps under one `RWMutex`; `Store.Get(env, key)` merges definition and state into a `Flag`, so the evaluation engine is unaware of environments. Design spec: [milestone-1-flags-environments.md](milestone-1-flags-environments.md). Release templates are stored in `release_templates`, plans in `release_plans` (a snapshot of the milestones, the state before the release, the segment hashes and the flag state version the plan last wrote). API keys are stored in `api_keys` and mirrored in `Auth`; RBAC state is stored in roles, groups, memberships and assignments. Pipeline and domain audit events share the `events` table, with project/environment/flag metadata and actor type added by migration 7. Domain changes and their events commit atomically. Design specs: [pipelines](design/2026-12-06-pipelines-design.md) and [core milestones](design/2026-10-20-core-milestones-m2-m5-design.md).
 
 Roadmap beyond Unleash OSS (features Unleash reserves for Enterprise: streaming, projects, dependencies, SSO, RBAC, change requests, analytics, signals, release templates): [design/2026-10-20-beyond-unleash-oss-design.md](design/2026-10-20-beyond-unleash-oss-design.md) *(proposed)*.
 
@@ -225,6 +227,23 @@ Definitions (`PUT /api/flags/{key}`) and environments (`PUT /api/environments/{e
 4. The actions run in order. Each one is authorized as the set's service account, then reads and writes the flag state under the Store write lock with the change request bypass. Only `enabled` changes, and a flag already in the target state is not written. A failed action does not stop the next ones.
 5. The run (`ok` or `failed`) and an `action.run` audit event are written in one transaction. Then the `OnSignal` hooks get the payload, and the request answers 202.
 
+### 6.10 Progressive release
+1. `POST .../release` copies the milestones of the template into a plan, records the current flag state and writes milestone 1. One unfinished plan per flag and environment.
+2. A milestone with `advance_after` gets a durable job `release.advance` with the reference `<plan>:<milestone>`. The handler ignores a job that no longer matches an active plan.
+3. In a protected environment each milestone is a change request in review, also for timed steps. The author is the person who advanced, or for a timer the person who started the release, so that person cannot approve it. When the request is applied the plan is active again.
+4. Before a write the plan compares the flag state version with the one it last wrote. Before it moves forward it also compares the segment hashes. On a difference a manual action gets 409, and a timer or safeguard pauses the plan with a reason.
+5. A rollback writes the previous milestone, or at milestone 1 the state from before the release, with the change request bypass.
+6. A matching safeguard signal pauses the plan or rolls it back.
+
+| State | advance, timer | pause | resume | rollback | stop | signal | request applied | request ended otherwise |
+|---|---|---|---|---|---|---|---|---|
+| `active` | next milestone, or `completed` after the last | `paused` | 409 | `rolled_back` | `rolled_back`, no write | `paused` or `rolled_back` | | |
+| `paused` | 409 (timer ignored) | 409 | `active` | `rolled_back` | `rolled_back`, no write | only a rollback safeguard acts | | |
+| `awaiting_approval` | 409 (timer ignored) | 409 | 409 | 409 | 409 | remembered | `active`, or `paused` after a signal or an edit of the request | first milestone: `rolled_back`; later: `paused` at the previous one |
+| `completed`, `rolled_back` | 409 (timer ignored) | 409 | 409 | 409 | 409 | ignored | | |
+
+Deleting or moving the flag, or deleting the environment, ends the plan as `rolled_back` without writing flag state, and cancels its timer and its pending change request.
+
 ---
 
 ## 7. Deployment View
@@ -257,8 +276,9 @@ TBD: TLS termination guidance (the chart leaves it to the Ingress or Gateway).
 |---|---|
 | Persistence | SQLite; tables `flags` (definition), `projects`, `environments`, `flag_env` (per-environment state); rules stored as JSON text. `projects(key, name, description)` and `flags.project` (`NOT NULL DEFAULT 'default'`). Schema changes are appended steps of `migrations` (`migrate.go`); `PRAGMA user_version` records how many ran. Step 0 creates the M1 tables and seeds `production` once (while `environments` is empty), copying pre-environment flag state into it; step 1 adds projects; step 2 adds `api_keys` (`id`, `name`, `type`, `env`, `projects`, `prefix`, `hash` unique, `created_at`, `last_used_at`, `revoked_at`). Step 3 adds the pipeline tables: immutable pipeline versions, runs and step state, and `events`. Run and step state is in SQLite, so after a restart the engine resumes runs and re-attaches to Jobs by name. Legacy `flags.enabled/def/rules` columns stay but are never read after the seed |
 | Concurrency | Many readers, writes serialised: writer mutex `wmu` across the SQLite write, `RWMutex` only for the in-memory swap, single DB connection; one scheduler goroutine runs periodic tasks and durable jobs |
-| Change requests | Policies and requests are stored in `cr_settings` and `change_requests`; each flag state has a version used for stale-change detection. Protected writes return 409 unless the operation uses the narrow `withCRBypass` path (change-request apply and B9 actions). Versions never repeat: `flag_env_versions` keeps the last version of a deleted state, so a recreated one continues from it; requests are limited to 100 changes and non-user authors use id 0 |
+| Change requests | Policies and requests are stored in `cr_settings` and `change_requests`; each flag state has a version used for stale-change detection. Protected writes return 409 unless the operation uses the narrow `withCRBypass` path (change-request apply, B9 actions and release rollback). Versions never repeat: `flag_env_versions` keeps the last version of a deleted state, so a recreated one continues from it; requests are limited to 100 changes and non-user authors use id 0 |
 | Signals | Endpoint tokens (`bs_sig_` and 32 random bytes) are stored hashed and shown once. `POST /api/signals/{endpoint}` authenticates with that token only, outside `require`. The management routes need the `admin` root role or an admin key. Events written by an action have `actor_type` `action` and the set key as actor |
+| Releases | A plan write, the flag state or change request, the timer job and the audit event share one transaction. Audit types are `release.started`, `advanced`, `paused`, `resumed`, `completed` and `rolled_back`; events from a safeguard have `actor_type` `safeguard`. A template edit does not change a running plan. A signal endpoint that an unfinished plan uses cannot be deleted |
 | Analytics | Lock-free counters: no Store lock and no disk access on the evaluate path. Connected clients are in memory only and dropped after 24 h without a request |
 | Durability | WAL with `synchronous(FULL)`: an acknowledged write survives a power loss of the node |
 | Error handling | Sentinel errors (`ErrInvalid`, `ErrNotFound`, `ErrConflict`) wrapped with detail; `reply` maps them to 400/404/409, everything else to 500, as plain text |
@@ -320,6 +340,10 @@ Lightweight ADR log. Add a row (or split into `docs/adr/`) when a decision is ma
 | 38 | Action sets bypass change requests | Accepted | A kill switch cannot wait for an approval. Only an admin can create a set, and every run is audited |
 | 39 | The cooldown is claimed with one `UPDATE` in SQLite | Accepted | The claim is atomic for concurrent signals and survives a restart |
 | 40 | Later features consume signals through `App.OnSignal` | Accepted | Release safeguards (B10) need the payload, not a second inbound route |
+| 41 | Release plans are rows plus a durable job, not in-memory timers | Accepted | A timed step survives a restart |
+| 42 | Safeguards are signal-driven; Bullship computes no metrics | Accepted | Thresholds belong to the alerting system |
+| 43 | A release rollback bypasses change requests | Accepted | An emergency stop cannot wait for an approval. It only restores a state that was live, and only if nobody changed the flag since |
+| 44 | A release never overwrites a change made outside it | Accepted | A kill switch or a manual edit must survive a later timer. Stop ends the plan without a write |
 
 ---
 
@@ -359,6 +383,12 @@ Targets marked TBD need load testing once SDKs exist.
 | Rootless BuildKit and seccomp/AppArmor | Debt | The `build` block runs rootless BuildKit. It needs relaxed seccomp/AppArmor on clusters that enforce them. The Job keeps `RuntimeDefault`. Relax the policy for that Job outside Bullship |
 | Hand-written YAML export | Debt | The YAML export is a hand-written emitter for one fixed shape (`internal/server/pipelines.go`). Use a YAML library if the shape grows |
 | Step log in SQLite | Debt | The step log is a TEXT column capped at 1 MiB, counted in characters. The tail is kept. Move logs to files or object storage if they grow |
+| Releases and segments | Debt | A segment edit changes the live milestone at once, as for any rule. The plan only refuses to move forward. A rollback in a protected environment is refused when a segment of the restored state changed, because that would publish targeting nobody approved. A rollback safeguard then pauses the release. Elsewhere a rollback does not check segments |
+| Safeguard during approval | Debt | A signal while a change request is pending is only remembered: the request can still be applied, and the plan then pauses without a rollback |
+| Safeguard delivery | Debt | A safeguard that fails with an internal error is logged and not retried. A timer that fails with an internal error leaves the plan `active` without a timer |
+| Release timers and their starter | Debt | Timed steps continue when the person who started the release loses the permission or is disabled |
+| Release history | Debt | The newest 20 plans per flag and environment are kept, and only the latest is shown. The audit log keeps the rest |
+| Release templates in the UI | Debt | The UI creates percentage milestones that serve `true`, and safeguards without filters. Other rules and filters need the API. A template is edited through the API |
 | Run stream reloads whole run | Debt | The run stream reloads the whole run from SQLite on each change. This is fine for admin use. Add per-step deltas if many viewers watch one run |
 | Audit across projects | Debt | `audit.read` is global: its holder also sees the events of private projects, in the list and in the export. Give it only to people who may see everything |
 | Evaluation counts | Debt | A crash loses up to 60 s of counts. Past 200,000 distinct counters, new reasons are counted as `other`. The server cannot see which streamed flags a client reads, so while streams are in use an unread flag is not reported as `unused` |
@@ -395,6 +425,10 @@ Targets marked TBD need load testing once SDKs exist.
 | Signal endpoint | A named inbound URL with its own token that receives JSON from another system |
 | Action set | Filters on a signal payload plus an ordered list of flag actions, run as a service account with a cooldown |
 | Action run | The recorded result of one execution of an action set |
+| Release template | A named, ordered list of milestones |
+| Release plan | One run of a template on a flag in one environment, with its own copy of the milestones |
+| Milestone | A set of rules that a release writes, with an optional `advance_after` |
+| Safeguard | A signal endpoint and filters that pause or roll back a release |
 | Trusted proxy | A peer in `BULLSHIP_TRUSTED_PROXIES` whose forwarded client chain may be used for request metadata |
 | Flag state | Per-environment part of a flag: `enabled`, `default`, `rules`; a flag without stored state in an environment is disabled with default `false` |
 | Rule | Ordered list of conditions (AND) plus the value returned when all match |

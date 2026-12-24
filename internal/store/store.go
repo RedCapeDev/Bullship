@@ -498,6 +498,11 @@ func (s *Store) PutFlag(ctx context.Context, d FlagDef) error {
 		} else if err := s.checkRecreate(ctx, tx, d); err != nil {
 			return err
 		}
+		if old, ok := s.defs[d.Key]; ok && old.Project != d.Project {
+			if err := s.endReleasePlans(ctx, tx, "flag=?", d.Key, "flag moved to another project"); err != nil {
+				return err
+			}
+		}
 		_, err := tx.ExecContext(ctx, `INSERT INTO flags(key,description,project,created_at) VALUES(?,?,?,?)
 			ON CONFLICT(key) DO UPDATE SET description=excluded.description, project=excluded.project`, d.Key, d.Description, d.Project, s.crNow().Unix())
 		if err != nil {
@@ -551,6 +556,9 @@ func (s *Store) DeleteFlag(ctx context.Context, key string) error {
 		}
 		beforeJSON, err := json.Marshal(before)
 		if err != nil {
+			return err
+		}
+		if err := s.endReleasePlans(ctx, tx, "flag=?", key, "flag deleted"); err != nil {
 			return err
 		}
 		if err := keepVersions(ctx, tx, "flag_key=?", key); err != nil {
@@ -673,6 +681,9 @@ func (s *Store) DeleteEnv(ctx context.Context, key string) error {
 		}
 		beforeJSON, err := json.Marshal(before)
 		if err != nil {
+			return err
+		}
+		if err := s.endReleasePlans(ctx, tx, "env=?", key, "environment deleted"); err != nil {
 			return err
 		}
 		if err := keepVersions(ctx, tx, "env_key=?", key); err != nil {
