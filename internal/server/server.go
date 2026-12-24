@@ -38,6 +38,7 @@ type App struct {
 	kube   *kube.Kube
 	prom   *monitor.Prom
 	ops    ops
+	csrf   http.CrossOriginProtection
 
 	counters *Counters
 	clients  *ClientTracker

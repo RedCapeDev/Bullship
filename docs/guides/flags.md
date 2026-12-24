@@ -235,7 +235,7 @@ curl -X PUT "$BULLSHIP_URL/api/segments/beta-testers" \
 {"key":"beta-testers","name":"Beta testers","description":"","project":"shop","conditions":[{"attr":"plan","op":"in","value":["beta","internal"]}]}
 ```
 
-The usage endpoint lists each rule that uses a segment. `rule` is the zero-based rule position.
+The usage endpoint lists each rule that uses a segment, without the flags of private projects that you cannot see. `rule` is the zero-based rule position.
 
 ```sh
 curl "$BULLSHIP_URL/api/segments/beta-testers/usage" -H "Authorization: Bearer $TOKEN"
@@ -245,7 +245,7 @@ curl "$BULLSHIP_URL/api/segments/beta-testers/usage" -H "Authorization: Bearer $
 [{"flag":"new-checkout","env":"production","rule":0}]
 ```
 
-`DELETE /api/segments/{key}` returns `{"ok":true}`, 404 for an unknown segment and 409 when a rule uses it.
+`DELETE /api/segments/{key}` returns `{"ok":true}`, 404 for an unknown segment and 409 when a rule uses it. When a flag of a private project blocks a change to a global segment, the message does not name the flag.
 
 ## Evaluate flags
 

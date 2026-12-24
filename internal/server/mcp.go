@@ -84,7 +84,7 @@ func (a *App) mcpHandler(api http.Handler) http.Handler {
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 			return
 		}
-		if origin := r.Header.Get("Origin"); origin != "" && !sameOrigin(r, origin) {
+		if err := a.csrf.Check(r); err != nil {
 			reply(w, nil, fmt.Errorf("%w: cross-origin request", auth.ErrForbidden))
 			return
 		}

@@ -18,13 +18,10 @@ func (a *App) require(types ...auth.KeyType) func(http.Handler) http.Handler {
 				reply(w, nil, err)
 				return
 			}
-			if p.Kind == "user" && r.Header.Get("Origin") != "" {
-				origin := r.Header.Get("Origin")
-				if r.Method == http.MethodPost || r.Method == http.MethodPut || r.Method == http.MethodPatch || r.Method == http.MethodDelete {
-					if !sameOrigin(r, origin) {
-						reply(w, nil, fmt.Errorf("%w: cross-origin cookie request", auth.ErrForbidden))
-						return
-					}
+			if p.Kind == "user" {
+				if err := a.csrf.Check(r); err != nil {
+					reply(w, nil, fmt.Errorf("%w: cross-origin cookie request", auth.ErrForbidden))
+					return
 				}
 			}
 			if c, ok := r.Context().Value(callerKey{}).(*caller); ok {
@@ -67,15 +64,6 @@ func (a *App) require(types ...auth.KeyType) func(http.Handler) http.Handler {
 			next.ServeHTTP(w, r.WithContext(auth.WithPrincipal(r.Context(), p)))
 		})
 	}
-}
-
-// A same-origin browser request has Origin == scheme://host.
-func sameOrigin(r *http.Request, origin string) bool {
-	scheme := "http"
-	if r.TLS != nil {
-		scheme = "https"
-	}
-	return strings.TrimSuffix(origin, "/") == scheme+"://"+r.Host
 }
 
 func (a *App) requireRootAdmin() func(http.Handler) http.Handler {

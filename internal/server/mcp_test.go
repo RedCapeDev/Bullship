@@ -467,7 +467,7 @@ func TestMCPSecurity(t *testing.T) {
 			t.Errorf("%s: %d", method, res.StatusCode)
 		}
 	}
-	for origin, status := range map[string]int{"http://evil.example": 403, "null": 403, "https://" + strings.TrimPrefix(srv.URL, "http://"): 403, srv.URL: 200} {
+	for origin, status := range map[string]int{"http://evil.example": 403, "null": 403, "https://" + strings.TrimPrefix(srv.URL, "http://"): 200, srv.URL: 200} {
 		h := legacyHeaders()
 		h["Origin"] = origin
 		code, body := mcpPost(t, srv, testAdminToken, ping, h)

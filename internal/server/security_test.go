@@ -1,8 +1,12 @@
 package server
 
 import (
+	"bufio"
 	"bytes"
+	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -267,5 +271,104 @@ func TestServiceAccountWithoutVisibleProjectsGetsNoFlags(t *testing.T) {
 	viewer, _ := serviceAccountKey(t, a, "viewer")
 	if code, body := doAs(t, srv, viewer, "POST", "/api/environments/production/evaluate", `{}`); code != http.StatusOK || strings.Contains(body, "secret") {
 		t.Fatalf("evaluate: %d %s", code, body)
+	}
+}
+
+func TestRemovedAccessEndsOpenStreams(t *testing.T) {
+	a, srv := newTestApp(t)
+	key, accountID := serviceAccountKey(t, a, "viewer")
+	run := startApprovalRun(t, srv)
+	for _, tc := range []struct{ name, method, body string }{
+		{"disable", "PUT", `{"disabled":true}`},
+		{"demote", "PUT", `{"root_role":"viewer"}`},
+		{"delete", "DELETE", ""},
+	} {
+		user, err := a.authz.CreateUser(t.Context(), tc.name+"@example.test", tc.name, "correct horse", "admin")
+		mustNil(t, err)
+		if tc.name == "disable" {
+			_, err = a.authz.CreateUser(t.Context(), "other@example.test", "other", "correct horse", "admin")
+			mustNil(t, err)
+		}
+		session, err := a.authz.CreateSession(t.Context(), user.ID, "", "")
+		mustNil(t, err)
+		res := rawReq(t, srv, "GET", "/api/runs/"+run+"/stream", "", map[string]string{"Cookie": sessionCookie + "=" + session})
+		t.Cleanup(func() { res.Body.Close() })
+		if res.StatusCode != http.StatusOK {
+			t.Fatalf("%s: stream %d", tc.name, res.StatusCode)
+		}
+		if code, body := do(t, srv, tc.method, fmt.Sprintf("/api/users/%d", user.ID), tc.body); code != http.StatusOK {
+			t.Fatalf("%s: %d %s", tc.name, code, body)
+		}
+		wantStreamEnd(t, tc.name, bufio.NewReader(res.Body))
+	}
+	reader, _ := openSSE(t, srv, "/api/environments/production/config/stream", key)
+	if _, _, err := readEvent(t, reader); err != nil {
+		t.Fatal(err)
+	}
+	if code, body := do(t, srv, "DELETE", fmt.Sprintf("/api/service-accounts/%d", accountID), ""); code != http.StatusOK {
+		t.Fatalf("delete the service account: %d %s", code, body)
+	}
+	wantStreamEnd(t, "service account", reader)
+}
+
+func startApprovalRun(t *testing.T, srv *httptest.Server) string {
+	t.Helper()
+	p := mkPipeline(t, srv, "gate", approvalGraph)
+	code, body := do(t, srv, "POST", "/api/pipelines/"+p.ID+"/runs", `{}`)
+	var run struct{ ID string }
+	if err := json.Unmarshal([]byte(body), &run); code != http.StatusOK || err != nil {
+		t.Fatalf("start the run: %d %s", code, body)
+	}
+	return run.ID
+}
+
+func wantStreamEnd(t *testing.T, name string, reader *bufio.Reader) {
+	t.Helper()
+	for {
+		if _, _, err := readEvent(t, reader); err != nil {
+			if !errors.Is(err, io.EOF) {
+				t.Fatalf("%s: %v", name, err)
+			}
+			return
+		}
+	}
+}
+
+func TestCookieWriteOrigin(t *testing.T) {
+	a, srv := newTestApp(t)
+	session, _ := sessionToken(t, a, "admin")
+	host := strings.TrimPrefix(srv.URL, "http://")
+	for _, tc := range []struct {
+		origin, site string
+		refused      bool
+	}{
+		{"http://" + host, "", false},
+		{"https://" + host, "", false},
+		{"https://" + host, "same-origin", false},
+		{"https://evil.example", "", true},
+		{"https://evil.example", "cross-site", true},
+		{"http://" + host, "same-site", true},
+		{"null", "", true},
+	} {
+		headers := map[string]string{"Cookie": sessionCookie + "=" + session, "Origin": tc.origin}
+		if tc.site != "" {
+			headers["Sec-Fetch-Site"] = tc.site
+		}
+		res := rawReq(t, srv, "DELETE", "/api/groups/none", "", headers)
+		res.Body.Close()
+		if refused := res.StatusCode == http.StatusForbidden; refused != tc.refused {
+			t.Errorf("origin %q, site %q: %d", tc.origin, tc.site, res.StatusCode)
+		}
+	}
+}
+
+func TestSessionCookieIsSecureOverHTTPS(t *testing.T) {
+	_, srv := newTestApp(t)
+	for proto, want := range map[string]bool{"": false, "http": false, "https": true, "https, http": true} {
+		res := rawReq(t, srv, "POST", "/api/auth/logout", "", map[string]string{"X-Forwarded-Proto": proto})
+		res.Body.Close()
+		if cookies := res.Cookies(); len(cookies) != 1 || cookies[0].Secure != want {
+			t.Errorf("X-Forwarded-Proto %q: %v, want Secure %v", proto, cookies, want)
+		}
 	}
 }
