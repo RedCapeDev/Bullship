@@ -116,7 +116,7 @@ func filtersMatch(filters []eval.Condition, payload map[string]any) bool {
 }
 
 func isAdmin(p auth.Principal) bool {
-	return p.RootRole == "admin" || (p.Kind == "apikey" && p.KeyType == auth.KeyAdmin)
+	return auth.IsRootAdmin(p)
 }
 
 func hashToken(token string) string {

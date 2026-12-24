@@ -88,6 +88,14 @@ Each row is a decision that is in force. Change a row in the same pull request t
 | The rules of a running experiment are locked, also for approved change requests | A changed rule, value or segment mixes users between variants and makes the result wrong. Disabling the flag, changing its default and raising the rollout percent stay possible |
 | An experiment stores an HMAC of the user id with a random salt per experiment | No raw user id on disk, and ids cannot be joined across experiments. The salt is deleted with the rows per user, 90 days after the stop |
 
+## Access
+
+| Decision | Reason |
+|---|---|
+| A caller can give only rights that the caller has in the same place | Otherwise `user.manage`, `apikey.manage` or `project.manage` would be equal to the `admin` role |
+| Taking rights away is not limited in the same way | Someone who removes accounts or revokes a leaked key must not wait for an admin |
+| Only an admin can create an API key for all projects | The key would also read private projects that are created later |
+
 ## Webhooks, code references and MCP
 
 | Decision | Reason |

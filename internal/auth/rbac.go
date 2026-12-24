@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -251,6 +252,9 @@ func (z *Authz) PutRole(ctx context.Context, r Role) error {
 	if old, ok := z.roles[r.Key]; ok && old.Builtin {
 		return fmt.Errorf("%w: built-in role %s", store.ErrConflict, r.Key)
 	}
+	if err := z.mayPutRoleLocked(ctx, r); err != nil {
+		return err
+	}
 	if old, ok := z.roles[r.Key]; ok && old.Type != r.Type {
 		var inUse int
 		if err := z.db.QueryRowContext(ctx, `SELECT
@@ -395,6 +399,9 @@ func (z *Authz) PutGroup(ctx context.Context, g Group) error {
 	}
 	sort.Slice(g.Members, func(i, j int) bool { return g.Members[i] < g.Members[j] })
 	old, existed := z.groups[g.Key]
+	if err := z.mayPutGroupLocked(ctx, old, g); err != nil {
+		return err
+	}
 	var before json.RawMessage
 	if existed {
 		encoded, err := json.Marshal(old)
@@ -534,6 +541,11 @@ func (z *Authz) SetAssignments(ctx context.Context, project string, assignments 
 			return fmt.Errorf("%w: duplicate assignment", store.ErrInvalid)
 		}
 		seen[key] = true
+		if !slices.Contains(z.assign[project], *a) {
+			if err := z.mayGrantLocked(ctx, project, r.Grants); err != nil {
+				return err
+			}
+		}
 	}
 	data, err := json.Marshal(assignments)
 	if err != nil {
@@ -896,6 +908,169 @@ func grantMatches(grants []Grant, permission Permission, env string) bool {
 		}
 	}
 	return false
+}
+
+func grantsCover(held, wanted []Grant) bool {
+	for _, grant := range wanted {
+		if len(grant.Envs) == 0 && !grantMatches(held, grant.Perm, "") {
+			return false
+		}
+		for _, env := range grant.Envs {
+			if !grantMatches(held, grant.Perm, env) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func IsRootAdmin(p Principal) bool {
+	return p.RootRole == rootAdmin || (p.Kind == "apikey" && p.KeyType == KeyAdmin)
+}
+
+func restrictedCaller(ctx context.Context) (Principal, bool) {
+	p, authenticated := PrincipalFrom(ctx)
+	return p, authenticated && !IsRootAdmin(p)
+}
+
+func (z *Authz) grantsHeldLocked(p Principal, project string) []Grant {
+	var held []Grant
+	if role := z.roles[p.RootRole]; role.Type == "root" && (project == "" || z.vis[project] == "open") {
+		held = append(held, role.Grants...)
+	}
+	for _, assignment := range z.assign[project] {
+		if z.assignmentMatchesLocked(p, assignment) {
+			held = append(held, z.roles[assignment.Role].Grants...)
+		}
+	}
+	return held
+}
+
+func (z *Authz) mayGrantLocked(ctx context.Context, project string, wanted []Grant) error {
+	p, restricted := restrictedCaller(ctx)
+	if !restricted {
+		return nil
+	}
+	if (project != "" && !z.canSeeProjectLocked(p, project)) || !grantsCover(z.grantsHeldLocked(p, project), wanted) {
+		return errExceedsCaller
+	}
+	return nil
+}
+
+func (z *Authz) mayGrantRootRoleLocked(ctx context.Context, key string) error {
+	if _, restricted := restrictedCaller(ctx); restricted && key == rootAdmin {
+		return errExceedsCaller
+	}
+	return z.mayGrantLocked(ctx, "", z.roles[key].Grants)
+}
+
+func (z *Authz) mayActAsLocked(ctx context.Context, target Principal) error {
+	if err := z.mayGrantRootRoleLocked(ctx, target.RootRole); err != nil {
+		return err
+	}
+	for project, assignments := range z.assign {
+		for _, assignment := range assignments {
+			if !z.assignmentMatchesLocked(target, assignment) {
+				continue
+			}
+			if err := z.mayGrantLocked(ctx, project, z.roles[assignment.Role].Grants); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func (z *Authz) mayPutRoleLocked(ctx context.Context, next Role) error {
+	var had []Grant
+	if old := z.roles[next.Key]; old.Type == next.Type {
+		had = old.Grants
+	}
+	var added []Grant
+	for _, grant := range next.Grants {
+		if !grantsCover(had, []Grant{grant}) {
+			added = append(added, grant)
+		}
+	}
+	if len(added) == 0 {
+		return nil
+	}
+	if err := z.mayGrantLocked(ctx, "", added); err != nil {
+		return err
+	}
+	for project, assignments := range z.assign {
+		if !slices.ContainsFunc(assignments, func(a Assignment) bool { return a.Role == next.Key }) {
+			continue
+		}
+		if err := z.mayGrantLocked(ctx, project, added); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (z *Authz) mayPutGroupLocked(ctx context.Context, old, next Group) error {
+	joins := slices.ContainsFunc(next.Members, func(id int64) bool { return !slices.Contains(old.Members, id) })
+	if !joins && (next.OIDCClaimValue == "" || next.OIDCClaimValue == old.OIDCClaimValue) {
+		return nil
+	}
+	for project, assignments := range z.assign {
+		for _, assignment := range assignments {
+			if assignment.PrincipalType != "group" || assignment.PrincipalID != next.Key {
+				continue
+			}
+			if err := z.mayGrantLocked(ctx, project, z.roles[assignment.Role].Grants); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func (z *Authz) MayOpenProject(ctx context.Context, project string) error {
+	z.mu.RLock()
+	defer z.mu.RUnlock()
+	for _, role := range z.roles {
+		if role.Type != "root" || role.Key == rootAdmin {
+			continue
+		}
+		inProject := slices.DeleteFunc(slices.Clone(role.Grants), func(g Grant) bool { return globalPermissions[g.Perm] })
+		if err := z.mayGrantLocked(ctx, project, inProject); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (z *Authz) mayCreateKey(ctx context.Context, t KeyType, projects []string) error {
+	p, restricted := restrictedCaller(ctx)
+	if !restricted {
+		return nil
+	}
+	if t == KeyAdmin {
+		return errExceedsCaller
+	}
+	z.mu.RLock()
+	defer z.mu.RUnlock()
+	for _, project := range projects {
+		if project == "*" {
+			return fmt.Errorf("%w: only an admin can create a key for all projects; list the projects", ErrForbidden)
+		}
+		if !z.canSeeProjectLocked(p, project) {
+			return fmt.Errorf("%w: project %s", store.ErrNotFound, project)
+		}
+	}
+	return nil
+}
+
+func (z *Authz) mayCreateServiceAccountKey(ctx context.Context, id int64) error {
+	z.mu.RLock()
+	defer z.mu.RUnlock()
+	account, ok := z.serviceAccounts[id]
+	if !ok {
+		return fmt.Errorf("%w: service account %d", store.ErrNotFound, id)
+	}
+	return z.mayActAsLocked(ctx, Principal{Kind: "service_account", ServiceAccountID: id, RootRole: account.RootRole})
 }
 
 func cloneGrants(grants []Grant) []Grant {

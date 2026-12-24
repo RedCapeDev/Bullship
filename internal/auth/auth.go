@@ -33,6 +33,8 @@ type Principal struct {
 var (
 	ErrUnauthorized = errors.New("unauthorized")
 	ErrForbidden    = errors.New("forbidden")
+
+	errExceedsCaller = fmt.Errorf("%w: you cannot give rights that you do not have", ErrForbidden)
 )
 
 type principalKey struct{}
