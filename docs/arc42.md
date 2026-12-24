@@ -74,6 +74,7 @@ Convention: simplifications with a known ceiling are marked in code with a `pony
 | Evaluation metrics | HTTP/JSON: `POST /api/metrics` with `{"buckets":[{"flag","reason","count"}]}` | Server keys only; at most 1000 buckets, 204 on success. The environment comes from the key |
 | Insights | HTTP/JSON: `GET /api/insights/flags/{key}`, `/sparklines`, `/clients`, `/stale` | Management reads, filtered by project visibility |
 | Client identity | Request headers `X-Bullship-App`, `X-Bullship-Instance` and `User-Agent` | Optional; used only for the connected clients list |
+| Signals | HTTP/JSON: `POST /api/signals/{endpoint}` with a JSON object of at most 64 KiB and the endpoint token as bearer token | For Alertmanager and other webhooks. 202 with the signal id and the keys of the action sets that fired |
 | Web UI | Static files served from `/` | Embedded in the binary (`go:embed all:dist` in `web/embed.go`); login with admin token |
 | CORS | HTTP preflight (`OPTIONS`) & headers | Configured via `BULLSHIP_CORS_ORIGINS`; evaluate and stream routes only; allows `Authorization` and `Bullship-Context`, exposes `Retry-After` |
 | Storage | Local SQLite file | Path from `BULLSHIP_DB` (default `bullship.db`; `/data/bullship.db` in the image) |
@@ -126,6 +127,7 @@ Convention: simplifications with a known ceiling are marked in code with a `pony
 | App and serve | `internal/server/server.go`, `serve.go` | `App` wires the database, Store and Auth; `Handler()` registers the routes and serves the embedded UI; `Serve` runs it with graceful shutdown on SIGTERM |
 | Routes | `internal/server/flags.go`, `envs.go`, `projects.go`, `audit.go`, `changerequests.go` | Flag, environment, state, project, audit and change-request routes; audit listing and NDJSON export require `audit.read` |
 | Insights | `internal/server/insights.go` | `Counters`, `ClientTracker`, count flush and rollup, `POST /api/metrics` and the insights routes |
+| Signals and actions | `internal/server/signals.go` | Signal endpoints, stored payloads, action sets and runs, their routes, and `App.OnSignal` for later consumers of signals |
 | Middleware and JSON helpers | `internal/server/middleware.go`, `respond.go` | `require` (key type and environment binding), CORS, `reply` (maps the errors to status codes), `decode` |
 | Operations | `internal/server/ops.go` | Probes, the hand-written Prometheus endpoint, the access log |
 | Live streams | `internal/server/stream.go` | `serveSSE`, `streamHandler` (flags stream) and `configStreamHandler` (config stream) |
@@ -138,7 +140,7 @@ Convention: simplifications with a known ceiling are marked in code with a `pony
 | Pipeline routes | `internal/server/pipelines.go` | `/api/pipelines/...` routes (admin key), including `GET /api/pipelines/export` |
 | Monitoring | `internal/monitor/`, `internal/server/monitor.go` | Prometheus range queries and pod parsing; `/api/monitor/...` routes (admin key) for the Monitoring page |
 | Helm chart | `charts/bullship/` | StatefulSet with one replica and a PVC, Pod Security "restricted", optional Ingress, HTTPRoute, NetworkPolicy, ServiceMonitor; with `pipelines.enabled`, a Role and RoleBinding for Jobs per namespace and an optional Git export CronJob |
-| Web UI | `web/src/` | Svelte 5 app: flag detail includes a paged audit timeline with JSON diffs; global Audit supports filtering, paging and NDJSON export; Change requests manages protection policies, approvals and scheduled apply; Insights shows flag usage, connected clients and stale flags |
+| Web UI | `web/src/` | Svelte 5 app: flag detail includes a paged audit timeline with JSON diffs; global Audit supports filtering, paging and NDJSON export; Change requests manages protection policies, approvals and scheduled apply; Insights shows flag usage, connected clients and stale flags; Signals manages endpoints and action sets and shows payloads and runs |
 
 ### 5.3 Evaluation model
 - A flag has `enabled`, a `default` (any JSON value) and an ordered list of `rules`; these live in the flag's state for one environment.
@@ -216,6 +218,13 @@ Definitions (`PUT /api/flags/{key}`) and environments (`PUT /api/environments/{e
 4. Insight queries read both tables. A range of up to 7 days inside the raw retention is hourly, anything else is daily, in UTC.
 5. A stale flag is older than `stale_after_days` (default 30, 1 to 400) and is either `unused` (no evaluation in that time) or `constant` (only the reasons `default` and `disabled`, with the same default in every environment). A flag that open streams delivered in that time is never `unused`, and is `constant` only if no enabled environment has rules for it.
 
+### 6.9 Signal to action
+1. `POST /api/signals/{endpoint}` checks the bearer token against the stored SHA-256 hash in constant time, before it reads the body. An unknown endpoint, a wrong token and any other key give the same 401.
+2. A body over 64 KiB or one that is not a JSON object gives 400 and is not stored. Otherwise the payload is stored, and only the newest 100 per endpoint are kept.
+3. The payload is flattened to dot paths (`alerts.0.labels.service`). Each enabled action set of the endpoint whose conditions all match claims its cooldown with one `UPDATE`, so concurrent signals fire it once.
+4. The actions run in order. Each one is authorized as the set's service account, then reads and writes the flag state under the Store write lock with the change request bypass. Only `enabled` changes, and a flag already in the target state is not written. A failed action does not stop the next ones.
+5. The run (`ok` or `failed`) and an `action.run` audit event are written in one transaction. Then the `OnSignal` hooks get the payload, and the request answers 202.
+
 ---
 
 ## 7. Deployment View
@@ -249,6 +258,7 @@ TBD: TLS termination guidance (the chart leaves it to the Ingress or Gateway).
 | Persistence | SQLite; tables `flags` (definition), `projects`, `environments`, `flag_env` (per-environment state); rules stored as JSON text. `projects(key, name, description)` and `flags.project` (`NOT NULL DEFAULT 'default'`). Schema changes are appended steps of `migrations` (`migrate.go`); `PRAGMA user_version` records how many ran. Step 0 creates the M1 tables and seeds `production` once (while `environments` is empty), copying pre-environment flag state into it; step 1 adds projects; step 2 adds `api_keys` (`id`, `name`, `type`, `env`, `projects`, `prefix`, `hash` unique, `created_at`, `last_used_at`, `revoked_at`). Step 3 adds the pipeline tables: immutable pipeline versions, runs and step state, and `events`. Run and step state is in SQLite, so after a restart the engine resumes runs and re-attaches to Jobs by name. Legacy `flags.enabled/def/rules` columns stay but are never read after the seed |
 | Concurrency | Many readers, writes serialised: writer mutex `wmu` across the SQLite write, `RWMutex` only for the in-memory swap, single DB connection; one scheduler goroutine runs periodic tasks and durable jobs |
 | Change requests | Policies and requests are stored in `cr_settings` and `change_requests`; each flag state has a version used for stale-change detection. Protected writes return 409 unless the operation uses the narrow `withCRBypass` path (change-request apply and B9 actions). Versions never repeat: `flag_env_versions` keeps the last version of a deleted state, so a recreated one continues from it; requests are limited to 100 changes and non-user authors use id 0 |
+| Signals | Endpoint tokens (`bs_sig_` and 32 random bytes) are stored hashed and shown once. `POST /api/signals/{endpoint}` authenticates with that token only, outside `require`. The management routes need the `admin` root role or an admin key. Events written by an action have `actor_type` `action` and the set key as actor |
 | Analytics | Lock-free counters: no Store lock and no disk access on the evaluate path. Connected clients are in memory only and dropped after 24 h without a request |
 | Durability | WAL with `synchronous(FULL)`: an acknowledged write survives a power loss of the node |
 | Error handling | Sentinel errors (`ErrInvalid`, `ErrNotFound`, `ErrConflict`) wrapped with detail; `reply` maps them to 400/404/409, everything else to 500, as plain text |
@@ -307,6 +317,9 @@ Lightweight ADR log. Add a row (or split into `docs/adr/`) when a decision is ma
 | 35 | Scheduled jobs hold the Store write lock through their after-commit callbacks | Accepted | Commits and in-memory swaps happen in the same order, so a concurrent write cannot leave stale state in memory |
 | 36 | Counters are a `sync.Map` of atomics, drained by swapping each to zero; entries are never deleted | Accepted | Deleting an entry could lose the count of a concurrent increment that already holds it |
 | 37 | Connected clients are tracked in memory only | Accepted | The list is a live view; storing it would add writes for no lasting value |
+| 38 | Action sets bypass change requests | Accepted | A kill switch cannot wait for an approval. Only an admin can create a set, and every run is audited |
+| 39 | The cooldown is claimed with one `UPDATE` in SQLite | Accepted | The claim is atomic for concurrent signals and survives a restart |
+| 40 | Later features consume signals through `App.OnSignal` | Accepted | Release safeguards (B10) need the payload, not a second inbound route |
 
 ---
 
@@ -352,6 +365,11 @@ Targets marked TBD need load testing once SDKs exist.
 | Connected clients | Debt | Capped at 10,000 clients, 1000 instances per client and 100,000 instances in total. An open stream counts as one request, when it connects, and stays in the list while it is open |
 | Constant flags | Debt | A default that changed inside the window is not detected |
 | Shared stream cap | Debt | Run streams share the `BULLSHIP_MAX_STREAMS` cap with SDK streams |
+| Action runs | Debt | Runs are never pruned (only deleted with their set); the API lists the newest 100 |
+| Signal flattening | Debt | A JSON key that contains a dot can give the same path as a nested value; which one a filter sees is then not defined |
+| Signal delivery | Debt | No rate limit, and each request, also a rejected one, reads SQLite. Actions run inside the request. A failed action is not retried, still uses the cooldown, and the answer is 202, so the sender does not retry. A crash during the actions can lose the run record |
+| Signal endpoint tokens | Debt | A token cannot be rotated: delete the action sets and the endpoint, then create them again |
+| References from action sets | Debt | Deleting a service account, flag, environment or project does not check action sets; their next run fails and records why |
 
 ---
 
@@ -374,6 +392,9 @@ Targets marked TBD need load testing once SDKs exist.
 | Connected client | A distinct API key, `X-Bullship-App` and `User-Agent` seen in the last 24 hours |
 | Stale flag | A flag nobody evaluated (`unused`) or that only returned one default everywhere (`constant`) for `stale_after_days` |
 | Reason counter | The number of evaluations per environment, flag and evaluation reason |
+| Signal endpoint | A named inbound URL with its own token that receives JSON from another system |
+| Action set | Filters on a signal payload plus an ordered list of flag actions, run as a service account with a cooldown |
+| Action run | The recorded result of one execution of an action set |
 | Trusted proxy | A peer in `BULLSHIP_TRUSTED_PROXIES` whose forwarded client chain may be used for request metadata |
 | Flag state | Per-environment part of a flag: `enabled`, `default`, `rules`; a flag without stored state in an environment is disabled with default `false` |
 | Rule | Ordered list of conditions (AND) plus the value returned when all match |

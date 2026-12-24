@@ -11,7 +11,7 @@ import (
 // once released; PRAGMA user_version records how many have run.
 type migration func(tx *sql.Tx) error
 
-var migrations = []migration{migration0, migration1, migration2, migration3, migration4, migration5, migration6, migration7, migration8, migration9, migration10, migration11, migration12}
+var migrations = []migration{migration0, migration1, migration2, migration3, migration4, migration5, migration6, migration7, migration8, migration9, migration10, migration11, migration12, migration13, migration14}
 
 func migrate(db *sql.DB) error { return runMigrations(db, migrations) }
 
@@ -374,6 +374,49 @@ ALTER TABLE flags ADD COLUMN created_at INTEGER NOT NULL DEFAULT 0;`); err != ni
 		return err
 	}
 	_, err := tx.Exec(`UPDATE flags SET created_at=?`, time.Now().Unix())
+	return err
+}
+
+func migration13(tx *sql.Tx) error {
+	_, err := tx.Exec(`
+CREATE TABLE signal_endpoints (
+	key        TEXT PRIMARY KEY,
+	name       TEXT NOT NULL,
+	token_hash TEXT NOT NULL,
+	created_at INTEGER NOT NULL
+) WITHOUT ROWID;
+CREATE TABLE signals (
+	id          INTEGER PRIMARY KEY AUTOINCREMENT,
+	endpoint    TEXT NOT NULL,
+	received_at INTEGER NOT NULL,
+	payload     TEXT NOT NULL
+);
+CREATE INDEX signals_endpoint ON signals(endpoint, id);`)
+	return err
+}
+
+func migration14(tx *sql.Tx) error {
+	_, err := tx.Exec(`
+CREATE TABLE action_sets (
+	key                TEXT PRIMARY KEY,
+	name               TEXT NOT NULL,
+	endpoint           TEXT NOT NULL,
+	filters            TEXT NOT NULL,
+	actions            TEXT NOT NULL,
+	service_account_id INTEGER NOT NULL,
+	cooldown_seconds   INTEGER NOT NULL,
+	enabled            INTEGER NOT NULL,
+	last_fired_at      INTEGER
+) WITHOUT ROWID;
+CREATE TABLE action_runs (
+	id         INTEGER PRIMARY KEY AUTOINCREMENT,
+	action_set TEXT NOT NULL,
+	at         INTEGER NOT NULL,
+	signal_id  INTEGER NOT NULL,
+	status     TEXT NOT NULL,
+	results    TEXT NOT NULL
+);
+CREATE INDEX action_runs_set ON action_runs(action_set, id);`)
 	return err
 }
 

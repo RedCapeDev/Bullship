@@ -134,6 +134,28 @@ export type FlagInsights = {
 }
 export type ClientInfo = { key_id: string; app: string; sdk: string; last_seen: string; requests_last_hour: number; instances: number }
 export type StaleFlag = { flag: string; project: string; kind: 'unused' | 'constant'; last_evaluated?: string; value?: unknown }
+export type SignalEndpoint = { key: string; name: string; created_at: string }
+export type SignalRecord = { id: number; received_at: string; payload: unknown }
+export type Action = { type: 'enable_flag' | 'disable_flag'; project: string; env: string; flag: string }
+export type ActionSet = {
+  key: string
+  name: string
+  endpoint: string
+  filters: Condition[]
+  actions: Action[]
+  service_account_id: number
+  cooldown_seconds: number
+  enabled: boolean
+  last_fired_at: string | null
+}
+export type ActionRun = {
+  id: number
+  action_set: string
+  at: string
+  signal_id: number
+  status: 'ok' | 'failed'
+  results: { action: Action; changed: boolean; error?: string }[]
+}
 export type RunRequest = { version?: number; params: Record<string, string> }
 
 export type MonitorStatus = { prometheus: boolean; kube: boolean; namespaces: string[] }
@@ -385,6 +407,25 @@ export const flagInsights = (key: string, from?: Date, to?: Date) =>
 export const sparklines = (days: number) => call<Record<string, number[]>>('GET', `/api/insights/sparklines${qs({ days })}`)
 export const listClients = () => call<ClientInfo[]>('GET', '/api/insights/clients')
 export const listStale = () => call<StaleFlag[]>('GET', '/api/insights/stale')
+
+const sep = (key: string) => `/api/signal-endpoints/${encodeURIComponent(key)}`
+const asp = (key: string) => `/api/action-sets/${encodeURIComponent(key)}`
+export const signalEndpoints = {
+  list: () => call<SignalEndpoint[]>('GET', '/api/signal-endpoints'),
+  put: (key: string, name: string) => call<SignalEndpoint & { token?: string }>('PUT', sep(key), { name }),
+  del: async (key: string) => {
+    await call('DELETE', sep(key))
+  },
+  signals: (key: string) => call<SignalRecord[]>('GET', `${sep(key)}/signals`),
+}
+export const actionSets = {
+  list: () => call<ActionSet[]>('GET', '/api/action-sets'),
+  put: (set: Omit<ActionSet, 'last_fired_at'>) => call<ActionSet>('PUT', asp(set.key), set),
+  del: async (key: string) => {
+    await call('DELETE', asp(key))
+  },
+  runs: (key: string) => call<ActionRun[]>('GET', `${asp(key)}/runs`),
+}
 
 export const listPipelines = () => call<Pipeline[]>('GET', '/api/pipelines')
 export const getPipeline = (id: string) => call<Pipeline>('GET', pid(id))

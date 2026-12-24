@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"sync"
 	"time"
 
 	"github.com/bullship-industries/bullship/internal/auth"
@@ -40,6 +41,9 @@ type App struct {
 
 	counters *Counters
 	clients  *ClientTracker
+
+	sigMu    sync.Mutex
+	sigHooks []func(context.Context, string, map[string]any)
 }
 
 // New takes the database lock, applies a staged restore, and loads the data.
@@ -135,6 +139,7 @@ func (a *App) Handler() http.Handler {
 	a.pipelineRoutes(mux)
 	a.monitorRoutes(mux)
 	a.insightsRoutes(mux)
+	a.registerSignalRoutes(mux)
 	sdk := a.require(auth.KeyServer, auth.KeyClient)
 	server := a.require(auth.KeyServer)
 	mux.Handle("GET /api/environments/{env}/stream", sdk(a.trackClient(streamHandler(a.store, streamHeartbeat))))
