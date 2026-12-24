@@ -90,7 +90,7 @@ func (a *App) envRoutes(mux *http.ServeMux) {
 			reply(w, nil, err)
 			return
 		}
-		cfg, ok := a.store.Config(env, projectsFrom(r))
+		cfg, ok := a.store.Config(env, a.sdkProjects(r))
 		if !ok {
 			reply(w, nil, fmt.Errorf("%w: environment %s", store.ErrNotFound, env))
 			return
@@ -118,7 +118,7 @@ func (a *App) envRoutes(mux *http.ServeMux) {
 			reply(w, nil, err)
 			return
 		}
-		cfg, ok := a.store.Config(env, projectsFrom(r))
+		cfg, ok := a.store.Config(env, a.sdkProjects(r))
 		if !ok {
 			reply(w, nil, fmt.Errorf("%w: environment %s", store.ErrNotFound, env))
 			return
@@ -128,7 +128,7 @@ func (a *App) envRoutes(mux *http.ServeMux) {
 	server := a.require(auth.KeyServer)
 	mux.Handle("GET /api/environments/{env}/config", server(a.trackClient(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		env := r.PathValue("env")
-		cfg, ok := a.store.Config(env, projectsFrom(r))
+		cfg, ok := a.store.Config(env, a.sdkProjects(r))
 		if !ok {
 			reply(w, nil, fmt.Errorf("%w: environment %s", store.ErrNotFound, env))
 			return
@@ -137,12 +137,12 @@ func (a *App) envRoutes(mux *http.ServeMux) {
 	}))))
 }
 
-func projectsFrom(r *http.Request) []string {
+func (a *App) sdkProjects(r *http.Request) []string {
 	p, ok := auth.PrincipalFrom(r.Context())
 	if !ok {
 		return nil
 	}
-	return p.Projects
+	return a.authz.SDKProjects(p)
 }
 
 func checkKeys(keys ...string) error {

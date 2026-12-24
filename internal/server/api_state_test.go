@@ -108,7 +108,7 @@ func TestStoreConfigProjectFilter(t *testing.T) {
 		projects []string
 		want     int
 	}{
-		{nil, 2}, {[]string{"*"}, 2}, {[]string{"a"}, 1}, {[]string{"a", "b"}, 2}, {[]string{"zzz"}, 0},
+		{nil, 2}, {[]string{}, 0}, {[]string{"*"}, 2}, {[]string{"a"}, 1}, {[]string{"a", "b"}, 2}, {[]string{"zzz"}, 0},
 	} {
 		c, _ := a.store.Config("production", tc.projects)
 		if len(c.Flags) != tc.want {

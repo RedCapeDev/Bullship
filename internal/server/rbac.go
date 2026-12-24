@@ -104,6 +104,7 @@ func (a *App) rbacRoutes(mux *http.ServeMux) {
 			reply(w, nil, err)
 			return
 		}
+		a.store.Broker.PublishAll()
 		reply(w, a.authz.Assignments(project), nil)
 	})))
 }
