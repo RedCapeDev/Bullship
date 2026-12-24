@@ -34,6 +34,7 @@ Start returns:
 | Status | When |
 |---|---|
 | 400 | A safeguard is invalid or names an unknown signal endpoint, or a milestone uses a segment the flag cannot use |
+| 403 | A caller who is not an admin sends a [query safeguard](#prometheus-query-safeguards) |
 | 404 | Unknown flag, environment or template |
 | 409 | The flag already has an unfinished release in the environment, or a [running experiment](experiments.md) |
 
@@ -41,11 +42,11 @@ A release is unfinished in the states `active`, `paused` and `awaiting_approval`
 
 ## Release plan states
 
-| State | advance or timer | pause | resume | rollback | stop | signal | request applied | request ended otherwise |
+| State | advance or timer | pause | resume | rollback | stop | safeguard | request applied | request ended otherwise |
 |---|---|---|---|---|---|---|---|---|
 | `active` | next milestone, or `completed` after the last | `paused` | 409 | `rolled_back` | `rolled_back`, no write | `paused` or `rolled_back` | | |
 | `paused` | 409 (timer ignored) | 409 | `active` | `rolled_back` | `rolled_back`, no write | only a rollback safeguard acts | | |
-| `awaiting_approval` | 409 (timer ignored) | 409 | 409 | 409 | 409 | remembered | `active`, or `paused` after a signal or an edit of the request | first milestone: `rolled_back`; later: `paused` at the previous one |
+| `awaiting_approval` | 409 (timer ignored) | 409 | 409 | 409 | 409 | remembered | `active`, or `paused` after a safeguard or an edit of the request | first milestone: `rolled_back`; later: `paused` at the previous one |
 | `completed`, `rolled_back` | 409 (timer ignored) | 409 | 409 | 409 | 409 | ignored | | |
 
 `completed` and `rolled_back` are final. To release again, start a new plan. Resume restarts the full `advance_after` of the current milestone.
@@ -76,15 +77,43 @@ A stop ends the plan as `rolled_back` and leaves the flag state as it is.
 
 ## Safeguards
 
-A safeguard watches a [signal endpoint](signals.md). When a signal arrives on the endpoint and passes the filters, the safeguard pauses the release or rolls it back.
+A safeguard pauses the release or rolls it back. It watches either a [signal endpoint](signals.md) or a [Prometheus query](#prometheus-query-safeguards). You give the safeguards when you start the release. A release has at most 20.
 
 | Field | Type | Required | Default |
 |---|---|---|---|
-| `endpoint` | string | Yes | |
-| `filters` | array of [conditions](../reference/evaluation.md#condition-operators) | No | `[]`, which matches every signal |
+| `endpoint` | string | One of `endpoint` and `query` | |
+| `filters` | array of [conditions](../reference/evaluation.md#condition-operators) | No, signal safeguards only | `[]`, which matches every signal |
+| `query` | string | One of `endpoint` and `query` | At most 2000 bytes |
+| `op` | `<` or `>` | With `query` | |
+| `value` | number | With `query` | |
 | `rollback` | boolean | No | `false` (pause) |
 
-A rollback that is refused pauses the plan and records why. A signal that arrives while a change request is pending is only remembered. The request can still be applied, and the plan then pauses without a rollback. A signal endpoint that an unfinished plan uses cannot be deleted.
+A signal safeguard trips when a signal arrives on the endpoint and passes the filters. A signal endpoint that an unfinished plan uses cannot be deleted.
+
+A rollback that is refused pauses the plan and records why. A safeguard that trips while a change request is pending is only remembered. The request can still be applied, and the plan then pauses without a rollback.
+
+## Prometheus query safeguards
+
+A query safeguard compares a PromQL result with a threshold. It needs [`BULLSHIP_PROMETHEUS_URL`](../reference/configuration.md#pipelines-and-monitoring). Without it, the start returns 400.
+
+Only a caller with the `admin` root role, or an admin key without a service account, can add a query safeguard. A query can read everything in the configured Prometheus. Everyone who can see the flag sees the query and its last value.
+
+- The server runs the query every 30 seconds. The safeguard trips when the comparison is true. The comparison is strict.
+- The query must return a number or exactly one series. No data, more series, a value that is not finite or an error never trips the safeguard.
+- A query has 5 seconds. Equal queries run once, at most 8 run at a time, and one round takes at most 20 seconds.
+- A paused plan checks only the queries of safeguards with `rollback: true`.
+- The `reason` of the plan names the query, cut to 200 characters, and the value.
+- The audit event has the actor type `safeguard` and the actor id `prometheus`.
+- The server sends no credentials to Prometheus and follows no redirect.
+
+The `GET` of a release adds `checks`, one entry for each query safeguard that ran: `safeguard` (position in the list), `at`, and `value` or `error`. The server keeps them in memory, so they are empty after a restart.
+
+```sh
+curl -X POST "$BULLSHIP_URL/api/environments/production/flags/new-checkout/release" \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"template":"gradual","safeguards":[{"query":"sum(rate(http_requests_total{code=~\"5..\"}[5m]))","op":">","value":5,"rollback":true}]}'
+```
 
 ## Timers and history
 
@@ -96,7 +125,7 @@ The server keeps the newest 20 plans per flag and environment. The API returns o
 
 The Release templates page creates templates with percentage milestones that serve `true`, and deletes templates. Other rules and template edits need the API.
 
-The Release panel on a flag's detail view starts a release and controls it. Each safeguard is one line: `endpoint` to pause, or `endpoint:rollback`. Safeguard filters need the API.
+The Release panel on a flag's detail view starts a release and controls it. You add signal safeguards and query safeguards there, and it shows the last check of each query. Safeguard filters need the API.
 
 ## HTTP API
 

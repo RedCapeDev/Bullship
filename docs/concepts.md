@@ -59,11 +59,12 @@ See [access control](guides/access-control.md).
 | Release template | A named, ordered list of milestones. |
 | Milestone | The rules that one step of a release writes, with an optional timer. |
 | Release plan | One run of a release template on one flag in one environment. |
-| Safeguard | A signal endpoint and filters that pause or roll back a release plan. |
+| Safeguard | A signal endpoint with filters, or a Prometheus query with a threshold, that pauses or rolls back a release plan. |
 | Experiment | A measured comparison of the variants of one rule. |
 | Audit event | The record of one change, with the actor and the state before and after. |
+| Webhook | An outbound URL that receives audit events. |
 
-See [change requests](guides/change-requests.md), [release templates](guides/release-templates.md), [experiments](guides/experiments.md) and the [audit log](guides/audit.md).
+See [change requests](guides/change-requests.md), [release templates](guides/release-templates.md), [experiments](guides/experiments.md), the [audit log](guides/audit.md) and [webhooks](guides/webhooks.md).
 
 ## Signals and insights
 
@@ -74,8 +75,9 @@ See [change requests](guides/change-requests.md), [release templates](guides/rel
 | Action run | The recorded result of one execution of an action set. |
 | Connected client | An application instance seen in the last 24 hours. |
 | Stale flag | A flag that nobody evaluated, or that only returned its default, for `stale_after_days`. |
+| Code reference | A file and line in your code that names a flag, found by `bullship refs`. |
 
-See [signals](guides/signals.md) and [insights](guides/insights.md).
+See [signals](guides/signals.md), [insights](guides/insights.md) and [code references](guides/code-references.md).
 
 ## Pipeline terms
 

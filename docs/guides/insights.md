@@ -105,7 +105,7 @@ A flag is stale when it is older than `stale_after_days` and one of these is tru
 curl "$BULLSHIP_URL/api/insights/stale" -H "Authorization: Bearer $TOKEN"
 ```
 
-The response is an array of `{"flag", "project", "kind", "last_evaluated", "value"}`. `last_evaluated` is left out when no evaluation is stored, and leaves out stream deliveries. `value` is the constant default and is present for `constant` only.
+The response is an array of `{"flag", "project", "kind", "last_evaluated", "value", "code_references"}`. `code_references` is the number of places in [scanned code](code-references.md). It is left out when no scan covers the flag, and 0 means that the scanned code does not name it. `last_evaluated` is left out when no evaluation is stored, and leaves out stream deliveries. `value` is the constant default and is present for `constant` only.
 
 Set the period (1 to 400 days, default 30). It needs `user.manage`.
 

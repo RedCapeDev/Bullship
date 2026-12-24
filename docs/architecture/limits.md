@@ -76,12 +76,38 @@ Each row is a limit that the code has on purpose or for now. Add a row in the sa
 |---|---|
 | A segment edit changes the live milestone at once | The plan only refuses to move forward |
 | A rollback in a protected environment is refused when a segment of the restored state changed | A rollback safeguard then pauses the plan. Other environments do not check segments |
-| A signal during a pending change request is only remembered | The request can still be applied. The plan then pauses without a rollback |
+| A signal or query result during a pending change request is only remembered | The request can still be applied. The plan then pauses without a rollback |
 | A safeguard that fails with an internal error is not retried | The error is in the server log |
 | A timer that fails with an internal error is not started again | The plan stays `active`. Advance it by hand |
 | Timed steps continue when the person who started the release loses the permission | Stop the release |
+| Query safeguards are checked every 30 seconds, and results are kept in memory | A short spike between checks is missed, and `checks` is empty after a restart |
 | The newest 20 plans per flag and environment are kept | The [audit log](../guides/audit.md) keeps the rest |
-| The UI creates percentage milestones that serve `true`, and safeguards without filters | Use the API for other rules, filters and template edits |
+| The UI creates percentage milestones that serve `true`, and signal safeguards without filters | Use the API for other rules, filters and template edits |
+
+## Webhooks
+
+| Limit | Effect | What to do |
+|---|---|---|
+| URLs and signing secrets are stored readable | A database backup holds them | Protect backups and replicas |
+| Delivery is at least once | A receiver can get an event again | Skip event ids that you already handled |
+| A webhook more than 10,000 events behind skips the oldest | Those events are not sent | Watch `skipped`, and use the [audit export](../guides/audit.md#export-as-ndjson) |
+| With `HTTPS_PROXY` the proxy resolves the name again | The server's address check can be passed by a proxy with other DNS, or by DNS rebinding | Restrict the proxy |
+| The secret cannot be rotated | Rotation needs a new webhook | Delete it and create it again |
+
+## Code references
+
+| Limit | Effect |
+|---|---|
+| A key is found only as a whole word in the text | A key that the code builds from parts is not found |
+| Each scan needs `flag.update` in every project whose flags the key sees | A narrow key cannot upload |
+| 100 places per flag and 20,000 per scan | Further places are not stored |
+
+## MCP
+
+| Limit | Effect |
+|---|---|
+| No tool submits or approves a change request | A draft needs the API or the UI, or use `in_review` |
+| Only admin and service account keys | A signed-in user cannot connect a client |
 
 ## Pipelines
 

@@ -34,6 +34,8 @@ Set `BULLSHIP_TRUSTED_PROXIES` to the addresses of your proxy, so that audit and
 
 Set `networkPolicy.enabled` and name the sources in `networkPolicy.ingressFrom` and `networkPolicy.metricsFrom`. The metrics port has no authentication. The chart Service is `ClusterIP`, and no Ingress or HTTPRoute of the chart sends traffic to the metrics port. See [network policy values](../reference/helm-chart.md#network-policy-values).
 
+With the policy on, add a rule in `networkPolicy.extraEgress` for each [webhook](../guides/webhooks.md) receiver, and for DNS when no other rule opens it. A webhook can reach loopback and private addresses, see [the address rules](../guides/webhooks.md#addresses-that-a-webhook-can-reach).
+
 ## Admin credentials and API keys
 
 - The admin token, and each admin key without a service account, can do everything, including making API keys and users. Roles limit users, groups and service accounts, not these keys.
@@ -58,7 +60,7 @@ A person who can create and run a pipeline can run any container image in the st
 
 ## Data at rest
 
-The server creates a new database file with mode `0600` and keeps the mode of an existing file. The database stores hashes of API keys, not tokens. Protect the volume and the [backups](backup-restore.md) as sensitive data.
+The server creates a new database file with mode `0600` and keeps the mode of an existing file. The database stores hashes of API keys, not tokens. It stores webhook URLs and signing secrets in readable form. Protect the volume and the [backups](backup-restore.md) as sensitive data.
 
 ## Container security
 

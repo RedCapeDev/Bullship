@@ -67,7 +67,7 @@ Blank lines and lines that start with `#` are skipped. Without projects, the key
 | `BULLSHIP_STEP_SERVICE_ACCOUNT` | the namespace default | Service account of pipeline step pods. |
 | `BULLSHIP_KUBE_API` | the in-cluster API server | Kubernetes API URL, for a server outside a cluster. Plain `http` is accepted only for `localhost`, `127.0.0.1` and `::1`. The server verifies TLS with the system root certificates. Needs `BULLSHIP_KUBE_TOKEN_FILE`. |
 | `BULLSHIP_KUBE_TOKEN_FILE` | the in-cluster token | File with the bearer token for `BULLSHIP_KUBE_API`. |
-| `BULLSHIP_PROMETHEUS_URL` | none | Prometheus base URL for the [Monitoring page](../guides/monitoring.md). `http` or `https`, with a host, without a query or fragment. |
+| `BULLSHIP_PROMETHEUS_URL` | none | Prometheus base URL for the [Monitoring page](../guides/monitoring.md) and [query safeguards](../guides/release-templates.md#prometheus-query-safeguards). Without it, query safeguards are refused. `http` or `https`, with a host, without a query or fragment. |
 | `BULLSHIP_MONITOR_NAMESPACES` | the value of `BULLSHIP_STEP_NAMESPACE` | Comma-separated namespaces the Monitoring page may show. |
 
 In a cluster, the server detects the API server from `KUBERNETES_SERVICE_HOST` and `KUBERNETES_SERVICE_PORT`, which Kubernetes sets. When the server cannot build a Kubernetes client, it logs a warning and starts. [Pipeline](../guides/pipelines.md) container blocks then fail, and the Monitoring page shows no pods.

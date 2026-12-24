@@ -15,7 +15,7 @@ Send a token as a Bearer token.
 curl "$BULLSHIP_URL/api/flags" -H "Authorization: Bearer $TOKEN"
 ```
 
-A signed-in user sends the `bullship_session` cookie. Stream routes also accept a client key as `?key=`, and [OFREP routes](../sdks/openfeature.md) also accept `X-API-Key`. See [access control](../guides/access-control.md) for the order of checks, key types and token formats.
+A signed-in user sends the `bullship_session` cookie. Stream routes also accept a client key as `?key=`, and [OFREP routes](../sdks/openfeature.md) also accept `X-API-Key`. [`/mcp`](../guides/mcp.md) accepts only a Bearer token. See [access control](../guides/access-control.md) for the order of checks, key types and token formats.
 
 | Caller name on this page | Meaning |
 |---|---|
@@ -54,7 +54,9 @@ Keys of flags, environments, projects, segments, roles, groups, signal endpoints
 | 401 | Missing or invalid credential |
 | 403 | The caller may not do this |
 | 404 | Unknown object or route, a method that the path does not have, or a private project that the caller cannot see |
+| 405 | A method other than `POST` on `/mcp` |
 | 409 | Conflicts with the current state |
+| 413 | A body over 1 MiB on `/mcp` |
 | 500 | Internal error. The details are in the server log |
 | 502 | A monitoring backend is unavailable |
 | 503 | Too many open streams. The response has `Retry-After: 5` |
@@ -63,7 +65,7 @@ Deletions return `{"ok":true}`. The pipeline and run routes return `{}`, and `DE
 
 ## Error format
 
-An error is plain text, not JSON: a category, a colon and a detail. [OFREP routes](../sdks/openfeature.md#ofrep-errors) answer with JSON instead.
+An error is plain text, not JSON: a category, a colon and a detail. [OFREP routes](../sdks/openfeature.md#ofrep-errors) and [`/mcp`](../guides/mcp.md) answer with JSON instead. A refused credential on `/mcp` is still plain text.
 
 ```text
 conflict: built-in role viewer
@@ -77,6 +79,7 @@ The categories are `invalid` (400), `unauthorized` (401), `forbidden` (403), `no
 |---|---|
 | JSON request body | 1 MiB |
 | Signal body | 64 KiB |
+| [Code reference](../guides/code-references.md) upload | 8 MiB |
 | Stream context (`Bullship-Context` or `context`) | 8 KiB of JSON |
 | Request line and headers | 32 KiB |
 | Time to send the headers | 5 seconds |
@@ -85,7 +88,7 @@ The categories are `invalid` (400), `unauthorized` (401), `forbidden` (403), `no
 | Idle connection | 2 minutes |
 | Open streams | `BULLSHIP_MAX_STREAMS`, default 1000 |
 
-A body over its limit returns 400. Headers over the limit get 431. The server does not limit request rates.
+A body over its limit returns 400, or 413 on `/mcp`. Headers over the limit get 431. The server does not limit request rates.
 
 ## CORS
 
@@ -272,6 +275,31 @@ The actions are `advance`, `pause`, `resume` and `rollback`.
 |---|---|---|
 | `GET /api/events` | `audit.read` | [Audit](../guides/audit.md) |
 | `GET /api/events/export` | `audit.read` | [Audit](../guides/audit.md) |
+
+### Webhooks
+
+| Method and path | Who | Page |
+|---|---|---|
+| `GET /api/webhooks` | Admin | [Webhooks](../guides/webhooks.md) |
+| `GET /api/webhook-events` | Admin | [Webhooks](../guides/webhooks.md) |
+| `PUT /api/webhooks/{key}` | Admin | [Webhooks](../guides/webhooks.md) |
+| `DELETE /api/webhooks/{key}` | Admin | [Webhooks](../guides/webhooks.md) |
+| `POST /api/webhooks/{key}/test` | Admin | [Webhooks](../guides/webhooks.md) |
+
+### Code references
+
+| Method and path | Who | Page |
+|---|---|---|
+| `GET /api/code-references` | Management, visible flags only | [Code references](../guides/code-references.md) |
+| `GET /api/flags/{key}/code-references` | Management, project visible | [Code references](../guides/code-references.md) |
+| `PUT /api/code-references/{repo}` | `flag.update` | [Code references](../guides/code-references.md) |
+| `DELETE /api/code-references/{repo}` | `flag.update` | [Code references](../guides/code-references.md) |
+
+### MCP
+
+| Method and path | Who | Page |
+|---|---|---|
+| `POST /mcp` | Admin key or service account key | [MCP server](../guides/mcp.md) |
 
 ### Pipelines, runs and pipeline releases
 
