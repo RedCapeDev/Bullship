@@ -3,8 +3,10 @@
 declare(strict_types=1);
 
 require __DIR__ . '/../src/BullshipClient.php';
+require __DIR__ . '/instant_wait.php';
 
 use Bullship\Sdk\BullshipClient;
+use Bullship\Sdk\RecordedWaits;
 
 $server = stream_socket_server('tcp://127.0.0.1:0', $errno, $errstr);
 if ($server === false) {
@@ -63,4 +65,54 @@ if (!$changed || !$client->isEnabled('checkout')
     || $client->getValue('count', 0) !== 3
     || $client->getValue('missing', 'fallback') !== 'fallback') {
     throw new RuntimeException('snapshot evaluation failed');
+}
+
+$head = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\n";
+$snapshot = "event: flags\ndata: {\"round\":%d}\n\n";
+$malformed = "event: flags\ndata: {\n\n";
+$responses = [
+    "HTTP/1.1 503 Service Unavailable\r\n\r\n",
+    $head,
+    $head,
+    $head . sprintf($snapshot, 1) . $malformed,
+    $head,
+    $head . sprintf($snapshot, 2),
+];
+$server = stream_socket_server('tcp://127.0.0.1:0', $errno, $errstr);
+if ($server === false) {
+    throw new RuntimeException($errstr, $errno);
+}
+$address = stream_socket_get_name($server, false);
+pcntl_alarm(8);
+$child = pcntl_fork();
+if ($child === -1) {
+    throw new RuntimeException('could not fork test server');
+}
+if ($child === 0) {
+    foreach ($responses as $response) {
+        $connection = stream_socket_accept($server, 3);
+        while (($line = fgets($connection)) !== false && $line !== "\r\n") {
+        }
+        fwrite($connection, $response);
+        fclose($connection);
+    }
+    exit(0);
+}
+RecordedWaits::$seconds = [];
+$client = new BullshipClient(
+    "http://$address",
+    'test-key',
+    'prod',
+    onChange: function (array $values) use (&$client): void {
+        if ($values['round'] === 2) {
+            $client->close();
+        }
+    },
+);
+$client->run();
+pcntl_alarm(0);
+pcntl_waitpid($child, $status);
+fclose($server);
+if (RecordedWaits::$seconds !== [1, 2, 4, 1, 2]) {
+    throw new RuntimeException('backoff was ' . json_encode(RecordedWaits::$seconds));
 }

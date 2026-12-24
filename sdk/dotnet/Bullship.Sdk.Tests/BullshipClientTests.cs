@@ -48,4 +48,41 @@ public class BullshipClientTests
         listener.Stop();
         await server;
     }
+
+    private const string StreamHead = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\n";
+
+    private static async Task<bool> ReachesConnectionsAsync(string response, int expected, TimeSpan limit)
+    {
+        var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        await using var client = new BullshipClient($"http://127.0.0.1:{port}", "test-key", "prod", onError: _ => { });
+        using var deadline = new CancellationTokenSource(limit);
+        try
+        {
+            for (var connection = 0; connection < expected; connection++)
+            {
+                using var socket = await listener.AcceptTcpClientAsync(deadline.Token);
+                using var reader = new StreamReader(socket.GetStream());
+                while (await reader.ReadLineAsync(deadline.Token) is { Length: > 0 }) { }
+                await socket.GetStream().WriteAsync(Encoding.UTF8.GetBytes(response), deadline.Token);
+            }
+            return true;
+        }
+        catch (OperationCanceledException) { return false; }
+        finally { listener.Stop(); }
+    }
+
+    [Fact]
+    public async Task StartsTheBackoffAgainAfterEachSnapshot()
+    {
+        var response = StreamHead + "event: flags\ndata: {}\n\nevent: flags\ndata: {\n\n";
+        Assert.True(await ReachesConnectionsAsync(response, 8, TimeSpan.FromSeconds(8)));
+    }
+
+    [Fact]
+    public async Task BacksOffWhenAStreamEndsWithoutASnapshot()
+    {
+        Assert.False(await ReachesConnectionsAsync(StreamHead, 10, TimeSpan.FromSeconds(7)));
+    }
 }

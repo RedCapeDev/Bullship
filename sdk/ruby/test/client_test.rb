@@ -41,4 +41,56 @@ class BullshipClientTest < Minitest::Test
     server_thread&.join(1)
     server&.close
   end
+
+  class InstantClient < Bullship::Client
+    attr_reader :waits
+
+    def initialize(**options)
+      @waits = Queue.new
+      super
+    end
+
+    private
+
+    def rand
+      1.0
+    end
+
+    def sleep(seconds)
+      @waits << seconds
+    end
+  end
+
+  def test_backoff_doubles_until_a_snapshot_arrives
+    unavailable = "HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+    empty = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\n"
+    responses = [unavailable, unavailable, empty, "#{empty}event: flags\ndata: {}\n\n", unavailable]
+    server = TCPServer.new("127.0.0.1", 0)
+    server_thread = Thread.new do
+      responses.each do |response|
+        socket = server.accept
+        nil while (line = socket.gets) && line != "\r\n"
+        socket.write(response)
+        socket.close
+      end
+    end
+    errors = Queue.new
+    client = InstantClient.new(url: "http://127.0.0.1:#{server.addr[1]}", key: "k", env: "prod", on_error: ->(error) { errors << error })
+
+    assert_equal [1, 2, 4, 1, 2], Array.new(5) { client.waits.pop(timeout: 2) }
+    assert_equal "bullship: stream returned 503", errors.pop(timeout: 2).message
+  ensure
+    client&.close
+    server_thread&.kill
+    server&.close
+  end
+
+  def test_worker_survives_a_name_resolution_error
+    errors = Queue.new
+    client = Bullship::Client.new(url: "http://bullship.invalid", key: "k", env: "prod", reconnect_max: 0.01, on_error: ->(error) { errors << error })
+
+    2.times { assert_kind_of SocketError, errors.pop(timeout: 10) }
+  ensure
+    client&.close
+  end
 end

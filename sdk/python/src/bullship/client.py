@@ -5,6 +5,7 @@ import json
 import random
 import threading
 import time
+from http.client import HTTPException
 from typing import Any, Callable
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlsplit
@@ -134,7 +135,7 @@ class Client:
                     self._ready.set()
                     return
                 self._report(exc)
-            except (URLError, OSError, TimeoutError, ValueError, json.JSONDecodeError) as exc:
+            except (HTTPException, URLError, OSError, TimeoutError, ValueError, json.JSONDecodeError) as exc:
                 self._report(exc)
             if self._closed.wait(random.uniform(0, min(self._reconnect_max, 2 ** min(attempt, 16)))):
                 return

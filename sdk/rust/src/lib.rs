@@ -1,3 +1,5 @@
+#![doc = include_str!("../README.md")]
+
 use futures_util::StreamExt;
 use rand::Rng;
 use reqwest::{redirect::Policy, Client, StatusCode};
@@ -49,7 +51,8 @@ impl BullshipClient {
         }
         let client = Client::builder()
             .redirect(Policy::none())
-            .timeout(Duration::from_secs(60))
+            .connect_timeout(Duration::from_secs(10))
+            .read_timeout(Duration::from_secs(50))
             .build()?;
         let url = format!(
             "{}/api/environments/{}/stream",

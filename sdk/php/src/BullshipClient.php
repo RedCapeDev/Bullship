@@ -12,6 +12,7 @@ final class BullshipClient
     private array $values = [];
     private bool $closed = false;
     private bool $received = false;
+    private int $attempt = 0;
 
     /**
      * @param array<string, mixed> $context
@@ -57,12 +58,10 @@ final class BullshipClient
 
     public function run(): void
     {
-        $attempt = 0;
         $path = '/api/environments/' . rawurlencode($this->env) . '/stream';
         while (!$this->closed) {
             try {
                 $this->consume($path);
-                $attempt = 0;
             } catch (RuntimeException $error) {
                 if (str_starts_with($error->getMessage(), 'bullship: permanent:')) {
                     throw $error;
@@ -75,7 +74,7 @@ final class BullshipClient
             if ($this->closed) {
                 return;
             }
-            $ceiling = min(max(0.01, $this->reconnectMax), 2 ** min($attempt++, 16));
+            $ceiling = min(max(0.01, $this->reconnectMax), 2 ** min($this->attempt++, 16));
             usleep((int) (lcg_value() * $ceiling * 1_000_000));
         }
     }
@@ -144,6 +143,7 @@ final class BullshipClient
                     $changed = !$this->received || $next !== $this->values;
                     $this->values = $next;
                     $this->received = true;
+                    $this->attempt = 0;
                     if ($changed && is_callable($this->onChange)) {
                         ($this->onChange)($next);
                     }
