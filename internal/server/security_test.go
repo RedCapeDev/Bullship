@@ -132,7 +132,7 @@ func TestEveryAPIRouteRequiresAuth(t *testing.T) {
 	adminRoutes := []string{
 		"GET /api/flags", "PUT /api/flags/x", "DELETE /api/flags/x",
 		"GET /api/environments", "PUT /api/environments/x", "DELETE /api/environments/x",
-		"PUT /api/environments/production/flags/x",
+		"PUT /api/environments/production/flags/x", "POST /api/environments/production/explain/x",
 		"GET /api/projects", "PUT /api/projects/x", "DELETE /api/projects/x",
 		"GET /api/api-keys", "POST /api/api-keys", "DELETE /api/api-keys/x",
 		"GET /api/events",

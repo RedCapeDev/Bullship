@@ -20,6 +20,23 @@ export type ChangeRequest = {
   updated_at: string
   revision: string
 }
+export type ConditionExplanation = {
+  attr: string
+  op: string
+  expected: unknown
+  actual: unknown
+  missing: boolean
+  matched: boolean
+  segment?: string
+  truncated?: boolean
+}
+export type RuleExplanation = {
+  outcome: 'matched' | 'conditions' | 'rollout' | 'not_reached'
+  conditions: ConditionExplanation[]
+  missing_segments?: string[]
+  rollout?: { attr: string; missing: boolean; bucket?: number; limit?: number }
+}
+export type Explanation = { value: unknown; reason: string; enabled: boolean; rules: RuleExplanation[] }
 export type CRSettings = { project: string; env: string; enabled: boolean; required_approvals: number }
 export type FlagView = { key: string; description: string; project: string; environments: Record<string, State> }
 export type Project = { key: string; name: string; description: string; visibility: 'open' | 'protected' | 'private' }
@@ -378,12 +395,8 @@ export const deleteEnv = async (key: string) => {
 export const putState = (env: string, flag: string, st: State) =>
   call<State>('PUT', `/api/environments/${encodeURIComponent(env)}/flags/${encodeURIComponent(flag)}`, st)
 
-export const evaluateFlag = (env: string, flag: string, ctx: unknown) =>
-  call<{ key: string; value: unknown; reason: string }>(
-    'POST',
-    `/api/environments/${encodeURIComponent(env)}/evaluate/${encodeURIComponent(flag)}`,
-    ctx,
-  )
+export const explainFlag = (env: string, flag: string, ctx: unknown) =>
+  call<Explanation>('POST', `/api/environments/${encodeURIComponent(env)}/explain/${encodeURIComponent(flag)}`, ctx)
 
 export const listProjects = () => call<Project[]>('GET', '/api/projects')
 export const putProject = (p: Project) =>
