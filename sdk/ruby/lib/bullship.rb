@@ -28,6 +28,7 @@ module Bullship
       @received = false
       @closed = false
       @permanent_error = nil
+      @attempt = 0
       @mutex = Mutex.new
       @condition = ConditionVariable.new
       @worker = Thread.new { run }
@@ -64,7 +65,6 @@ module Bullship
     private
 
     def run
-      attempt = 0
       path = "/api/environments/#{URI::DEFAULT_PARSER.escape(@env)}/stream"
       context = Base64.strict_encode64(JSON.generate(@context))
       until closed?
@@ -78,6 +78,7 @@ module Bullship
           http.use_ssl = uri.scheme == "https"
           http.open_timeout = 10
           http.read_timeout = @idle_timeout
+          http.max_retries = 0
           permanent = false
           http.start do |connection|
             connection.request(request) do |response|
@@ -89,25 +90,28 @@ module Bullship
                 permanent = true
                 next
               end
-              next unless response.code.to_i == 200
+              raise IOError, "bullship: stream returned #{response.code}" unless response.code.to_i == 200
 
               consume(response)
             end
           end
           return if permanent
-          attempt = 0
-        rescue IOError, SystemCallError, Timeout::Error, JSON::ParserError => error
+        rescue StandardError => error
           # The snapshot is retained; the next connection retries with jitter.
-          if @on_error
-            @on_error.call(error)
-          else
-            warn("Bullship stream reconnecting: #{error.message}")
-          end
+          report(error)
         end
-        ceiling = [@reconnect_max, 2**[attempt, 16].min].min
+        ceiling = [@reconnect_max, 2**[@attempt, 16].min].min
         sleep(rand * ceiling)
-        attempt += 1
+        @attempt += 1
       end
+    end
+
+    def report(error)
+      return warn("Bullship stream reconnecting: #{error.message}") unless @on_error
+
+      @on_error.call(error)
+    rescue StandardError => callback_error
+      warn("Bullship on_error callback failed: #{callback_error.message}")
     end
 
     def consume(response)
@@ -142,6 +146,7 @@ module Bullship
       next_values = JSON.parse(json)
       raise JSON::ParserError, "flags event must be a JSON object" unless next_values.is_a?(Hash)
 
+      @attempt = 0
       changed = @mutex.synchronize do
         changed = !@received || @values != next_values
         @values = next_values

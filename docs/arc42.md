@@ -204,7 +204,7 @@ Definitions (`PUT /api/flags/{key}`) and environments (`PUT /api/environments/{e
 1. Backend Go SDK connects to `GET /api/environments/{env}/config/stream` with a server key.
 2. First snapshot arrives immediately as `event: config` with the full `eval.Config`, closing `Ready()`.
 3. Subsequent changes to flags in the environment push a new `config` event, evaluated locally without network latency.
-4. If the stream ends, the SDK keeps the last config and reconnects after a random wait (full jitter: 0 to 1 s, doubling to at most 30 s). An attempt that gets no config falls back to `GET .../config`. A stream that sends nothing for 50 s (two heartbeats) is replaced. The TypeScript SDK reconnects the same way.
+4. If the stream ends, the SDK keeps the last config and reconnects after a random wait (full jitter: 0 to 1 s, doubling to at most 30 s). An attempt that gets no config falls back to `GET .../config`. A stream that sends nothing for 50 s (two heartbeats) is replaced. The other SDKs read the flags stream and reconnect the same way, without the fallback. The wait starts again at 0 to 1 s only after a snapshot arrives, so a server that answers with an error, or ends a stream before the first snapshot, is asked less and less often.
 
 ### 6.7 Change request: create → review → apply
 1. An administrator configures a change policy per (project, environment). When enabled, direct state writes return 409 `change request required`; clients create a request containing `set_state` or `clear_state` operations instead.

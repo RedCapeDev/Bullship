@@ -1,14 +1,19 @@
 package io.bullship.sdk;
 
+import com.sun.net.httpserver.HttpExchange;
+import com.sun.net.httpserver.HttpHandler;
 import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.Test;
 
+import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -40,5 +45,83 @@ class BullshipClientTest {
         } finally {
             server.stop(0);
         }
+    }
+
+    private static HttpServer startServer(HttpHandler handler) throws IOException {
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/", handler);
+        server.setExecutor(Executors.newCachedThreadPool(task -> {
+            Thread thread = new Thread(task);
+            thread.setDaemon(true);
+            return thread;
+        }));
+        server.start();
+        return server;
+    }
+
+    private static BullshipClient connect(HttpServer server, Duration reconnectMax, Duration idleTimeout) {
+        return new BullshipClient("http://127.0.0.1:" + server.getAddress().getPort(),
+                "test-key", "prod", Map.of(), reconnectMax, idleTimeout);
+    }
+
+    private static void write(HttpExchange exchange, String text) throws IOException {
+        exchange.getResponseBody().write(text.getBytes(StandardCharsets.UTF_8));
+        exchange.getResponseBody().flush();
+    }
+
+    @Test
+    void startsTheBackoffAgainAfterEachSnapshot() throws Exception {
+        CountDownLatch connections = new CountDownLatch(8);
+        HttpServer server = startServer(exchange -> {
+            connections.countDown();
+            exchange.sendResponseHeaders(200, 0);
+            write(exchange, "event: flags\ndata: {}\n\n");
+            exchange.close();
+        });
+        try (BullshipClient client = connect(server, Duration.ofSeconds(30), Duration.ofSeconds(50))) {
+            assertTrue(connections.await(8, TimeUnit.SECONDS));
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    void keepsAnActiveStreamLongerThanTheIdleTimeout() throws Exception {
+        AtomicInteger connections = new AtomicInteger();
+        CountDownLatch finished = new CountDownLatch(1);
+        HttpServer server = startServer(exchange -> {
+            connections.incrementAndGet();
+            exchange.sendResponseHeaders(200, 0);
+            for (int i = 0; i < 15; i++) {
+                write(exchange, ": heartbeat\n\n");
+                pause(100);
+            }
+            finished.countDown();
+            pause(1_000);
+        });
+        try (BullshipClient client = connect(server, Duration.ofMillis(20), Duration.ofMillis(600))) {
+            assertTrue(finished.await(5, TimeUnit.SECONDS));
+            assertEquals(1, connections.get());
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    void replacesAConnectionThatNeverAnswers() throws Exception {
+        CountDownLatch connections = new CountDownLatch(2);
+        HttpServer server = startServer(exchange -> {
+            connections.countDown();
+            pause(3_000);
+        });
+        try (BullshipClient client = connect(server, Duration.ofMillis(20), Duration.ofMillis(200))) {
+            assertTrue(connections.await(2, TimeUnit.SECONDS));
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    private static void pause(long millis) {
+        try { Thread.sleep(millis); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
     }
 }
