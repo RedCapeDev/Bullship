@@ -24,6 +24,7 @@ Specs: [M1](../milestone-1-flags-environments.md), [M2–M5](../design/2026-10-2
 | 14 | M5 Rollouts & A/B variants | [2026-10-20-m5-rollouts-variants.md](2026-10-20-m5-rollouts-variants.md) |
 | 15 | B10 Release templates + safeguards | [2026-10-20-b10-release-templates.md](2026-10-20-b10-release-templates.md) |
 | 16 | B11 Experiments | [2026-12-24-b11-experiments.md](2026-12-24-b11-experiments.md) |
+| 17 | B12 Feature wave | [2026-12-24-b12-feature-wave.md](2026-12-24-b12-feature-wave.md) |
 
 Each plan's precondition is that every earlier row has merged.
 

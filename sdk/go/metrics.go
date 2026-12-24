@@ -85,7 +85,7 @@ func (c *Client) flushMetrics(ctx context.Context) error {
 			}
 			buckets = append(buckets, metricBucket{k.flag, k.reason, min(n, maxBucketCount)})
 		}
-		if err := c.postMetrics(ctx, buckets); err != nil {
+		if err := c.post(ctx, metricsPath, map[string]any{"buckets": buckets}); err != nil {
 			c.metrics.restore(pending)
 			return err
 		}
@@ -99,14 +99,21 @@ func (c *Client) flushMetrics(ctx context.Context) error {
 	return nil
 }
 
-func (c *Client) postMetrics(ctx context.Context, buckets []metricBucket) error {
-	body, err := json.Marshal(map[string]any{"buckets": buckets})
+type statusError struct {
+	path string
+	code int
+}
+
+func (e statusError) Error() string { return fmt.Sprintf("bullship: %s returned %d", e.path, e.code) }
+
+func (c *Client) post(ctx context.Context, path string, payload any) error {
+	body, err := json.Marshal(payload)
 	if err != nil {
 		return err
 	}
 	ctx, cancel := context.WithTimeout(ctx, configTimeout)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, "POST", strings.TrimRight(c.opts.URL, "/")+metricsPath, bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, "POST", strings.TrimRight(c.opts.URL, "/")+path, bytes.NewReader(body))
 	if err != nil {
 		return err
 	}
@@ -119,7 +126,7 @@ func (c *Client) postMetrics(ctx context.Context, buckets []metricBucket) error 
 	defer res.Body.Close()
 	io.Copy(io.Discard, io.LimitReader(res.Body, 4<<10))
 	if res.StatusCode < 200 || res.StatusCode > 299 {
-		return fmt.Errorf("bullship: %s returned %d", metricsPath, res.StatusCode)
+		return statusError{path, res.StatusCode}
 	}
 	return nil
 }
