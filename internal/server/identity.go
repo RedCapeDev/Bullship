@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/bullship-industries/bullship/internal/auth"
@@ -120,6 +121,9 @@ func (a *App) identityRoutes(mux *http.ServeMux) {
 			return
 		}
 		u, err := a.authz.UpdateUser(r.Context(), id, body)
+		if err == nil && (body.Disabled != nil || body.RootRole != nil) {
+			a.store.Broker.Kick()
+		}
 		reply(w, u, err)
 	})))
 	mux.Handle("DELETE /api/users/{id}", admin(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -132,7 +136,11 @@ func (a *App) identityRoutes(mux *http.ServeMux) {
 			reply(w, nil, fmt.Errorf("%w: user id", store.ErrInvalid))
 			return
 		}
-		reply(w, map[string]bool{"ok": true}, a.authz.DeleteUser(r.Context(), id))
+		err = a.authz.DeleteUser(r.Context(), id)
+		if err == nil {
+			a.store.Broker.Kick()
+		}
+		reply(w, map[string]bool{"ok": true}, err)
 	})))
 
 	mux.Handle("GET /api/service-accounts", admin(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -166,6 +174,7 @@ func (a *App) identityRoutes(mux *http.ServeMux) {
 		}
 		err = a.authz.DeleteServiceAccount(r.Context(), id)
 		if err == nil {
+			a.store.Broker.Kick()
 			err = a.auth.RevokeServiceAccountKeys(r.Context(), id)
 		}
 		reply(w, map[string]bool{"ok": true}, err)
@@ -206,17 +215,22 @@ func (a *App) identityRoutes(mux *http.ServeMux) {
 	mux.Handle("GET /api/auth/oidc/callback", http.HandlerFunc(a.oidcCallback))
 }
 
+func overHTTPS(r *http.Request) bool {
+	proto, _, _ := strings.Cut(r.Header.Get("X-Forwarded-Proto"), ",")
+	return r.TLS != nil || strings.EqualFold(strings.TrimSpace(proto), "https")
+}
+
 func setSessionCookie(w http.ResponseWriter, r *http.Request, token string) {
 	http.SetCookie(w, &http.Cookie{
 		Name: sessionCookie, Value: token, Path: "/", HttpOnly: true,
-		Secure: r.TLS != nil, SameSite: http.SameSiteLaxMode,
+		Secure: overHTTPS(r), SameSite: http.SameSiteLaxMode,
 		MaxAge:  int((12 * time.Hour) / time.Second),
 		Expires: time.Now().Add(12 * time.Hour),
 	})
 }
 
 func clearSessionCookie(w http.ResponseWriter, r *http.Request) {
-	http.SetCookie(w, &http.Cookie{Name: sessionCookie, Value: "", Path: "/", HttpOnly: true, Secure: r.TLS != nil, SameSite: http.SameSiteLaxMode, MaxAge: -1, Expires: time.Unix(1, 0)})
+	http.SetCookie(w, &http.Cookie{Name: sessionCookie, Value: "", Path: "/", HttpOnly: true, Secure: overHTTPS(r), SameSite: http.SameSiteLaxMode, MaxAge: -1, Expires: time.Unix(1, 0)})
 }
 
 func randomCookieValue() (string, error) {
@@ -266,9 +280,9 @@ func (a *App) oidcStart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	cfg := a.oidcConfig(provider)
-	http.SetCookie(w, &http.Cookie{Name: "bullship_oidc_state", Value: state, Path: "/", HttpOnly: true, Secure: r.TLS != nil, SameSite: http.SameSiteLaxMode, MaxAge: 600})
-	http.SetCookie(w, &http.Cookie{Name: "bullship_oidc_nonce", Value: nonce, Path: "/", HttpOnly: true, Secure: r.TLS != nil, SameSite: http.SameSiteLaxMode, MaxAge: 600})
-	http.SetCookie(w, &http.Cookie{Name: "bullship_oidc_pkce", Value: verifier, Path: "/", HttpOnly: true, Secure: r.TLS != nil, SameSite: http.SameSiteLaxMode, MaxAge: 600})
+	http.SetCookie(w, &http.Cookie{Name: "bullship_oidc_state", Value: state, Path: "/", HttpOnly: true, Secure: overHTTPS(r), SameSite: http.SameSiteLaxMode, MaxAge: 600})
+	http.SetCookie(w, &http.Cookie{Name: "bullship_oidc_nonce", Value: nonce, Path: "/", HttpOnly: true, Secure: overHTTPS(r), SameSite: http.SameSiteLaxMode, MaxAge: 600})
+	http.SetCookie(w, &http.Cookie{Name: "bullship_oidc_pkce", Value: verifier, Path: "/", HttpOnly: true, Secure: overHTTPS(r), SameSite: http.SameSiteLaxMode, MaxAge: 600})
 	url := cfg.AuthCodeURL(state, oauth2.S256ChallengeOption(verifier), oauth2.SetAuthURLParam("nonce", nonce))
 	http.Redirect(w, r, url, http.StatusFound)
 }
@@ -353,8 +367,8 @@ func (a *App) oidcCallback(w http.ResponseWriter, r *http.Request) {
 	}
 	a.authz.RecordOIDCLogin(r.Context(), user.Email, &user.ID, true, "", clientIP(r, a.cfg.TrustedProxies), r.UserAgent())
 	setSessionCookie(w, r, session)
-	http.SetCookie(w, &http.Cookie{Name: "bullship_oidc_state", Value: "", Path: "/", MaxAge: -1, HttpOnly: true, Secure: r.TLS != nil, SameSite: http.SameSiteLaxMode})
-	http.SetCookie(w, &http.Cookie{Name: "bullship_oidc_nonce", Value: "", Path: "/", MaxAge: -1, HttpOnly: true, Secure: r.TLS != nil, SameSite: http.SameSiteLaxMode})
-	http.SetCookie(w, &http.Cookie{Name: "bullship_oidc_pkce", Value: "", Path: "/", MaxAge: -1, HttpOnly: true, Secure: r.TLS != nil, SameSite: http.SameSiteLaxMode})
+	http.SetCookie(w, &http.Cookie{Name: "bullship_oidc_state", Value: "", Path: "/", MaxAge: -1, HttpOnly: true, Secure: overHTTPS(r), SameSite: http.SameSiteLaxMode})
+	http.SetCookie(w, &http.Cookie{Name: "bullship_oidc_nonce", Value: "", Path: "/", MaxAge: -1, HttpOnly: true, Secure: overHTTPS(r), SameSite: http.SameSiteLaxMode})
+	http.SetCookie(w, &http.Cookie{Name: "bullship_oidc_pkce", Value: "", Path: "/", MaxAge: -1, HttpOnly: true, Secure: overHTTPS(r), SameSite: http.SameSiteLaxMode})
 	http.Redirect(w, r, "/", http.StatusFound)
 }

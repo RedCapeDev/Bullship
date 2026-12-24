@@ -13,10 +13,10 @@ The server speaks plain HTTP and sets no `Strict-Transport-Security` header. End
 
 ### Signed-in users behind a TLS proxy
 
-The server treats a request as HTTPS only when the server itself ends TLS, which it does not do. Behind a proxy that ends TLS, two things follow for users signed in with a password or OIDC:
+Users signed in with a password or OIDC need two headers from the proxy:
 
-- A `POST`, `PUT`, `PATCH` or `DELETE` from the browser returns 403 `cross-origin cookie request`, because the `Origin` header starts with `https://`.
-- The session cookie does not have the `Secure` attribute.
+- `Host` as the browser sent it. With another host, a browser that does not send `Sec-Fetch-Site` gets 403 `cross-origin cookie request` on `POST`, `PUT`, `PATCH` and `DELETE`.
+- `X-Forwarded-Proto: https`. The server then sets the `Secure` attribute on its cookies. The proxy must overwrite a value that the client sent.
 
 Requests with an admin token or an admin key in the `Authorization` header are not affected.
 
