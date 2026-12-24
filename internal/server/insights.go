@@ -380,6 +380,7 @@ type StaleFlag struct {
 	Kind          string          `json:"kind"`
 	LastEvaluated *time.Time      `json:"last_evaluated,omitempty"`
 	Value         json.RawMessage `json:"value,omitempty"`
+	CodeRefs      *int            `json:"code_references,omitempty"`
 }
 
 const allCounts = `(SELECT hour AS at,env,flag,reason,count FROM eval_counts
@@ -512,6 +513,10 @@ func (a *App) staleFlags(ctx context.Context, now time.Time) ([]StaleFlag, error
 	if err != nil {
 		return nil, err
 	}
+	refs, err := a.store.CodeRefCounts(ctx)
+	if err != nil {
+		return nil, err
+	}
 	out := []StaleFlag{}
 	for _, flag := range a.store.List("") {
 		use, ok := usage[flag.Key]
@@ -529,6 +534,9 @@ func (a *App) staleFlags(ctx context.Context, now time.Time) ([]StaleFlag, error
 				continue
 			}
 			stale.Kind, stale.Value = "constant", value
+		}
+		if n, covered := refs[flag.Key]; covered {
+			stale.CodeRefs = &n
 		}
 		out = append(out, stale)
 	}

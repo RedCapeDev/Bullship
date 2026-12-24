@@ -15,6 +15,7 @@
   import Sparkline from '../components/Sparkline.svelte'
   import CRDialog from '../components/CRDialog.svelte'
   import ReleasePanel from '../components/ReleasePanel.svelte'
+  import CodeReferences from '../components/CodeReferences.svelte'
 
   let q = $state('')
   let spark = $state<Record<string, number[]> | null>(null)
@@ -285,6 +286,7 @@
       {#key `${detail.key}/${detailEnv}`}
         <ReleasePanel env={detailEnv} flag={detail.key} onchange={releaseChanged} />
       {/key}
+      <CodeReferences flag={detail.key} />
       {#if showTimeline && detail}<Timeline flag={detail.key} />{/if}
     </section>
   {/if}

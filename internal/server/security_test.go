@@ -136,6 +136,7 @@ func TestEveryAPIRouteRequiresAuth(t *testing.T) {
 		"GET /api/projects", "PUT /api/projects/x", "DELETE /api/projects/x",
 		"GET /api/api-keys", "POST /api/api-keys", "DELETE /api/api-keys/x",
 		"GET /api/events",
+		"GET /api/code-references", "PUT /api/code-references/x", "DELETE /api/code-references/x", "GET /api/flags/x/code-references",
 	}
 	adminRoutes = append(adminRoutes, rootAdminRoutes...)
 	sdkRoutes := []string{

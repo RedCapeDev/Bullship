@@ -594,6 +594,9 @@ func (s *Store) DeleteFlag(ctx context.Context, key string) error {
 		if _, err := tx.ExecContext(ctx, `DELETE FROM eval_counts_daily WHERE flag=?`, key); err != nil {
 			return err
 		}
+		if err := deleteCodeRefsOfFlag(ctx, tx, key); err != nil {
+			return err
+		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM flags WHERE key=?`, key); err != nil {
 			return err
 		}

@@ -150,7 +150,10 @@ export type FlagInsights = {
   reasons: Record<string, number>
 }
 export type ClientInfo = { key_id: string; app: string; sdk: string; last_seen: string; requests_last_hour: number; instances: number }
-export type StaleFlag = { flag: string; project: string; kind: 'unused' | 'constant'; last_evaluated?: string; value?: unknown }
+export type StaleFlag = { flag: string; project: string; kind: 'unused' | 'constant'; last_evaluated?: string; value?: unknown; code_references?: number }
+export type CodePlace = { path: string; line: number }
+export type CodeFlagRepo = { repo: string; branch: string; commit: string; scanned_at: string; places: CodePlace[] }
+export type FlagCodeReferences = { flag: string; covered: boolean; places: number; repos: CodeFlagRepo[] }
 export type ReleaseMilestone = { name: string; rules: Rule[]; advance_after: string }
 export type ReleaseTemplate = { key: string; name: string; description: string; milestones: ReleaseMilestone[] }
 export type Safeguard = { endpoint?: string; filters?: Condition[]; query?: string; op?: '<' | '>'; value?: number; rollback: boolean }
@@ -485,6 +488,8 @@ export const flagInsights = (key: string, from?: Date, to?: Date) =>
 export const sparklines = (days: number) => call<Record<string, number[]>>('GET', `/api/insights/sparklines${qs({ days })}`)
 export const listClients = () => call<ClientInfo[]>('GET', '/api/insights/clients')
 export const listStale = () => call<StaleFlag[]>('GET', '/api/insights/stale')
+export const flagCodeReferences = (key: string) =>
+  call<FlagCodeReferences>('GET', `/api/flags/${encodeURIComponent(key)}/code-references`)
 
 const tpl = (key: string) => `/api/release-templates/${encodeURIComponent(key)}`
 const rel = (env: string, flag: string) => `/api/environments/${encodeURIComponent(env)}/flags/${encodeURIComponent(flag)}/release`

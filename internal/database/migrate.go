@@ -11,7 +11,7 @@ import (
 // once released; PRAGMA user_version records how many have run.
 type migration func(tx *sql.Tx) error
 
-var migrations = []migration{migration0, migration1, migration2, migration3, migration4, migration5, migration6, migration7, migration8, migration9, migration10, migration11, migration12, migration13, migration14, migration15, migration16}
+var migrations = []migration{migration0, migration1, migration2, migration3, migration4, migration5, migration6, migration7, migration8, migration9, migration10, migration11, migration12, migration13, migration14, migration15, migration16, migration17}
 
 func migrate(db *sql.DB) error { return runMigrations(db, migrations) }
 
@@ -522,6 +522,34 @@ CREATE TABLE experiment_batches (
 ) WITHOUT ROWID;
 CREATE INDEX experiment_batches_at ON experiment_batches(at);
 CREATE TABLE experiment_purges (experiment INTEGER PRIMARY KEY);`)
+	return err
+}
+
+func migration17(tx *sql.Tx) error {
+	_, err := tx.Exec(`
+CREATE TABLE code_repos (
+	name       TEXT PRIMARY KEY,
+	branch     TEXT NOT NULL,
+	commit_id  TEXT NOT NULL,
+	scanned_at INTEGER NOT NULL
+) WITHOUT ROWID;
+CREATE TABLE code_repo_flags (
+	repo       TEXT NOT NULL,
+	flag       TEXT NOT NULL,
+	branch     TEXT NOT NULL,
+	commit_id  TEXT NOT NULL,
+	scanned_at INTEGER NOT NULL,
+	PRIMARY KEY(repo, flag)
+) WITHOUT ROWID;
+CREATE INDEX code_repo_flags_flag ON code_repo_flags(flag);
+CREATE TABLE code_refs (
+	repo TEXT NOT NULL,
+	flag TEXT NOT NULL,
+	path TEXT NOT NULL,
+	line INTEGER NOT NULL,
+	PRIMARY KEY(repo, flag, path, line)
+) WITHOUT ROWID;
+CREATE INDEX code_refs_flag ON code_refs(flag, repo);`)
 	return err
 }
 
