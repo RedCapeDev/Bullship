@@ -86,16 +86,22 @@ func (s *Store) PutSegment(ctx context.Context, d SegmentDef) error {
 		for _, use := range s.SegmentUsage(d.Key) {
 			fd, ok := s.defs[use.Flag]
 			if ok && fd.Project != d.Project {
-				return fmt.Errorf("%w: segment %s used by %s@%s#%d", ErrConflict, d.Key, use.Flag, use.Env, use.Rule)
+				return s.segmentInUse(use, old)
 			}
 		}
 	}
 	if old, ok := s.segments[d.Key]; ok && !reflect.DeepEqual(old.Conditions, d.Conditions) {
 		for _, use := range s.SegmentUsage(d.Key) {
 			if e := s.runningExperiment(use.Env, use.Flag); e != nil {
+				if s.hiddenFromSegment(use, old) {
+					return s.segmentInUse(use, old)
+				}
 				return experimentLocked(e, "segment "+d.Key+" cannot change")
 			}
 			if s.crProtected(s.defs[use.Flag].Project, use.Env) {
+				if s.hiddenFromSegment(use, old) {
+					return s.segmentInUse(use, old)
+				}
 				return fmt.Errorf("%w: segment %s is used by %s in %s, which requires change requests; create a new segment and switch the flag to it", ErrConflict, d.Key, use.Flag, use.Env)
 			}
 		}
@@ -159,12 +165,12 @@ func (s *Store) DeleteSegment(ctx context.Context, key string) error {
 	}
 	s.wmu.Lock()
 	defer s.wmu.Unlock()
-	if _, ok := s.segments[key]; !ok {
+	segment, ok := s.segments[key]
+	if !ok {
 		return fmt.Errorf("%w: segment %s", ErrNotFound, key)
 	}
 	if uses := s.SegmentUsage(key); len(uses) != 0 {
-		u := uses[0]
-		return fmt.Errorf("%w: segment %s used by %s@%s#%d", ErrConflict, key, u.Flag, u.Env, u.Rule)
+		return s.segmentInUse(uses[0], segment)
 	}
 	err := s.tx(ctx, func(tx *sql.Tx) error {
 		var before SegmentDef
@@ -194,6 +200,18 @@ func (s *Store) DeleteSegment(ctx context.Context, key string) error {
 	s.mu.Unlock()
 	s.Broker.PublishAll()
 	return nil
+}
+
+func (s *Store) hiddenFromSegment(use SegmentUse, segment SegmentDef) bool {
+	project := s.projects[s.defs[use.Flag].Project]
+	return project.Visibility == "private" && project.Key != segment.Project
+}
+
+func (s *Store) segmentInUse(use SegmentUse, segment SegmentDef) error {
+	if s.hiddenFromSegment(use, segment) {
+		return fmt.Errorf("%w: segment %s used by a flag in a private project", ErrConflict, segment.Key)
+	}
+	return fmt.Errorf("%w: segment %s used by %s@%s#%d", ErrConflict, segment.Key, use.Flag, use.Env, use.Rule)
 }
 
 func (s *Store) SegmentUsage(key string) []SegmentUse {

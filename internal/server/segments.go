@@ -86,6 +86,13 @@ func (a *App) segmentRoutes(mux *http.ServeMux) {
 				break
 			}
 		}
-		reply(w, a.store.SegmentUsage(key), nil)
+		p, _ := auth.PrincipalFrom(r.Context())
+		visible := []store.SegmentUse{}
+		for _, use := range a.store.SegmentUsage(key) {
+			if project, ok := a.store.FlagProject(use.Flag); ok && a.authz.CanSeeProject(p, project) {
+				visible = append(visible, use)
+			}
+		}
+		reply(w, visible, nil)
 	})))
 }

@@ -74,7 +74,7 @@ The response is the user object and a session cookie. A wrong email, a wrong pas
 |---|---|
 | Cookie name | `bullship_session` |
 | Lifetime | 12 hours from sign-in. Requests do not extend it |
-| Attributes | `HttpOnly`, `SameSite=Lax`, `Path=/`. `Secure` only when the request reaches the server over TLS, and the server itself serves plain HTTP |
+| Attributes | `HttpOnly`, `SameSite=Lax`, `Path=/`. `Secure` when `X-Forwarded-Proto` is `https` |
 | Storage | SQLite keeps a hash of the token. Sessions survive a restart |
 | Ends early | Sign-out, or the user is disabled or deleted. A password change does not end sessions |
 
@@ -88,9 +88,9 @@ The response is the user object and a session cookie. A wrong email, a wrong pas
 
 ### Origin check for cookie requests
 
-For a `POST`, `PUT`, `PATCH` or `DELETE` request with a session cookie, Bullship compares the `Origin` header, if present, with the scheme and host of the request. A mismatch returns 403 `forbidden: cross-origin cookie request`. Requests with a Bearer token are not checked.
+For a `POST`, `PUT`, `PATCH` or `DELETE` request with a session cookie, Bullship checks that the request comes from its own origin. It uses the `Sec-Fetch-Site` header. If the browser does not send it, the host in `Origin` must be equal to the `Host` header. Any other origin gets 403 `forbidden: cross-origin cookie request`. Requests with a Bearer token are not checked.
 
-The server serves plain HTTP, so it expects `Origin: http://<Host>`. Behind a proxy that ends TLS, a browser sends `https://` in `Origin`, and cookie requests that change data get 403.
+A proxy that ends TLS needs the settings in [signed-in users behind a TLS proxy](../operations/security.md#signed-in-users-behind-a-tls-proxy).
 
 ## OIDC sign-in
 
@@ -185,7 +185,7 @@ curl -X POST "$BULLSHIP_URL/api/service-accounts/1/keys" \
 
 On the evaluate, config and stream routes, a service account gets only the flags of projects it can see, see [project visibility](#project-visibility). An account with the `admin` root role gets all flags. An open stream follows changes to project visibility and access. For applications, use a server key.
 
-The response has the same shape as `POST /api/api-keys`. Deleting a service account revokes its keys and removes its project assignments.
+The response has the same shape as `POST /api/api-keys`. Deleting a service account revokes its keys, removes its project assignments and ends all open streams. Clients with a valid key reconnect.
 
 ## Users
 
@@ -203,7 +203,7 @@ curl -X POST "$BULLSHIP_URL/api/users" \
 | `root_role` | required | optional | An existing root role |
 | `disabled` | no | optional | Boolean |
 
-An update changes only the fields you send. Disabling, demoting or deleting the last enabled admin returns 409. An unknown id returns 404. Deleting a user removes their sessions, group memberships and project assignments.
+An update changes only the fields you send. Disabling, demoting or deleting the last enabled admin returns 409. An unknown id returns 404. Deleting a user removes their sessions, group memberships and project assignments. Deleting a user, or sending `disabled` or `root_role`, ends all open streams. Clients with a valid key reconnect.
 
 `GET /api/admin/login-history?limit=50` returns sign-in attempts, newest first. The default limit is 50. Each entry has `id`, `at`, `email`, `user_id`, `method` (`password` or `oidc`), `ok`, `reason`, `ip` and `user_agent`.
 
