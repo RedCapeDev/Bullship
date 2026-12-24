@@ -47,7 +47,7 @@ Capabilities in scope for the MVP (see PRD for status):
 | Deployment | Single self-hosted binary with the UI embedded; the supported install is the Helm chart, one pod |
 | Budget / team | Small project, minimal dependencies preferred |
 
-Convention: simplifications with a known ceiling are marked in code with a `ponytail:` comment naming the limit and the upgrade path.
+Convention: a simplification with a known limit is listed in section 11 with the limit and the way to lift it.
 
 ---
 
@@ -287,7 +287,7 @@ TBD: TLS termination guidance (the chart leaves it to the Ingress or Gateway).
 | Observability | `/livez`, `/readyz`; Prometheus text on `BULLSHIP_METRICS_ADDR`: `bullship_build_info`, `bullship_http_requests_total`, `bullship_stream_clients`, `bullship_stream_clients_max` |
 | Configuration | Environment variables only, checked at start; `_FILE` variant for the admin token |
 | Testing | Plain `testing`; table-driven tests for evaluation (`eval_test.go`); store and API tests use `helpers_test.go` (`newTestApp`, `do`, `put`) against a temp-dir SQLite and `httptest` |
-| Simplifications | Marked in code with `ponytail:` comments (ceiling plus upgrade path) |
+| Simplifications | Listed in section 11 with the limit and the way to lift it; older ones are still marked in code with `ponytail:` comments |
 | UI | Svelte 5 runes; generic table renderer; static assets embedded |
 
 Audit events include `{id, at, actor_type, actor_id, actor_name, ip, user_agent, type, project, env, flag, target, before, data}`. `data` contains the public after-state or JSON `null` for deletes; `before` contains the prior state for updates, deletes and revocations. Both exclude credentials and password/token hashes. Pipeline events retain their existing fields in the same table. `audit_retention_days` defaults to 365; zero disables purging. Audit list queries are cursor-paged newest-first; NDJSON export reads bounded ascending batches and closes each result set before writing to the client.
