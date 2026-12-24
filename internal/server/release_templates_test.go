@@ -746,9 +746,9 @@ func TestReleaseSchedulerRunsTimers(t *testing.T) {
 	app, srv := releaseSetup(t)
 	put(t, srv, "/api/release-templates/quick", quick)
 	startPlan(t, srv, `{"template":"quick"}`)
-	waitForCR(t, 5*time.Second, func() bool { return planNow(t, app).Current == 1 })
-	if livePercent(t, app) != 10 || jobsInState(t, app, "failed") != 0 {
-		t.Fatalf("percent = %v", livePercent(t, app))
+	waitForCR(t, 5*time.Second, func() bool { return planNow(t, app).Current == 1 && livePercent(t, app) == 10 })
+	if jobsInState(t, app, "failed") != 0 {
+		t.Fatal("a scheduler job failed")
 	}
 	act(t, srv, "rollback", 200)
 	protect(t, srv, "default", "production", 1)

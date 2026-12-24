@@ -36,6 +36,8 @@ type Options struct {
 
 	App             string
 	MetricsInterval time.Duration
+
+	DisableExperiments bool
 }
 
 // staleAfter is two server heartbeats (streamHeartbeat in stream.go is 25 s). A
@@ -75,6 +77,10 @@ type Client struct {
 
 	metrics     metrics
 	metricsDone chan struct{}
+
+	running         atomic.Pointer[[]*eval.Experiment]
+	events          experimentEvents
+	experimentsDone chan struct{}
 }
 
 // New validates opts and starts the background sync goroutine.
@@ -114,9 +120,13 @@ func New(ctx context.Context, o Options) (*Client, error) {
 		done:   make(chan struct{}),
 
 		metricsDone: make(chan struct{}),
+
+		events:          experimentEvents{full: make(chan struct{}, 1)},
+		experimentsDone: make(chan struct{}),
 	}
 	go c.run()
 	go c.reportMetrics()
+	go c.reportExperiments()
 	return c, nil
 }
 
@@ -133,12 +143,15 @@ func (c *Client) Value(key string, ctx map[string]any) (json.RawMessage, string,
 		return nil, "not_ready", false
 	}
 	normalized := normalizeContext(ctx)
-	v, reason, ok := cfg.Evaluate(key, normalized)
+	v, reason, assignment, ok := cfg.EvaluateAssigned(key, normalized)
 	if !ok {
 		return nil, "not_found", false
 	}
 	if c.opts.MetricsInterval > 0 {
 		c.metrics.add(key, reason)
+	}
+	if assignment != nil && !c.opts.DisableExperiments {
+		c.events.expose(assignment, time.Now())
 	}
 	return v, reason, true
 }
@@ -156,11 +169,12 @@ func (c *Client) Bool(key string, ctx map[string]any, def bool) bool {
 	return b
 }
 
-// Close stops the background goroutines and reports the last metrics. It is idempotent.
+// Close stops the background goroutines and reports the last metrics and experiment events. It is idempotent.
 func (c *Client) Close() error {
 	c.cancel()
 	<-c.done
 	<-c.metricsDone
+	<-c.experimentsDone
 	return nil
 }
 
@@ -289,6 +303,7 @@ func readLine(r *bufio.Reader, limit int) (string, error) {
 }
 
 func (c *Client) apply(cfg *eval.Config) {
+	c.trackRunning(cfg)
 	c.cfg.Store(cfg)
 	c.once.Do(func() { close(c.ready) })
 }
