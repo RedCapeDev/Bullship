@@ -231,6 +231,9 @@ func (z *Authz) CreateUser(ctx context.Context, email, name, password, rootRole 
 	if role, ok := z.roles[rootRole]; !ok || role.Type != "root" {
 		return User{}, fmt.Errorf("%w: invalid root role", storeErrInvalid)
 	}
+	if err := z.mayGrantRootRoleLocked(ctx, rootRole); err != nil {
+		return User{}, err
+	}
 	if _, exists := z.usersByEmail[email]; exists {
 		return User{}, fmt.Errorf("%w: email %s", storeErrConflict, email)
 	}
@@ -305,6 +308,16 @@ func (z *Authz) UpdateUser(ctx context.Context, id int64, u UserUpdate) (User, e
 	}
 	if u.Disabled != nil {
 		next.Disabled = *u.Disabled
+	}
+	if next.RootRole != cur.RootRole {
+		if err := z.mayGrantRootRoleLocked(ctx, next.RootRole); err != nil {
+			return User{}, err
+		}
+	}
+	if u.Password != nil || (cur.Disabled && !next.Disabled) {
+		if err := z.mayActAsLocked(ctx, Principal{Kind: "user", UserID: id, RootRole: next.RootRole}); err != nil {
+			return User{}, err
+		}
 	}
 	if u.Password != nil {
 		if len(*u.Password) < 8 || len(*u.Password) > 72 {
@@ -454,6 +467,9 @@ func (z *Authz) SetSetting(ctx context.Context, key string, value json.RawMessag
 		if roleDef, ok := z.roles[role]; !ok || roleDef.Type != "root" {
 			return fmt.Errorf("%w: default_root_role must name an existing root role", storeErrInvalid)
 		}
+		if err := z.mayGrantRootRoleLocked(ctx, role); err != nil {
+			return err
+		}
 	case "audit_retention_days":
 		if err := validRetention(value); err != nil {
 			return err
@@ -545,6 +561,9 @@ func (z *Authz) CreateServiceAccount(ctx context.Context, name, rootRole string)
 	defer z.mu.Unlock()
 	if role, ok := z.roles[rootRole]; !ok || role.Type != "root" {
 		return ServiceAccount{}, fmt.Errorf("%w: invalid root role", storeErrInvalid)
+	}
+	if err := z.mayGrantRootRoleLocked(ctx, rootRole); err != nil {
+		return ServiceAccount{}, err
 	}
 	for _, s := range z.serviceAccounts {
 		if strings.EqualFold(s.Name, name) {

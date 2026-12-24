@@ -32,15 +32,22 @@ func (a *App) projectRoutes(mux *http.ServeMux) {
 			return
 		}
 		key := r.PathValue("project")
-		visibility, exists := a.authz.ProjectVisibility(key)
-		if body.Visibility != nil {
+		current, exists := a.authz.ProjectVisibility(key)
+		visibility := "open"
+		if body.Visibility != nil && *body.Visibility != "" {
 			visibility = *body.Visibility
-		} else if !exists {
-			visibility = "open"
+		} else if body.Visibility == nil && exists {
+			visibility = current
 		}
 		if err := a.authorize(r, auth.PermProjectManage, key, ""); err != nil {
 			reply(w, nil, err)
 			return
+		}
+		if exists && current != "open" && visibility == "open" {
+			if err := a.authz.MayOpenProject(r.Context(), key); err != nil {
+				reply(w, nil, err)
+				return
+			}
 		}
 		p := store.Project{Key: key, Name: body.Name, Description: body.Description, Visibility: visibility}
 		if p.Name == "" {

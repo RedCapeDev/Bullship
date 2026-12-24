@@ -319,8 +319,8 @@ func (a *Auth) CreateKey(ctx context.Context, name string, t KeyType, env string
 		if a.authz == nil {
 			return zero, "", fmt.Errorf("%w: identity unavailable", store.ErrInvalid)
 		}
-		if _, ok := a.authz.ServiceAccount(serviceAccountID); !ok {
-			return zero, "", fmt.Errorf("%w: service account %d", store.ErrNotFound, serviceAccountID)
+		if err := a.authz.mayCreateServiceAccountKey(ctx, serviceAccountID); err != nil {
+			return zero, "", err
 		}
 		t = KeyAdmin
 		env = ""
@@ -363,6 +363,11 @@ func (a *Auth) CreateKey(ctx context.Context, name string, t KeyType, env string
 		}
 		if !store.ValidKey(p) {
 			return zero, "", fmt.Errorf("%w: project key %q", store.ErrInvalid, p)
+		}
+	}
+	if serviceAccountID == 0 && a.authz != nil {
+		if err := a.authz.mayCreateKey(ctx, t, projects); err != nil {
+			return zero, "", err
 		}
 	}
 

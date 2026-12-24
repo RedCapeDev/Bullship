@@ -52,7 +52,7 @@ Keys of flags, environments, projects, segments, roles, groups, signal endpoints
 | 304 | The [OFREP](../sdks/openfeature.md#ofrep-etag) answer did not change |
 | 400 | Invalid input |
 | 401 | Missing or invalid credential |
-| 403 | The caller may not do this |
+| 403 | The caller may not do this, or would [give rights that it does not have](../guides/access-control.md#giving-rights-to-others) |
 | 404 | Unknown object or route, a method that the path does not have, or a private project that the caller cannot see |
 | 405 | A method other than `POST` on `/mcp` |
 | 409 | Conflicts with the current state |

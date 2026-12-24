@@ -45,6 +45,7 @@ Each row is a limit that the code has on purpose or for now. Add a row in the sa
 | Limit | Effect | What to do |
 |---|---|---|
 | `audit.read` is global | Its holder sees events of private projects | Grant it only to people who may see everything |
+| A caller with `user.manage` can create a second account with their own rights | With `state.write` and `changerequest.approve` they can approve their own change request from it | Do not put these three permissions together. The [audit log](../guides/audit.md) shows new users |
 | A password change does not end sessions | An open session lasts up to 12 hours | Disable the user to end the sessions |
 | The UI has no link to OIDC sign-in | Users must open `/api/auth/oidc/start` | Publish that address |
 

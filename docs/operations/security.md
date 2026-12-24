@@ -39,6 +39,7 @@ With the policy on, add a rule in `networkPolicy.extraEgress` for each [webhook]
 ## Admin credentials and API keys
 
 - The admin token, and each admin key without a service account, can do everything, including making API keys and users. Roles limit users, groups and service accounts, not these keys.
+- Users and service accounts can give others only [rights that they have](../guides/access-control.md#giving-rights-to-others).
 - Make one admin key for each person, and use the admin token only to make the first key. Then each audit line names a person.
 - [Pipelines](../guides/pipelines.md) can change flag states and run containers. Give the `admin` root role only to people and service accounts you trust with that.
 - A client key is public. It reads the evaluated flags of its environment and can open streams up to `BULLSHIP_MAX_STREAMS`. Do not put a secret value in a flag that a client key can read.

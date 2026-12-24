@@ -161,7 +161,7 @@ Body fields:
 - `DELETE /api/api-keys/{id}` revokes a key and returns `{"ok":true}`. It returns 404 for an unknown id and 400 for a static key. A revocation ends all open streams, and clients reconnect.
 - Deleting an environment revokes the keys bound to it.
 - `last_used_at` is written to the database every 60 seconds.
-- A caller with `apikey.manage` can create an admin key, which has no limits. Grant `apikey.manage` and `user.manage` only to full administrators.
+- Only an admin can create a key of type `admin` or a key for the project `*`. Other callers with `apikey.manage` list projects that they can see. See [giving rights to others](#giving-rights-to-others).
 
 ## Service accounts
 
@@ -250,6 +250,24 @@ curl -X PUT "$BULLSHIP_URL/api/roles/release-manager" \
 - A project role cannot grant `env.manage`, `apikey.manage`, `user.manage` or `audit.read` (400).
 - Only `state.write` and `changerequest.approve` take `envs`. A grant with `envs` applies only to those environments. A grant without `envs` applies to all.
 - Changing the type, or deleting a role, returns 409 while a user, service account or assignment uses it, or while it is the default root role.
+
+## Giving rights to others
+
+A caller can give only rights that the caller has in the same place: a root role on the whole server, a project role in that project, and an environment-scoped grant in those environments. This holds for users and service accounts. The admin token, an admin key without a service account and the `admin` root role have no limit.
+
+| Action | What the caller needs besides the permission of the route |
+|---|---|
+| Create a user or service account, change a `root_role`, set `default_root_role` | Every grant of that root role. For `admin`, the `admin` root role |
+| Set a password, enable a disabled user, create a key for a service account | Every right of that account: its root role, its project roles, and those of its groups |
+| Create or change a role | Every grant that the change adds. For a role in use, also in each project where it is assigned |
+| Add a member to a group, or set its `oidc_claim_value` | Every project role of the group |
+| Add an assignment to a project | Every grant of the assigned role in that project |
+| Change a `protected` or `private` project to `open` | In that project, every project grant of each root role except `admin` |
+| Create an API key | See [API keys](#api-keys) |
+
+Otherwise the request returns 403 `forbidden: you cannot give rights that you do not have`, and nothing changes.
+
+Taking rights away needs only the permission of the route: disable or delete a user, delete a service account, revoke a key, remove a grant, a member or an assignment. Existing accounts, keys, roles and assignments keep their rights.
 
 ## Groups
 

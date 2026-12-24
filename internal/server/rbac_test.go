@@ -172,3 +172,127 @@ func TestAssignmentWireFormat(t *testing.T) {
 		t.Fatalf("assignment decode = %+v", assignments)
 	}
 }
+
+func wantCodes(t *testing.T, srv *httptest.Server, session string, calls []struct {
+	name, method, path, body string
+	want                     int
+}) {
+	t.Helper()
+	for _, c := range calls {
+		if code, body := doSession(t, srv, session, c.method, c.path, c.body); code != c.want {
+			t.Errorf("%s: %d %s, want %d", c.name, code, body, c.want)
+		}
+	}
+}
+
+func TestNobodyGrantsMoreThanTheyHold(t *testing.T) {
+	a, srv := newTestApp(t)
+	put(t, srv, "/api/environments/staging", `{"name":"Staging"}`)
+	put(t, srv, "/api/projects/hidden", `{"visibility":"private"}`)
+	put(t, srv, "/api/roles/delegate", `{"name":"Delegate","type":"root","grants":[{"perm":"user.manage"},{"perm":"apikey.manage"},{"perm":"flag.update"},{"perm":"state.write","envs":["staging"]}]}`)
+	put(t, srv, "/api/roles/flag-editor", `{"name":"Flag editor","type":"project","grants":[{"perm":"flag.update"}]}`)
+	put(t, srv, "/api/roles/flag-remover", `{"name":"Flag remover","type":"project","grants":[{"perm":"flag.delete"}]}`)
+
+	delegate, delegateID := sessionToken(t, a, "delegate")
+	_, adminID := sessionToken(t, a, "admin")
+	_, editorID := sessionToken(t, a, "editor")
+	_, viewerID := sessionToken(t, a, "viewer")
+	member, err := a.authz.CreateUser(t.Context(), "member@example.test", "Member", "correct horse", "viewer")
+	mustNil(t, err)
+	off, err := a.authz.CreateUser(t.Context(), "off@example.test", "Off", "correct horse", "editor")
+	mustNil(t, err)
+	disabled := true
+	_, err = a.authz.UpdateUser(t.Context(), off.ID, auth.UserUpdate{Disabled: &disabled})
+	mustNil(t, err)
+	_, adminSA := serviceAccountKey(t, a, "admin")
+	_, viewerSA := serviceAccountKey(t, a, "viewer")
+	_, delegateSA := serviceAccountKey(t, a, "delegate")
+
+	put(t, srv, "/api/groups/plain", `{"name":"Plain","members":[]}`)
+	put(t, srv, "/api/groups/removers", `{"name":"Removers","members":[]}`)
+	put(t, srv, "/api/groups/hidden-team", fmt.Sprintf(`{"name":"Hidden team","members":[%d]}`, member.ID))
+	put(t, srv, "/api/projects/default/access", fmt.Sprintf(`[{"principal_type":"group","principal_id":"removers","role":"flag-remover"},
+		{"principal_type":"service_account","principal_id":"%d","role":"flag-remover"}]`, viewerSA))
+	put(t, srv, "/api/projects/hidden/access", `[{"principal_type":"group","principal_id":"hidden-team","role":"flag-editor"}]`)
+
+	user := func(id int64) string { return fmt.Sprintf("/api/users/%d", id) }
+	keys := func(id int64) string { return fmt.Sprintf("/api/service-accounts/%d/keys", id) }
+	wantCodes(t, srv, delegate, []struct {
+		name, method, path, body string
+		want                     int
+	}{
+		{"admin key", "POST", "/api/api-keys", `{"name":"k","type":"admin"}`, 403},
+		{"key for all projects", "POST", "/api/api-keys", `{"name":"k","type":"server","env":"production"}`, 403},
+		{"key for a hidden project", "POST", "/api/api-keys", `{"name":"k","type":"server","env":"production","projects":["default","hidden"]}`, 404},
+		{"key for a visible project", "POST", "/api/api-keys", `{"name":"k","type":"server","env":"production","projects":["default"]}`, 200},
+
+		{"create an admin", "POST", "/api/users", `{"email":"a@example.test","root_role":"admin"}`, 403},
+		{"create an editor", "POST", "/api/users", `{"email":"a@example.test","root_role":"editor"}`, 403},
+		{"create a viewer", "POST", "/api/users", `{"email":"a@example.test","root_role":"viewer"}`, 200},
+		{"create an equal", "POST", "/api/users", `{"email":"b@example.test","root_role":"delegate"}`, 200},
+		{"promote itself", "PUT", user(delegateID), `{"root_role":"admin"}`, 403},
+		{"password of an admin", "PUT", user(adminID), `{"password":"battery staple"}`, 403},
+		{"password of a hidden project member", "PUT", user(member.ID), `{"password":"battery staple"}`, 403},
+		{"password of a viewer", "PUT", user(viewerID), `{"password":"battery staple"}`, 200},
+		{"own password", "PUT", user(delegateID), `{"password":"battery staple"}`, 200},
+		{"enable an editor", "PUT", user(off.ID), `{"disabled":false}`, 403},
+		{"rename an editor with the same role", "PUT", user(editorID), `{"name":"Ed","root_role":"editor"}`, 200},
+		{"disable an editor", "PUT", user(editorID), `{"disabled":true}`, 200},
+
+		{"admin service account", "POST", "/api/service-accounts", `{"name":"x","root_role":"admin"}`, 403},
+		{"viewer service account", "POST", "/api/service-accounts", `{"name":"x","root_role":"viewer"}`, 200},
+		{"key of an admin service account", "POST", keys(adminSA), `{"name":"k"}`, 403},
+		{"key of a service account with a stronger project role", "POST", keys(viewerSA), `{"name":"k"}`, 403},
+		{"key of an equal service account", "POST", keys(delegateSA), `{"name":"k"}`, 200},
+		{"key of an unknown service account", "POST", keys(999), `{"name":"k"}`, 404},
+
+		{"widen its own role", "PUT", "/api/roles/delegate", `{"name":"D","type":"root","grants":[{"perm":"user.manage"},{"perm":"audit.read"}]}`, 403},
+		{"widen the environments of its own role", "PUT", "/api/roles/delegate", `{"name":"D","type":"root","grants":[{"perm":"state.write"}]}`, 403},
+		{"new role with a permission it lacks", "PUT", "/api/roles/strong", `{"name":"S","type":"project","grants":[{"perm":"flag.delete"}]}`, 403},
+		{"new role with an environment it lacks", "PUT", "/api/roles/strong", `{"name":"S","type":"root","grants":[{"perm":"state.write","envs":["staging","production"]}]}`, 403},
+		{"new role within its rights", "PUT", "/api/roles/weak", `{"name":"W","type":"root","grants":[{"perm":"flag.update"},{"perm":"state.write","envs":["staging"]}]}`, 200},
+		{"rename a stronger role", "PUT", "/api/roles/flag-remover", `{"name":"Renamed","type":"project","grants":[{"perm":"flag.delete"}]}`, 200},
+		{"widen a role used in a hidden project", "PUT", "/api/roles/flag-editor", `{"name":"F","type":"project","grants":[{"perm":"flag.update"},{"perm":"state.write","envs":["staging"]}]}`, 403},
+
+		{"join a stronger group", "PUT", "/api/groups/removers", fmt.Sprintf(`{"name":"R","members":[%d]}`, delegateID), 403},
+		{"claim for a stronger group", "PUT", "/api/groups/removers", `{"name":"R","oidc_claim_value":"everyone"}`, 403},
+		{"join a hidden project group", "PUT", "/api/groups/hidden-team", fmt.Sprintf(`{"name":"H","members":[%d,%d]}`, member.ID, delegateID), 403},
+		{"empty a hidden project group", "PUT", "/api/groups/hidden-team", `{"name":"H","members":[]}`, 200},
+		{"join a group without access", "PUT", "/api/groups/plain", fmt.Sprintf(`{"name":"P","oidc_claim_value":"all","members":[%d]}`, delegateID), 200},
+
+		{"default role admin", "PUT", "/api/settings/default_root_role", `"admin"`, 403},
+		{"default role viewer", "PUT", "/api/settings/default_root_role", `"viewer"`, 200},
+	})
+}
+
+func TestProjectManagerGrantsOnlyItsOwnRights(t *testing.T) {
+	a, srv := newTestApp(t)
+	put(t, srv, "/api/projects/shop", `{"visibility":"private"}`)
+	put(t, srv, "/api/roles/owner", `{"name":"Owner","type":"project","grants":[{"perm":"project.manage"},{"perm":"flag.update"}]}`)
+	put(t, srv, "/api/roles/flag-editor", `{"name":"Flag editor","type":"project","grants":[{"perm":"flag.update"}]}`)
+	put(t, srv, "/api/roles/flag-remover", `{"name":"Flag remover","type":"project","grants":[{"perm":"flag.delete"}]}`)
+	owner, ownerID := sessionToken(t, a, "editor")
+	_, otherID := sessionToken(t, a, "viewer")
+	entry := func(id int64, role string) string {
+		return fmt.Sprintf(`{"principal_type":"user","principal_id":"%d","role":"%s"}`, id, role)
+	}
+	own, existing := entry(ownerID, "owner"), entry(otherID, "flag-remover")
+	put(t, srv, "/api/projects/shop/access", "["+own+","+existing+"]")
+
+	wantCodes(t, srv, owner, []struct {
+		name, method, path, body string
+		want                     int
+	}{
+		{"give itself a stronger role", "PUT", "/api/projects/shop/access", "[" + own + "," + existing + "," + entry(ownerID, "flag-remover") + "]", 403},
+		{"keep a stronger assignment and add a weaker one", "PUT", "/api/projects/shop/access", "[" + own + "," + existing + "," + entry(otherID, "flag-editor") + "]", 200},
+		{"remove assignments", "PUT", "/api/projects/shop/access", "[" + own + "]", 200},
+		{"open the project to root roles", "PUT", "/api/projects/shop", `{"visibility":"open"}`, 403},
+		{"rename the project", "PUT", "/api/projects/shop", `{"name":"Shop"}`, 200},
+		{"protect the project", "PUT", "/api/projects/shop", `{"visibility":"protected"}`, 200},
+	})
+
+	put(t, srv, "/api/roles/owner", `{"name":"Owner","type":"project","grants":[{"perm":"project.manage"},{"perm":"flag.create"},{"perm":"flag.update"},{"perm":"flag.delete"},{"perm":"state.write"},{"perm":"segment.manage"}]}`)
+	if code, body := doSession(t, srv, owner, "PUT", "/api/projects/shop", `{"visibility":"open"}`); code != 200 {
+		t.Errorf("open the project with all rights of the root roles: %d %s", code, body)
+	}
+}
