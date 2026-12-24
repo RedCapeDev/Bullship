@@ -28,7 +28,15 @@ func bucket(seed, value string, n uint32) uint32 {
 	for i := 0; i < len(value); i++ {
 		h = (h ^ uint32(value[i])) * 16777619
 	}
-	return h % n
+	return fmix32(h) % n
+}
+
+func fmix32(h uint32) uint32 {
+	h ^= h >> 16
+	h *= 0x85ebca6b
+	h ^= h >> 13
+	h *= 0xc2b2ae35
+	return h ^ h>>16
 }
 
 func rolloutThreshold(percent float64) uint32 {
