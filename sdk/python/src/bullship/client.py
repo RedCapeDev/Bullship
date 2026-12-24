@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import base64
 import json
+import logging
 import random
 import threading
 import time
@@ -12,6 +13,7 @@ from urllib.parse import quote, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 _MAX_EVENT_BYTES = 16 << 20
+_LOG = logging.getLogger("bullship")
 
 
 class _NoRedirect(HTTPRedirectHandler):
@@ -142,5 +144,9 @@ class Client:
             attempt += 1
 
     def _report(self, error: Exception) -> None:
-        if self._on_error is not None:
+        if self._on_error is None:
+            return
+        try:
             self._on_error(error)
+        except Exception:
+            _LOG.exception("bullship: on_error callback failed")

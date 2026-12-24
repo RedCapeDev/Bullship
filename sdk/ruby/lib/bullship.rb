@@ -98,16 +98,20 @@ module Bullship
           return if permanent
         rescue StandardError => error
           # The snapshot is retained; the next connection retries with jitter.
-          if @on_error
-            @on_error.call(error)
-          else
-            warn("Bullship stream reconnecting: #{error.message}")
-          end
+          report(error)
         end
         ceiling = [@reconnect_max, 2**[@attempt, 16].min].min
         sleep(rand * ceiling)
         @attempt += 1
       end
+    end
+
+    def report(error)
+      return warn("Bullship stream reconnecting: #{error.message}") unless @on_error
+
+      @on_error.call(error)
+    rescue StandardError => callback_error
+      warn("Bullship on_error callback failed: #{callback_error.message}")
     end
 
     def consume(response)

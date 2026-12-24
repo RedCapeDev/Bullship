@@ -106,14 +106,24 @@ public sealed class BullshipClient : IAsyncDisposable
             catch (OperationCanceledException) when (_stop.IsCancellationRequested) { return; }
             catch (Exception ex) when (!_stop.IsCancellationRequested)
             {
-                if (_onError is not null) _onError(ex);
-                else Console.Error.WriteLine($"Bullship stream reconnecting: {ex.Message}");
+                Report(ex);
             }
 
             var cap = Math.Min(_reconnectMax.TotalMilliseconds, 1000d * Math.Pow(2, Math.Min(_attempt++, 16)));
             await Task.Delay(TimeSpan.FromMilliseconds(Random.Shared.NextDouble() * cap), _stop.Token).ConfigureAwait(false);
         }
 
+    }
+
+    private void Report(Exception error)
+    {
+        if (_onError is null)
+        {
+            Console.Error.WriteLine($"Bullship stream reconnecting: {error.Message}");
+            return;
+        }
+        try { _onError(error); }
+        catch (Exception ex) { Console.Error.WriteLine($"Bullship onError callback failed: {ex.Message}"); }
     }
 
     private async Task ConsumeAsync(StreamReader reader, CancellationToken cancellationToken)

@@ -85,11 +85,14 @@ class BullshipClientTest < Minitest::Test
     server&.close
   end
 
-  def test_worker_survives_a_name_resolution_error
+  def test_worker_survives_a_name_resolution_error_and_a_failing_callback
     errors = Queue.new
-    client = Bullship::Client.new(url: "http://bullship.invalid", key: "k", env: "prod", reconnect_max: 0.01, on_error: ->(error) { errors << error })
+    client = Bullship::Client.new(url: "http://bullship.invalid", key: "k", env: "prod", reconnect_max: 0.01, on_error: ->(error) { errors << error; raise "callback failed" })
 
-    2.times { assert_kind_of SocketError, errors.pop(timeout: 10) }
+    _, output = capture_io do
+      2.times { assert_kind_of SocketError, errors.pop(timeout: 10) }
+    end
+    assert_includes output, "callback failed"
   ensure
     client&.close
   end

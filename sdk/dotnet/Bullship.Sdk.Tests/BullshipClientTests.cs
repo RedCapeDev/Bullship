@@ -85,4 +85,15 @@ public class BullshipClientTests
     {
         Assert.False(await ReachesConnectionsAsync(StreamHead, 10, TimeSpan.FromSeconds(7)));
     }
+
+    [Fact]
+    public async Task KeepsReconnectingWhenTheErrorCallbackThrows()
+    {
+        using var calls = new SemaphoreSlim(0);
+        await using var client = new BullshipClient("http://127.0.0.1:1", "test-key", "prod",
+            reconnectMax: TimeSpan.FromMilliseconds(10),
+            onError: _ => { calls.Release(); throw new InvalidOperationException("callback failed"); });
+        Assert.True(await calls.WaitAsync(TimeSpan.FromSeconds(5)));
+        Assert.True(await calls.WaitAsync(TimeSpan.FromSeconds(5)));
+    }
 }
