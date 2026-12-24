@@ -14,6 +14,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/bullship-industries/bullship/eval"
+	"github.com/bullship-industries/bullship/internal/auth"
 	"github.com/bullship-industries/bullship/internal/store"
 )
 
@@ -656,6 +658,9 @@ func createGet(t *testing.T, srv *httptest.Server, id int64) ChangeRequest {
 func crAct(t *testing.T, srv *httptest.Server, token string, id int64, action, body string) (int, string) {
 	t.Helper()
 	path := "/api/change-requests/" + itoa(id) + "/" + action
+	if action == "approve" && body == "" {
+		body = `{"revision":"` + createGet(t, srv, id).Revision + `"}`
+	}
 	if token == "" {
 		return do(t, srv, http.MethodPost, path, body)
 	}
@@ -723,19 +728,138 @@ func protect(t *testing.T, srv *httptest.Server, project, env string, approvals 
 }
 
 func TestMoveFlagCannotBypassProtection(t *testing.T) {
-	a, srv := crSetup(t, 1)
+	_, srv := newTestApp(t)
 	put(t, srv, "/api/projects/p2", `{"name":"P2"}`)
-	put(t, srv, "/api/flags/f", `{"description":"x","project":"p2"}`)
-	put(t, srv, "/api/environments/production/flags/f", `{"enabled":true,"default":true}`)
-	if code, body := do(t, srv, http.MethodPut, "/api/flags/f", `{"description":"x","project":"default"}`); code != http.StatusConflict {
-		t.Fatalf("move enabled flag into protected project: %d %s, want 409", code, body)
+	put(t, srv, "/api/flags/in", `{"description":"x"}`)
+	put(t, srv, "/api/flags/out", `{"description":"x","project":"p2"}`)
+	put(t, srv, "/api/flags/fresh", `{"description":"x","project":"p2"}`)
+	put(t, srv, "/api/environments/production/flags/out", `{"enabled":false,"default":"changed"}`)
+	protect(t, srv, "default", "production", 1)
+	if code, body := do(t, srv, http.MethodPut, "/api/flags/in", `{"description":"x","project":"p2"}`); code != http.StatusConflict {
+		t.Fatalf("move disabled flag out of protected project: %d %s, want 409", code, body)
 	}
-	put(t, srv, "/api/flags/g", `{"description":"x"}`)
-	bypassPut(t, a, "production", "g", store.State{Enabled: true, Default: json.RawMessage("true")})
-	if code, body := do(t, srv, http.MethodPut, "/api/flags/g", `{"description":"x","project":"p2"}`); code != http.StatusConflict {
-		t.Fatalf("move enabled flag out of protected project: %d %s, want 409", code, body)
+	if code, body := do(t, srv, http.MethodPut, "/api/flags/out", `{"description":"x","project":"default"}`); code != http.StatusConflict {
+		t.Fatalf("move flag with state into protected project: %d %s, want 409", code, body)
 	}
-	put(t, srv, "/api/flags/g", `{"description":"renamed"}`)
+	put(t, srv, "/api/flags/fresh", `{"description":"x","project":"default"}`)
+	put(t, srv, "/api/flags/in", `{"description":"renamed"}`)
+}
+
+func TestSegmentEditCannotBypassProtection(t *testing.T) {
+	a, srv := crSetup(t, 1)
+	put(t, srv, "/api/segments/beta", `{"name":"Beta","conditions":[{"attr":"plan","op":"eq","value":"beta"}]}`)
+	bypassPut(t, a, "production", "f", store.State{Enabled: true, Default: json.RawMessage("false"), Rules: []eval.Rule{{Segments: []string{"beta"}, Value: json.RawMessage("true")}}})
+	if code, body := do(t, srv, http.MethodPut, "/api/segments/beta", `{"name":"Beta","conditions":[{"attr":"plan","op":"neq","value":"none"}]}`); code != http.StatusConflict {
+		t.Fatalf("segment edit: %d %s, want 409", code, body)
+	}
+	put(t, srv, "/api/segments/beta", `{"name":"Beta users","conditions":[{"attr":"plan","op":"eq","value":"beta"}]}`)
+	put(t, srv, "/api/segments/other", `{"name":"Other","conditions":[{"attr":"plan","op":"eq","value":"a"}]}`)
+	put(t, srv, "/api/segments/other", `{"name":"Other","conditions":[{"attr":"plan","op":"eq","value":"b"}]}`)
+}
+
+func TestCRApproveIsBoundToRevision(t *testing.T) {
+	a, srv := crSetup(t, 1)
+	alice, _ := newUser(t, a, "alice-revision@example.test", "editor")
+	bob, _ := newUser(t, a, "bob-revision@example.test", "admin")
+	cr := createCR(t, srv, alice, crBody("f"))
+	crAct(t, srv, alice, cr.ID, "submit", "")
+	reviewed := createGet(t, srv, cr.ID)
+	path := "/api/change-requests/" + itoa(cr.ID)
+	if code, body := doUser(t, srv, alice, http.MethodPut, path, `{"title":"Change f","changes":[{"op":"set_state","flag":"f","payload":{"enabled":true,"default":"other"}}]}`); code != 200 {
+		t.Fatalf("edit: %d %s", code, body)
+	}
+	if code, _ := doUser(t, srv, bob, http.MethodPost, path+"/approve", ""); code != http.StatusBadRequest {
+		t.Fatalf("approve without revision: %d, want 400", code)
+	}
+	if code, _ := doUser(t, srv, bob, http.MethodPost, path+"/approve", `{"revision":"`+reviewed.Revision+`"}`); code != http.StatusConflict {
+		t.Fatalf("approve stale revision: %d, want 409", code)
+	}
+	if code, body := crAct(t, srv, bob, cr.ID, "approve", ""); code != 200 {
+		t.Fatalf("approve current revision: %d %s", code, body)
+	}
+}
+
+func TestCRKeyAuthorNeedsStateWrite(t *testing.T) {
+	a, srv := crSetup(t, 1)
+	account, err := a.authz.CreateServiceAccount(context.Background(), "reader", "viewer")
+	mustNil(t, err)
+	_, token, err := a.auth.CreateKey(context.Background(), "reader", auth.KeyAdmin, "", nil, account.ID)
+	mustNil(t, err)
+	cr := createCR(t, srv, "", crBody("f"))
+	path := "/api/change-requests/" + itoa(cr.ID)
+	if code, _ := doAs(t, srv, token, http.MethodPut, path, `{"title":"x","changes":[{"op":"clear_state","flag":"f"}]}`); code != http.StatusForbidden {
+		t.Errorf("edit: %d, want 403", code)
+	}
+	for _, action := range []string{"submit", "cancel"} {
+		if code, _ := doAs(t, srv, token, http.MethodPost, path+"/"+action, ""); code != http.StatusForbidden {
+			t.Errorf("%s: %d, want 403", action, code)
+		}
+	}
+}
+
+func TestCRApplyRechecksRequiredApprovals(t *testing.T) {
+	a, srv := crSetup(t, 1)
+	alice, _ := newUser(t, a, "alice-recheck@example.test", "editor")
+	bob, _ := newUser(t, a, "bob-recheck@example.test", "admin")
+	cr := approved(t, srv, alice, bob, crBody("f"))
+	scheduled := approved(t, srv, alice, bob, crBody("f"))
+	due := time.Now().Add(time.Hour)
+	if code, body := crAct(t, srv, alice, scheduled.ID, "schedule", `{"scheduled_at":"`+due.UTC().Format(time.RFC3339)+`"}`); code != 200 {
+		t.Fatalf("schedule: %d %s", code, body)
+	}
+	protect(t, srv, "default", "production", 3)
+	if code, _ := crAct(t, srv, alice, cr.ID, "apply", ""); code != http.StatusConflict {
+		t.Fatalf("apply under a stricter policy: %d, want 409", code)
+	}
+	_, err := a.db.Exec(`UPDATE jobs SET due_at=0`)
+	mustNil(t, err)
+	a.sched.Every("wake", time.Hour, func(context.Context) error { return nil })
+	waitForCR(t, 5*time.Second, func() bool { return createGet(t, srv, scheduled.ID).State == "failed" })
+	if stateOf(t, a, "production", "f").Enabled {
+		t.Fatal("applied without enough approvals")
+	}
+}
+
+func TestVersionsStayMonotonicAfterClear(t *testing.T) {
+	a, srv := crSetup(t, 1)
+	alice, _ := newUser(t, a, "alice-aba@example.test", "editor")
+	bob, _ := newUser(t, a, "bob-aba@example.test", "admin")
+	on := store.State{Enabled: true, Default: json.RawMessage("true")}
+	bypassPut(t, a, "production", "f", on)
+	cr := approved(t, srv, alice, bob, crBody("f"))
+	mustNil(t, a.store.ClearState(withCRBypass(context.Background()), "production", "f"))
+	bypassPut(t, a, "production", "f", on)
+	if got := stateOf(t, a, "production", "f").Version; got != 2 {
+		t.Fatalf("version after recreate = %d, want 2", got)
+	}
+	if code, _ := crAct(t, srv, alice, cr.ID, "apply", ""); code != http.StatusConflict {
+		t.Fatalf("apply over a recreated state: %d, want 409", code)
+	}
+}
+
+func TestCRCancelAfterFailedJob(t *testing.T) {
+	a, srv := crSetup(t, 1)
+	alice, _ := newUser(t, a, "alice-stuck@example.test", "editor")
+	bob, _ := newUser(t, a, "bob-stuck@example.test", "admin")
+	cr := approved(t, srv, alice, bob, crBody("f"))
+	due := time.Now().Add(time.Hour).UTC().Format(time.RFC3339)
+	if code, body := crAct(t, srv, alice, cr.ID, "schedule", `{"scheduled_at":"`+due+`"}`); code != 200 {
+		t.Fatalf("schedule: %d %s", code, body)
+	}
+	_, err := a.db.Exec(`UPDATE jobs SET state='failed'`)
+	mustNil(t, err)
+	if code, body := crAct(t, srv, alice, cr.ID, "cancel", ""); code != 200 {
+		t.Fatalf("cancel after failed job: %d %s", code, body)
+	}
+}
+
+func TestWithTxRollsBackOnPanic(t *testing.T) {
+	a, srv := newTestApp(t)
+	func() {
+		defer func() { recover() }()
+		a.withTx(context.Background(), func(*sql.Tx) error { panic("boom") })
+	}()
+	put(t, srv, "/api/flags/after", `{"description":"x"}`)
 }
 
 func TestCRApplyFailsWhenFlagMovedProject(t *testing.T) {
@@ -744,6 +868,7 @@ func TestCRApplyFailsWhenFlagMovedProject(t *testing.T) {
 	bob, _ := newUser(t, a, "bob-moved-cr@example.test", "admin")
 	cr := approved(t, srv, alice, bob, crBody("f"))
 	put(t, srv, "/api/projects/p2", `{"name":"P2"}`)
+	put(t, srv, "/api/projects/default/environments/production/change-requests", `{"enabled":false,"required_approvals":1}`)
 	put(t, srv, "/api/flags/f", `{"description":"x","project":"p2"}`)
 	if code, body := crAct(t, srv, alice, cr.ID, "apply", ""); code != http.StatusConflict {
 		t.Fatalf("apply after move: %d %s, want 409", code, body)

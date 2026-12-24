@@ -72,6 +72,8 @@ var EventTypes = []string{
 	"service_account.created", "service_account.deleted",
 	"role.created", "role.updated", "role.deleted",
 	"group.created", "group.updated", "group.deleted", "access.updated",
+	"cr.settings", "cr.created", "cr.updated", "cr.submitted", "cr.approved", "cr.rejected", "cr.cancelled",
+	"cr.scheduled", "cr.applied", "cr.conflict", "cr.failed",
 }
 
 func WithTx(ctx context.Context, db *sql.DB, fn func(*sql.Tx) error) error {

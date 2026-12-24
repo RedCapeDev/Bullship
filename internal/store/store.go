@@ -407,15 +407,20 @@ func (s *Store) WithTx(ctx context.Context, fn func(*sql.Tx) error) error {
 	if err != nil {
 		return err
 	}
+	committed := false
+	defer func() {
+		if !committed {
+			tx.Rollback()
+			s.discardAfterCommit(tx)
+		}
+	}()
 	if err := fn(tx); err != nil {
-		tx.Rollback()
-		s.discardAfterCommit(tx)
 		return err
 	}
 	if err := tx.Commit(); err != nil {
-		s.discardAfterCommit(tx)
 		return err
 	}
+	committed = true
 	s.runAfterCommit(tx)
 	return nil
 }
@@ -435,10 +440,15 @@ func (s *Store) PutFlag(ctx context.Context, d FlagDef) error {
 		return fmt.Errorf("%w: project %s", ErrNotFound, d.Project)
 	}
 	if old, ok := s.defs[d.Key]; ok && old.Project != d.Project {
+		for env := range s.envs {
+			if s.crProtected(old.Project, env) {
+				return fmt.Errorf("%w: project %s requires change requests in %s, so %s cannot leave it", ErrConflict, old.Project, env, d.Key)
+			}
+		}
 		for env, m := range s.state {
 			if st, ok := m[d.Key]; ok {
-				if st.Enabled && (s.crProtected(old.Project, env) || s.crProtected(d.Project, env)) {
-					return fmt.Errorf("%w: change request required to move %s, which is enabled in %s", ErrConflict, d.Key, env)
+				if s.crProtected(d.Project, env) {
+					return fmt.Errorf("%w: project %s requires change requests in %s, where %s already has a state", ErrConflict, d.Project, env, d.Key)
 				}
 				if err := s.validateRuleSegments(d.Project, st.Rules); err != nil {
 					return fmt.Errorf("%w: %s in %s", err, d.Key, env)
@@ -513,6 +523,9 @@ func (s *Store) DeleteFlag(ctx context.Context, key string) error {
 		}
 		beforeJSON, err := json.Marshal(before)
 		if err != nil {
+			return err
+		}
+		if err := keepVersions(ctx, tx, "flag_key=?", key); err != nil {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM flag_env WHERE flag_key=?`, key); err != nil {
@@ -616,6 +629,9 @@ func (s *Store) DeleteEnv(ctx context.Context, key string) error {
 		if err != nil {
 			return err
 		}
+		if err := keepVersions(ctx, tx, "env_key=?", key); err != nil {
+			return err
+		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM flag_env WHERE env_key=?`, key); err != nil {
 			return err
 		}
@@ -704,9 +720,10 @@ func (s *Store) PutStateTx(ctx context.Context, tx *sql.Tx, env, key string, st 
 	} else if err != sql.ErrNoRows {
 		return err
 	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO flag_env(flag_key,env_key,enabled,def,rules,version) VALUES(?,?,?,?,?,1)
+	_, err = tx.ExecContext(ctx, `INSERT INTO flag_env(flag_key,env_key,enabled,def,rules,version) VALUES(?,?,?,?,?,
+			1+coalesce((SELECT version FROM flag_env_versions WHERE flag_key=? AND env_key=?),0))
 		ON CONFLICT(flag_key,env_key) DO UPDATE SET enabled=excluded.enabled, def=excluded.def, rules=excluded.rules, version=flag_env.version+1`,
-		key, env, st.Enabled, string(st.Default), string(rules))
+		key, env, st.Enabled, string(st.Default), string(rules), key, env)
 	if err != nil {
 		return err
 	}
@@ -731,6 +748,13 @@ func (s *Store) PutStateTx(ctx context.Context, tx *sql.Tx, env, key string, st 
 		s.Broker.Publish(env)
 	})
 	return nil
+}
+
+func keepVersions(ctx context.Context, tx *sql.Tx, where string, args ...any) error {
+	_, err := tx.ExecContext(ctx, `INSERT INTO flag_env_versions(flag_key,env_key,version)
+		SELECT flag_key,env_key,version FROM flag_env WHERE `+where+`
+		ON CONFLICT(flag_key,env_key) DO UPDATE SET version=excluded.version`, args...)
+	return err
 }
 
 func (s *Store) ValidateState(project string, st State) error {
@@ -790,7 +814,11 @@ func (s *Store) PutCRSettings(ctx context.Context, setting CRSettings) error {
 	if _, ok := s.envs[setting.Env]; !ok {
 		return fmt.Errorf("%w: environment %s", ErrNotFound, setting.Env)
 	}
-	err := s.tx(ctx, func(tx *sql.Tx) error {
+	before, err := json.Marshal(s.CRSettings(setting.Project, setting.Env))
+	if err != nil {
+		return err
+	}
+	err = s.tx(ctx, func(tx *sql.Tx) error {
 		if _, err := tx.ExecContext(ctx, `INSERT INTO cr_settings(project,env,enabled,required_approvals) VALUES(?,?,?,?)
 			ON CONFLICT(project,env) DO UPDATE SET enabled=excluded.enabled, required_approvals=excluded.required_approvals`,
 			setting.Project, setting.Env, setting.Enabled, setting.RequiredApprovals); err != nil {
@@ -800,7 +828,7 @@ func (s *Store) PutCRSettings(ctx context.Context, setting CRSettings) error {
 		if err != nil {
 			return err
 		}
-		return recordEvent(ctx, tx, Event{Type: "cr.settings", Project: setting.Project, Env: setting.Env, Data: data})
+		return recordEvent(ctx, tx, Event{Type: "cr.settings", Project: setting.Project, Env: setting.Env, Before: before, Data: data})
 	})
 	if err != nil {
 		return err
@@ -849,6 +877,9 @@ func (s *Store) ClearStateTx(ctx context.Context, tx *sql.Tx, env, key string) e
 		if err != nil {
 			return err
 		}
+	}
+	if err := keepVersions(ctx, tx, "flag_key=? AND env_key=?", key, env); err != nil {
+		return err
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM flag_env WHERE flag_key=? AND env_key=?`, key, env); err != nil {
 		return err

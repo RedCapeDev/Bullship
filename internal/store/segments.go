@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"sort"
 
 	"github.com/bullship-industries/bullship/eval"
@@ -86,6 +87,13 @@ func (s *Store) PutSegment(ctx context.Context, d SegmentDef) error {
 			fd, ok := s.defs[use.Flag]
 			if ok && fd.Project != d.Project {
 				return fmt.Errorf("%w: segment %s used by %s@%s#%d", ErrConflict, d.Key, use.Flag, use.Env, use.Rule)
+			}
+		}
+	}
+	if old, ok := s.segments[d.Key]; ok && !reflect.DeepEqual(old.Conditions, d.Conditions) {
+		for _, use := range s.SegmentUsage(d.Key) {
+			if s.crProtected(s.defs[use.Flag].Project, use.Env) {
+				return fmt.Errorf("%w: segment %s is used by %s in %s, which requires change requests; create a new segment and switch the flag to it", ErrConflict, d.Key, use.Flag, use.Env)
 			}
 		}
 	}

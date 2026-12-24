@@ -145,8 +145,8 @@ func TestMigration1UpgradesM1Database(t *testing.T) {
 	if err := runMigrations(db, migrations); err != nil {
 		t.Fatal(err)
 	}
-	if v := version(t, db); v != 11 {
-		t.Fatalf("version = %d, want 11", v)
+	if v := version(t, db); v != 12 {
+		t.Fatalf("version = %d, want 12", v)
 	}
 	var p string
 	if err := db.QueryRow(`SELECT project FROM flags WHERE key='old'`).Scan(&p); err != nil || p != "default" {
@@ -173,8 +173,8 @@ func TestMigration3Tables(t *testing.T) {
 	if err := runMigrations(db, migrations); err != nil {
 		t.Fatal(err)
 	}
-	if v := version(t, db); v != 11 {
-		t.Fatalf("version = %d, want 11", v)
+	if v := version(t, db); v != 12 {
+		t.Fatalf("version = %d, want 12", v)
 	}
 	for _, name := range []string{"pipelines", "pipeline_versions", "runs", "run_steps", "releases", "events", "jobs", "segments", "users", "sessions", "service_accounts", "login_events", "settings", "roles", "groups", "group_members", "assignments"} {
 		var n int

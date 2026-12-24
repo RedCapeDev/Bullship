@@ -146,7 +146,12 @@
     actionPending = true
     actionError = ''
     try {
-      const body = action === 'schedule' ? { scheduled_at: new Date(scheduleAt).toISOString() } : undefined
+      const body =
+        action === 'schedule'
+          ? { scheduled_at: new Date(scheduleAt).toISOString() }
+          : action === 'approve'
+            ? { revision: selected.revision }
+            : undefined
       await crAction(selected.id, action, body)
       notify(`Change request #${selected.id} updated`)
       await load()

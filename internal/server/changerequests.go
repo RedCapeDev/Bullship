@@ -232,18 +232,19 @@ func (a *App) changeRequestRoutes(mux *http.ServeMux) {
 		if principal, ok := auth.PrincipalFrom(ctx); ok {
 			ctx = store.WithCRActor(ctx, store.CRActor{Kind: principal.Kind, UserID: principal.UserID})
 		}
-		var at *time.Time
-		if action == "schedule" {
+		var in store.CRInput
+		if action == "schedule" || action == "approve" {
 			var body struct {
 				ScheduledAt time.Time `json:"scheduled_at"`
+				Revision    string    `json:"revision"`
 			}
 			if err := decode(w, r, &body); err != nil {
 				reply(w, nil, err)
 				return
 			}
-			at = &body.ScheduledAt
+			in = store.CRInput{ScheduledAt: &body.ScheduledAt, Revision: body.Revision}
 		}
-		updated, err := a.store.CRAction(ctx, cr.ID, action, at)
+		updated, err := a.store.CRAction(ctx, cr.ID, action, in)
 		reply(w, updated, err)
 	})))
 }
@@ -271,7 +272,7 @@ func (a *App) isCRAuthor(r *http.Request, cr store.ChangeRequest) bool {
 	if principal.Kind == "user" {
 		return principal.UserID != 0 && principal.UserID == cr.AuthorID
 	}
-	return cr.AuthorID == 0
+	return cr.AuthorID == 0 && a.authorize(r, auth.PermStateWrite, cr.Project, cr.Env) == nil
 }
 
 func (a *App) authorizeCRAction(r *http.Request, cr store.ChangeRequest, action string) error {

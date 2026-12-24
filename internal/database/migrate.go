@@ -10,7 +10,7 @@ import (
 // once released; PRAGMA user_version records how many have run.
 type migration func(tx *sql.Tx) error
 
-var migrations = []migration{migration0, migration1, migration2, migration3, migration4, migration5, migration6, migration7, migration8, migration9, migration10}
+var migrations = []migration{migration0, migration1, migration2, migration3, migration4, migration5, migration6, migration7, migration8, migration9, migration10, migration11}
 
 func migrate(db *sql.DB) error { return runMigrations(db, migrations) }
 
@@ -330,6 +330,17 @@ CREATE TABLE change_requests (
 	updated_at TEXT NOT NULL
 );
 CREATE INDEX change_requests_env ON change_requests(project, env, state);`)
+	return err
+}
+
+func migration11(tx *sql.Tx) error {
+	_, err := tx.Exec(`
+CREATE TABLE flag_env_versions (
+	flag_key TEXT NOT NULL,
+	env_key  TEXT NOT NULL,
+	version  INTEGER NOT NULL,
+	PRIMARY KEY(flag_key, env_key)
+) WITHOUT ROWID;`)
 	return err
 }
 

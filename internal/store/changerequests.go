@@ -2,8 +2,11 @@ package store
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strconv"
 	"sync"
@@ -35,6 +38,7 @@ type ChangeRequest struct {
 	Error       string     `json:"error,omitempty"`
 	CreatedAt   time.Time  `json:"created_at"`
 	UpdatedAt   time.Time  `json:"updated_at"`
+	Revision    string     `json:"revision"`
 	JobID       int64      `json:"-"`
 }
 
@@ -48,6 +52,11 @@ type CRScheduler interface {
 	DiscardAfterCommit(*sql.Tx)
 	AfterCommitLen(*sql.Tx) int
 	TruncateAfterCommit(*sql.Tx, int)
+}
+
+type CRInput struct {
+	ScheduledAt *time.Time
+	Revision    string
 }
 
 type CRActor struct {
@@ -137,6 +146,7 @@ func scanChangeRequest(row rowScanner) (ChangeRequest, error) {
 	if err := json.Unmarshal([]byte(approvals), &cr.Approvals); err != nil {
 		return ChangeRequest{}, fmt.Errorf("decode change request %d approvals: %w", cr.ID, err)
 	}
+	cr.Revision = crRevision(cr.Title, []byte(changes))
 	if cr.Changes == nil {
 		cr.Changes = []Change{}
 	}
@@ -160,6 +170,13 @@ func scanChangeRequest(row rowScanner) (ChangeRequest, error) {
 	return cr, nil
 }
 
+func crRevision(title string, changes []byte) string {
+	h := sha256.New()
+	fmt.Fprintf(h, "%d:%s", len(title), title)
+	h.Write(changes)
+	return hex.EncodeToString(h.Sum(nil)[:16])
+}
+
 func (s *Store) insertChangeRequest(ctx context.Context, tx *sql.Tx, cr ChangeRequest) (ChangeRequest, error) {
 	changes, err := json.Marshal(cr.Changes)
 	if err != nil {
@@ -175,6 +192,7 @@ func (s *Store) insertChangeRequest(ctx context.Context, tx *sql.Tx, cr ChangeRe
 	if err != nil {
 		return ChangeRequest{}, err
 	}
+	cr.Revision = crRevision(cr.Title, changes)
 	cr.ID, err = result.LastInsertId()
 	return cr, err
 }
@@ -255,6 +273,7 @@ func (s *Store) UpdateChangeRequest(ctx context.Context, id int64, title string,
 		updated = cr
 		updated.Title, updated.State, updated.Changes, updated.Approvals = title, state, changes, []Approval{}
 		updated.Error, updated.UpdatedAt = "", now
+		updated.Revision = crRevision(title, encodedChanges)
 		data, err := crEventData(updated)
 		if err != nil {
 			return err
@@ -264,7 +283,7 @@ func (s *Store) UpdateChangeRequest(ctx context.Context, id int64, title string,
 	return updated, err
 }
 
-func (s *Store) CRAction(ctx context.Context, id int64, action string, at *time.Time) (ChangeRequest, error) {
+func (s *Store) CRAction(ctx context.Context, id int64, action string, in CRInput) (ChangeRequest, error) {
 	if action == "apply" {
 		var updated ChangeRequest
 		err := s.WithTx(ctx, func(tx *sql.Tx) error {
@@ -298,6 +317,12 @@ func (s *Store) CRAction(ctx context.Context, id int64, action string, at *time.
 			if actor.Kind != "user" || actor.UserID == 0 || actor.UserID == cr.AuthorID {
 				return fmt.Errorf("%w: only a different user can approve a change request", ErrConflict)
 			}
+			if in.Revision == "" {
+				return fmt.Errorf("%w: approve needs the revision that was reviewed", ErrInvalid)
+			}
+			if in.Revision != cr.Revision {
+				return fmt.Errorf("%w: the change request was edited after this revision; review it again", ErrConflict)
+			}
 			for _, approval := range cr.Approvals {
 				if approval.UserID == actor.UserID {
 					return fmt.Errorf("%w: user has already approved this request", ErrConflict)
@@ -314,6 +339,7 @@ func (s *Store) CRAction(ctx context.Context, id int64, action string, at *time.
 		var jobID int64
 		var scheduledAt *time.Time
 		if action == "schedule" {
+			at := in.ScheduledAt
 			if at == nil || !at.After(s.crNow()) {
 				return fmt.Errorf("%w: scheduled_at must be in the future", ErrInvalid)
 			}
@@ -330,16 +356,12 @@ func (s *Store) CRAction(ctx context.Context, id int64, action string, at *time.
 			if s.sched == nil || cr.JobID == 0 {
 				return fmt.Errorf("scheduled change request has no scheduler job")
 			}
-			if err := s.sched.Cancel(ctx, tx, cr.JobID); err != nil {
+			if err := s.sched.Cancel(ctx, tx, cr.JobID); err != nil && !errors.Is(err, ErrConflict) {
 				return err
 			}
 		}
 		if action == "approve" {
-			when := s.crNow().UTC()
-			if at != nil {
-				when = at.UTC()
-			}
-			cr.Approvals = append(cr.Approvals, Approval{UserID: actor.UserID, At: when})
+			cr.Approvals = append(cr.Approvals, Approval{UserID: actor.UserID, At: s.crNow().UTC()})
 		}
 		now := s.crNow().UTC()
 		encodedApprovals, err := json.Marshal(cr.Approvals)
@@ -396,9 +418,18 @@ func (s *Store) applyCRTx(ctx context.Context, tx *sql.Tx, id int64, action stri
 	if err != nil {
 		return ChangeRequest{}, err
 	}
-	next, err := NextCRState(cr.State, action, len(cr.Approvals), s.CRSettings(cr.Project, cr.Env).RequiredApprovals)
+	policy := s.CRSettings(cr.Project, cr.Env)
+	next, err := NextCRState(cr.State, action, len(cr.Approvals), policy.RequiredApprovals)
 	if err != nil {
 		return ChangeRequest{}, err
+	}
+	if policy.Enabled && len(cr.Approvals) < policy.RequiredApprovals {
+		reason := fmt.Sprintf("the policy now requires %d approvals, this request has %d", policy.RequiredApprovals, len(cr.Approvals))
+		if action != "run" {
+			return ChangeRequest{}, fmt.Errorf("%w: %s; edit it to start a new review", ErrConflict, reason)
+		}
+		cr.State, cr.Error, cr.UpdatedAt = "failed", reason, s.crNow().UTC()
+		return cr, s.persistCROutcome(ctx, tx, cr, "cr.failed", true)
 	}
 	for _, change := range cr.Changes {
 		var current int64

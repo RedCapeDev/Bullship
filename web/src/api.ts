@@ -18,6 +18,7 @@ export type ChangeRequest = {
   error?: string
   created_at: string
   updated_at: string
+  revision: string
 }
 export type CRSettings = { project: string; env: string; enabled: boolean; required_approvals: number }
 export type FlagView = { key: string; description: string; project: string; environments: Record<string, State> }
