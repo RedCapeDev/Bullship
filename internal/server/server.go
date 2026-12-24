@@ -159,6 +159,7 @@ func (a *App) Handler() http.Handler {
 	server := a.require(auth.KeyServer)
 	mux.Handle("GET /api/environments/{env}/stream", sdk(a.trackClient(a.streamHandler(streamHeartbeat))))
 	mux.Handle("GET /api/environments/{env}/config/stream", server(a.trackClient(a.configStreamHandler(streamHeartbeat))))
+	mux.Handle("/mcp", a.mcpHandler(mux))
 	dist, _ := fs.Sub(web.Dist, "dist")
 	mux.Handle("/", http.FileServerFS(dist))
 	// Probes sit outside observe: kubelet calls would drown the request counters and the log.
