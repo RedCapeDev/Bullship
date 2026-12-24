@@ -30,8 +30,11 @@ These are part of the design and documented:
   cluster: the Service is ClusterIP only, and no Ingress or HTTPRoute sends
   traffic to it. With `networkPolicy.enabled`, only the sources in
   `networkPolicy.metricsFrom` can reach it.
-- The admin token can do everything, including making API keys. There are no
-  users and no roles yet: each admin key has all rights.
+- The admin token, and each admin API key without a service account, can do
+  everything, including making API keys and users. Roles limit users, groups and
+  service accounts, not these keys.
+- While the server has no users, it writes a one-time first-admin setup token to
+  its log at each start. Who can read the log then can make the first admin user.
 
 ## Run it safely
 
@@ -39,9 +42,12 @@ The server is built to sit behind your own proxy. These steps are yours:
 
 - **TLS.** The server speaks plain HTTP. End TLS at the Ingress or the Gateway,
   and send no token over a network path that is not encrypted.
-- **Sign-in attempts.** The server does not limit them. Generate the admin token
-  (`openssl rand -hex 32`), never choose one, and set a rate limit on `/api/` at
-  the proxy.
+- **First admin.** Make the first user right after the install, or set
+  `BULLSHIP_ADMIN_EMAIL` and `BULLSHIP_ADMIN_PASSWORD` before the first start.
+  After that, the server writes no setup token to its log.
+- **Sign-in attempts.** The server does not limit them, for tokens or for
+  passwords. Generate the admin token (`openssl rand -hex 32`), never choose
+  one, and set a rate limit on `/api/` at the proxy.
 - **Network.** Set `networkPolicy.enabled` and name the sources in
   `networkPolicy.ingressFrom` and `networkPolicy.metricsFrom`.
 - **Audit.** Each change that an admin makes writes a log line with
