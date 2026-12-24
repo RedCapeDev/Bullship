@@ -21,6 +21,7 @@ public sealed class BullshipClient : IAsyncDisposable
     private readonly TaskCompletionSource<bool> _ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly Task _worker;
     private Exception? _permanentError;
+    private int _attempt;
 
     public BullshipClient(
         string url,
@@ -78,7 +79,6 @@ public sealed class BullshipClient : IAsyncDisposable
 
     private async Task RunAsync()
     {
-        var attempt = 0;
         var path = $"/api/environments/{Uri.EscapeDataString(_env)}/stream";
         while (!_stop.IsCancellationRequested)
         {
@@ -101,20 +101,29 @@ public sealed class BullshipClient : IAsyncDisposable
                     await using var stream = await response.Content.ReadAsStreamAsync(_stop.Token).ConfigureAwait(false);
                     using var reader = new StreamReader(stream, Encoding.UTF8);
                     await ConsumeAsync(reader, _stop.Token).ConfigureAwait(false);
-                    attempt = 0;
                 }
             }
             catch (OperationCanceledException) when (_stop.IsCancellationRequested) { return; }
             catch (Exception ex) when (!_stop.IsCancellationRequested)
             {
-                if (_onError is not null) _onError(ex);
-                else Console.Error.WriteLine($"Bullship stream reconnecting: {ex.Message}");
+                Report(ex);
             }
 
-            var cap = Math.Min(_reconnectMax.TotalMilliseconds, 1000d * Math.Pow(2, Math.Min(attempt++, 16)));
+            var cap = Math.Min(_reconnectMax.TotalMilliseconds, 1000d * Math.Pow(2, Math.Min(_attempt++, 16)));
             await Task.Delay(TimeSpan.FromMilliseconds(Random.Shared.NextDouble() * cap), _stop.Token).ConfigureAwait(false);
         }
 
+    }
+
+    private void Report(Exception error)
+    {
+        if (_onError is null)
+        {
+            Console.Error.WriteLine($"Bullship stream reconnecting: {error.Message}");
+            return;
+        }
+        try { _onError(error); }
+        catch (Exception ex) { Console.Error.WriteLine($"Bullship onError callback failed: {ex.Message}"); }
     }
 
     private async Task ConsumeAsync(StreamReader reader, CancellationToken cancellationToken)
@@ -138,6 +147,7 @@ public sealed class BullshipClient : IAsyncDisposable
                     var next = doc.RootElement.EnumerateObject()
                         .ToDictionary(property => property.Name, property => property.Value.Clone());
                     Volatile.Write(ref _values, next);
+                    _attempt = 0;
                     _ready.TrySetResult(true);
                 }
                 eventName = "";

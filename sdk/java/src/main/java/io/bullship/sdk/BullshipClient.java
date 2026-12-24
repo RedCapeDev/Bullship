@@ -19,11 +19,14 @@ import java.time.Duration;
 import java.util.Base64;
 import java.util.Collections;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.logging.Level;
@@ -40,6 +43,7 @@ public final class BullshipClient implements AutoCloseable {
     private final String env;
     private final String contextHeader;
     private final long reconnectMillis;
+    private final long idleMillis;
     private final HttpClient http;
     private final AtomicBoolean closed = new AtomicBoolean();
     private final AtomicReference<Map<String, Object>> values =
@@ -53,12 +57,17 @@ public final class BullshipClient implements AutoCloseable {
         return thread;
     });
     private final Thread worker;
+    private int attempt;
 
     public BullshipClient(String url, String key, String env, Map<String, ?> context) {
         this(url, key, env, context, Duration.ofSeconds(30));
     }
 
     public BullshipClient(String url, String key, String env, Map<String, ?> context, Duration reconnectMax) {
+        this(url, key, env, context, reconnectMax, Duration.ofSeconds(50));
+    }
+
+    BullshipClient(String url, String key, String env, Map<String, ?> context, Duration reconnectMax, Duration idleTimeout) {
         try {
             URI parsedUri = URI.create(url);
             URL parsed = parsedUri.toURL();
@@ -78,6 +87,7 @@ public final class BullshipClient implements AutoCloseable {
         this.key = key;
         this.env = env;
         this.reconnectMillis = Math.max(10, reconnectMax.toMillis());
+        this.idleMillis = idleTimeout.toMillis();
         try {
             byte[] contextJson = JSON.writeValueAsBytes(context == null ? Collections.emptyMap() : context);
             if (contextJson.length > 8 << 10) {
@@ -127,17 +137,15 @@ public final class BullshipClient implements AutoCloseable {
     }
 
     private void run() {
-        int attempt = 0;
         String path = "/api/environments/" + URLEncoder.encode(env, StandardCharsets.UTF_8).replace("+", "%20") + "/stream";
         while (!closed.get()) {
             try {
                 HttpRequest request = HttpRequest.newBuilder(URI.create(url + path))
-                        .timeout(Duration.ofSeconds(55))
                         .header("Accept", "text/event-stream")
                         .header("Authorization", "Bearer " + key)
                         .header("Bullship-Context", contextHeader)
                         .GET().build();
-                HttpResponse<InputStream> response = http.send(request, HttpResponse.BodyHandlers.ofInputStream());
+                HttpResponse<InputStream> response = send(request);
                 if (response.statusCode() == 401 || response.statusCode() == 403) {
                     permanentError.set(new IOException("bullship: stream returned " + response.statusCode()));
                     ready.countDown();
@@ -165,6 +173,20 @@ public final class BullshipClient implements AutoCloseable {
         }
     }
 
+    private HttpResponse<InputStream> send(HttpRequest request) throws IOException, InterruptedException {
+        CompletableFuture<HttpResponse<InputStream>> pending =
+                http.sendAsync(request, HttpResponse.BodyHandlers.ofInputStream());
+        try {
+            return pending.get(idleMillis, TimeUnit.MILLISECONDS);
+        } catch (ExecutionException e) {
+            throw new IOException("bullship: request failed: " + e.getCause(), e.getCause());
+        } catch (TimeoutException e) {
+            throw new IOException("bullship: no response within " + idleMillis + " ms", e);
+        } finally {
+            pending.cancel(true);
+        }
+    }
+
     private void consume(InputStream body) throws IOException {
         String event = "";
         StringBuilder data = new StringBuilder();
@@ -175,7 +197,7 @@ public final class BullshipClient implements AutoCloseable {
                 ScheduledFuture<?> previous = idle.getAndSet(watchdog.schedule(() -> {
                     LOG.warning("Bullship stream idle; closing it to reconnect");
                     closeQuietly(body);
-                }, 50, TimeUnit.SECONDS));
+                }, idleMillis, TimeUnit.MILLISECONDS));
                 if (previous != null) previous.cancel(false);
             } catch (java.util.concurrent.RejectedExecutionException ignored) {
                 if (!closed.get()) throw ignored;
@@ -191,6 +213,7 @@ public final class BullshipClient implements AutoCloseable {
                     if ("flags".equals(event) && data.length() > 0) {
                         Map<String, Object> snapshot = JSON.readValue(data.toString(), new TypeReference<Map<String, Object>>() {});
                         values.set(Collections.unmodifiableMap(snapshot));
+                        attempt = 0;
                         ready.countDown();
                     }
                     event = "";

@@ -9,9 +9,12 @@ use Throwable;
 
 final class BullshipClient
 {
+    private const MAX_EVENT_BYTES = 16 << 20;
+
     private array $values = [];
     private bool $closed = false;
     private bool $received = false;
+    private int $attempt = 0;
 
     /**
      * @param array<string, mixed> $context
@@ -57,12 +60,10 @@ final class BullshipClient
 
     public function run(): void
     {
-        $attempt = 0;
         $path = '/api/environments/' . rawurlencode($this->env) . '/stream';
         while (!$this->closed) {
             try {
                 $this->consume($path);
-                $attempt = 0;
             } catch (RuntimeException $error) {
                 if (str_starts_with($error->getMessage(), 'bullship: permanent:')) {
                     throw $error;
@@ -75,7 +76,7 @@ final class BullshipClient
             if ($this->closed) {
                 return;
             }
-            $ceiling = min(max(0.01, $this->reconnectMax), 2 ** min($attempt++, 16));
+            $ceiling = min(max(0.01, $this->reconnectMax), 2 ** min($this->attempt++, 16));
             usleep((int) (lcg_value() * $ceiling * 1_000_000));
         }
     }
@@ -113,7 +114,9 @@ final class BullshipClient
             throw new RuntimeException('bullship: invalid HTTP response');
         }
         $status = (int) $match[1];
+        $chunked = false;
         while (($header = fgets($socket)) !== false && trim($header) !== '') {
+            $chunked = $chunked || preg_match('/^transfer-encoding:.*\bchunked\s*$/i', $header) === 1;
         }
         if ($status === 401 || $status === 403) {
             fclose($socket);
@@ -127,9 +130,10 @@ final class BullshipClient
         $event = '';
         $data = [];
         $size = 0;
-        while (!$this->closed && ($line = fgets($socket, (16 << 20) + 2)) !== false) {
+        $chunkLeft = $chunked ? 0 : null;
+        while (!$this->closed && ($line = self::readLine($socket, $chunkLeft)) !== false) {
             $size += strlen($line);
-            if ($size > (16 << 20)) {
+            if ($size > self::MAX_EVENT_BYTES) {
                 fclose($socket);
                 throw new RuntimeException('bullship: SSE event exceeds size limit');
             }
@@ -144,6 +148,7 @@ final class BullshipClient
                     $changed = !$this->received || $next !== $this->values;
                     $this->values = $next;
                     $this->received = true;
+                    $this->attempt = 0;
                     if ($changed && is_callable($this->onChange)) {
                         ($this->onChange)($next);
                     }
@@ -161,5 +166,42 @@ final class BullshipClient
             }
         }
         fclose($socket);
+    }
+
+    private static function readLine($socket, ?int &$chunkLeft): string|false
+    {
+        if ($chunkLeft === null) {
+            return fgets($socket, self::MAX_EVENT_BYTES + 2);
+        }
+        $line = '';
+        while (!str_ends_with($line, "\n") && strlen($line) <= self::MAX_EVENT_BYTES) {
+            if ($chunkLeft === 0) {
+                $chunkLeft = self::readChunkSize($socket);
+                if ($chunkLeft === 0) {
+                    return false;
+                }
+            }
+            $part = fgets($socket, min($chunkLeft, self::MAX_EVENT_BYTES + 1) + 1);
+            if ($part === false) {
+                return false;
+            }
+            $chunkLeft -= strlen($part);
+            $line .= $part;
+        }
+        return $line;
+    }
+
+    private static function readChunkSize($socket): int
+    {
+        do {
+            $header = fgets($socket, 1024);
+        } while ($header === "\r\n");
+        if ($header === false) {
+            return 0;
+        }
+        if (!preg_match('/^[0-9a-f]{1,8}\b/i', $header, $match)) {
+            throw new RuntimeException('bullship: invalid HTTP chunk');
+        }
+        return (int) hexdec($match[0]);
     }
 }
