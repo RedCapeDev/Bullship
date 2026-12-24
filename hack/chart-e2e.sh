@@ -128,7 +128,7 @@ kubectl -n "$NS" rollout status statefulset/bullship --timeout=120s
 helm test bullship -n "$NS"
 flag_is_there "the upgrade"
 
-# The restore drill, as docs/operations.md describes it.
+# The restore drill, as docs/operations/backup-restore.md describes it.
 KEY=$(api -X POST -d '{"name":"drill","type":"server","env":"production"}' "http://127.0.0.1:$PORT/api/api-keys" | sed -n 's/.*"token":"\([^"]*\)".*/\1/p')
 [ -n "$KEY" ] || { echo "no API key was made"; exit 1; }
 BACKUP="$pkg/backup.db"

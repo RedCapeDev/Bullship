@@ -1,0 +1,280 @@
+---
+title: Flags, environments, projects and segments
+description: How to create and target flags, manage environments, projects and segments, call their HTTP API and test a context.
+---
+# Flags, environments, projects and segments
+
+This page covers the objects that hold flag configuration and their HTTP API. [Flag evaluation](../reference/evaluation.md) covers how a value is chosen. [API conventions](../reference/api.md) cover authentication, errors and limits.
+
+## Flags and flag states
+
+A flag has two parts:
+
+| Part | Scope | Fields |
+|---|---|---|
+| Flag | All environments | `key`, `description`, `project` |
+| Flag state | One flag in one environment | `enabled`, `default`, `rules`, `version` |
+
+A flag value can be any JSON: boolean, string, number, array or object.
+
+A new flag is disabled with the default `false` in every environment. `version` counts the writes of a flag state and starts at 0 for a state that was never written.
+
+Keys of flags, environments, projects and segments match `^[a-z0-9._-]{1,64}$`.
+
+## Environments
+
+An environment holds its own state for every flag. A new database has the environment `production`. At least one environment always exists. A new environment starts with every flag disabled.
+
+Deleting an environment also deletes its flag states, ends its [release plans](release-templates.md), removes its stopped and draft [experiments](experiments.md) and revokes the API keys bound to it. Static keys are not revoked. Deleting an environment returns 409 when:
+
+- It is the last environment.
+- A project requires [change requests](change-requests.md) in it, or it has open change requests.
+- An experiment is running in it.
+
+## Projects
+
+A project groups flags. Every flag belongs to one project. The project `default` always exists and cannot be deleted. A project can be deleted only when it has no flags, no segments and no open change requests.
+
+A project has a `visibility` of `open` (default), `protected` or `private`. [Access control](access-control.md) explains what each level allows. A principal who is not a member does not see a private project or its flags.
+
+## Segments
+
+A segment is a named list of [conditions](../reference/evaluation.md#condition-operators) that rules share. A segment with an empty `project` is global, and rules in every project can use it. A segment with a `project` can be used only by flags of that project.
+
+A segment edit changes every rule that uses the segment, at once. The API refuses these changes with 409:
+
+- Deleting a segment that a rule uses.
+- Changing the conditions of a segment used by a flag in an environment that [requires change requests](change-requests.md#what-protection-blocks). Create a new segment and switch the rule to it.
+- Changing the conditions of a segment used by a flag that has a [running experiment](experiments.md#locks-on-a-running-experiment).
+- Changing the project of a segment while a flag outside the new project uses it.
+
+## Manage flags in the web UI
+
+| Page | Actions |
+|---|---|
+| Flags | Create and delete flags, toggle a flag per environment, edit `default` and rules, view the timeline, start a release |
+| Segments | Create and delete segments |
+| Projects | Manage projects |
+| Environments | Manage environments |
+| Playground | Evaluate a flag for a context |
+
+A toggle in the `production` environment asks for confirmation. When the environment requires approval, the Flags page offers to create a change request instead.
+
+In the rule editor, a new rule has the value `false`. When you add variants to it, set the rule value to `null`, or the save fails.
+
+## HTTP API
+
+| Method and path | Permission | Purpose |
+|---|---|---|
+| `GET /api/flags` | Signed in user or admin key | List flags with their state in every environment. Query `project` filters |
+| `PUT /api/flags/{key}` | `flag.create` or `flag.update` | Create or update a flag |
+| `DELETE /api/flags/{key}` | `flag.delete` | Delete a flag and its states |
+| `PUT /api/environments/{env}/flags/{key}` | `state.write` | Replace a flag state |
+| `GET /api/environments` | Signed in user or admin key | List environments |
+| `PUT /api/environments/{env}` | `env.manage` | Create or rename an environment |
+| `DELETE /api/environments/{env}` | `env.manage` | Delete an environment |
+| `GET /api/projects` | Signed in user or admin key | List the projects you can see |
+| `PUT /api/projects/{project}` | `project.manage` | Create or update a project |
+| `DELETE /api/projects/{project}` | `project.manage` | Delete an empty project |
+| `GET /api/segments` | Signed in user or admin key | List global segments and segments of visible projects |
+| `PUT /api/segments/{key}` | `segment.manage` | Create or replace a segment |
+| `DELETE /api/segments/{key}` | `segment.manage` | Delete an unused segment |
+| `GET /api/segments/{key}/usage` | Signed in user or admin key | List the rules that use a segment |
+| `POST /api/environments/{env}/evaluate/{key}` | Server, client or admin key | Evaluate one flag |
+| `POST /api/environments/{env}/evaluate` | Server, client or admin key | Evaluate all flags |
+
+A flag state has no single-item `GET`. Read it from `GET /api/flags`.
+
+Every `PUT` here replaces the object. An omitted field takes its default, except where the tables say otherwise. Unknown JSON fields are ignored.
+
+### Create or update a flag
+
+| Field | Type | Required | Default | Notes |
+|---|---|---|---|---|
+| `description` | string | No | empty | |
+| `project` | string | No | `default` | Must exist |
+
+Send `project` on every update. A `PUT` without it moves the flag to `default`. Moving a flag needs `flag.update` on the old project and `flag.create` on the new one.
+
+Returns 404 when the project does not exist. Returns 409 when a move is blocked by [change request protection](change-requests.md#what-protection-blocks) or a running experiment. Returns 400 when a rule of the flag uses a segment that the new project cannot use.
+
+```sh
+curl -X PUT "$BULLSHIP_URL/api/flags/new-checkout" \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"description":"New checkout page","project":"shop"}'
+```
+
+```json
+{"key":"new-checkout","description":"New checkout page","project":"shop"}
+```
+
+### List flags
+
+```sh
+curl "$BULLSHIP_URL/api/flags?project=shop" -H "Authorization: Bearer $TOKEN"
+```
+
+```json
+[
+  {
+    "key": "new-checkout",
+    "description": "New checkout page",
+    "project": "shop",
+    "environments": {
+      "production": {"enabled": false, "default": false, "rules": [], "version": 0}
+    }
+  }
+]
+```
+
+Returns 404 when the `project` query names a project that does not exist or that you cannot see.
+
+### Delete a flag
+
+```sh
+curl -X DELETE "$BULLSHIP_URL/api/flags/new-checkout" -H "Authorization: Bearer $TOKEN"
+```
+
+The response is `{"ok":true}`. Returns 404 for an unknown flag. Returns 409 when an experiment is running on the flag, or when the flag is enabled or has a default other than `false` in an environment that requires change requests. Deleting a flag ends its release plans, deletes its experiments and deletes its evaluation counts.
+
+### Replace a flag state
+
+| Field | Type | Required | Default | Notes |
+|---|---|---|---|---|
+| `enabled` | boolean | No | `false` | |
+| `default` | any JSON | No | `false` | |
+| `rules` | array | No | `[]` | See [rule fields](../reference/evaluation.md#rule-fields) |
+
+The server ignores a `version` in the body and does not compare it. The last write wins.
+
+Returns 400 for an empty or `null` body, an invalid rollout or variant list, or an unknown segment. Returns 404 for an unknown flag or environment. Returns 409 when the environment requires change requests, or when a running experiment locks the rules.
+
+```sh
+curl -X PUT "$BULLSHIP_URL/api/environments/production/flags/new-checkout" \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"enabled":true,"default":false,"rules":[{"conditions":[{"attr":"country","op":"eq","value":"PL"}],"segments":["beta-testers"],"value":true},{"conditions":[],"rollout":{"percent":25,"stickiness":"userId"},"value":true}]}'
+```
+
+```json
+{
+  "enabled": true,
+  "default": false,
+  "rules": [
+    {"conditions": [{"attr": "country", "op": "eq", "value": "PL"}], "segments": ["beta-testers"], "value": true},
+    {"conditions": [], "value": true, "rollout": {"percent": 25, "stickiness": "userId"}}
+  ],
+  "version": 1
+}
+```
+
+### Manage environments
+
+| Field | Type | Required | Default |
+|---|---|---|---|
+| `name` | string | No | the key |
+
+```sh
+curl -X PUT "$BULLSHIP_URL/api/environments/staging" \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"name":"Staging"}'
+```
+
+```json
+{"key":"staging","name":"Staging"}
+```
+
+`DELETE /api/environments/{env}` returns `{"ok":true}`, 404 for an unknown environment, and 409 in the cases listed under [environments](#environments).
+
+### Manage projects
+
+| Field | Type | Required | Default |
+|---|---|---|---|
+| `name` | string | No | the key |
+| `description` | string | No | empty |
+| `visibility` | `open`, `protected` or `private` | No | the current value, or `open` for a new project |
+
+```sh
+curl -X PUT "$BULLSHIP_URL/api/projects/shop" \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"name":"Shop","description":"Web shop","visibility":"open"}'
+```
+
+```json
+{"key":"shop","name":"Shop","description":"Web shop","visibility":"open"}
+```
+
+`DELETE /api/projects/{project}` returns `{"ok":true}`, 404 for an unknown project, and 409 for `default`, a project with flags or segments, or one with open change requests. Deleting a project also deletes its closed change requests and its release plans. Audit events stay.
+
+### Manage segments
+
+| Field | Type | Required | Default | Notes |
+|---|---|---|---|---|
+| `name` | string | No | empty | |
+| `description` | string | No | empty | |
+| `project` | string | No | empty (global) | Must exist |
+| `conditions` | array | Yes | | At least one. Each needs a non-empty `attr` and a known `op` |
+
+Returns 400 for missing or invalid conditions or an unknown project, and 409 in the cases listed under [segments](#segments).
+
+```sh
+curl -X PUT "$BULLSHIP_URL/api/segments/beta-testers" \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"name":"Beta testers","project":"shop","conditions":[{"attr":"plan","op":"in","value":["beta","internal"]}]}'
+```
+
+```json
+{"key":"beta-testers","name":"Beta testers","description":"","project":"shop","conditions":[{"attr":"plan","op":"in","value":["beta","internal"]}]}
+```
+
+The usage endpoint lists each rule that uses a segment. `rule` is the zero-based rule position.
+
+```sh
+curl "$BULLSHIP_URL/api/segments/beta-testers/usage" -H "Authorization: Bearer $TOKEN"
+```
+
+```json
+[{"flag":"new-checkout","env":"production","rule":0}]
+```
+
+`DELETE /api/segments/{key}` returns `{"ok":true}`, 404 for an unknown segment and 409 when a rule uses it.
+
+## Evaluate flags
+
+The request body of an evaluate call is the context object itself. An empty body is an empty context. These endpoints accept a server or client key bound to the environment in the path, or an admin key. A key limited to some projects sees only their flags. A user session gets 403.
+
+Evaluate one flag:
+
+```sh
+curl -X POST "$BULLSHIP_URL/api/environments/production/evaluate/new-checkout" \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"userId":"user-42","country":"PL","plan":"beta"}'
+```
+
+```json
+{"key":"new-checkout","value":true,"reason":"rule:0"}
+```
+
+Returns 404 for an unknown environment or flag. [Reason strings](../reference/evaluation.md#reason-strings) are listed in the evaluation reference.
+
+Evaluate all flags. The response maps each flag key to its value and has no reasons:
+
+```sh
+curl -X POST "$BULLSHIP_URL/api/environments/production/evaluate" \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"userId":"user-42"}'
+```
+
+```json
+{"new-checkout":false}
+```
+
+## Test a context in the playground
+
+The Playground page takes an environment, a flag and a context as JSON, and shows the value and the reason. It calls the evaluate endpoint, so it works when you sign in to the UI with an admin token. With an email and password session the request returns 403.

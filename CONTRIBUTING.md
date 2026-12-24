@@ -29,20 +29,13 @@ git rebase --signoff main
 | Path | What is in it |
 |---|---|
 | `cmd/bullship/` | The command: `main()` and the operator subcommands. |
-| `internal/config/` | The `BULLSHIP_*` settings. |
-| `internal/database/` | The SQLite file: lock, migrations, backup and restore. |
-| `internal/store/` | The flag data in memory, and the broker that wakes the streams. |
-| `internal/auth/` | The admin token and the API keys. |
-| `internal/server/` | The HTTP routes, streams, probes and metrics. |
+| `internal/` | The server packages, listed in [Architecture](docs/architecture/index.md#packages-of-the-go-server). |
 | `eval/` | The evaluation engine. The server and the Go SDK use it. |
-| `sdk/go/`, `sdk/js/` | The SDKs. |
+| `sdk/` | The SDKs. |
 | `web/` | The admin UI (Svelte). `web/embed.go` puts the built UI into the binary. |
 | `charts/bullship/` | The Helm chart. |
+| `docs/` | The documentation. Start at [docs/index.md](docs/index.md). |
 | `hack/` | Scripts for CI. |
-
-The packages in `internal/` import in one direction: `server` uses `auth`,
-`store`, `database` and `config`; `auth` uses `store` and `config`; the others
-use none of them.
 
 ## Build and test
 
