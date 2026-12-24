@@ -37,7 +37,7 @@ The SDKs keep the flags in memory only. A process that starts while the server i
 | SDK | 401 or 403 | Longest reconnect wait | Honours `Retry-After` | Replaces a silent stream after | Reports errors through |
 |---|---|---|---|---|---|
 | Go | retries forever | 30 s, configurable | no | 50 s | `OnError` |
-| TypeScript | stops, `ready()` rejects | 30 s, configurable | yes, capped at the longest wait | 50 s, configurable | nothing; only `ready()` |
+| TypeScript | stops, `ready()` rejects | 30 s, configurable | yes, capped at the longest wait | 50 s, configurable | nothing; only `ready()`. `onError` covers experiment events |
 | Python | stops, `ready()` raises | 30 s, configurable | no | 50 s, configurable | `on_error` |
 | Java | stops, `ready()` throws | 30 s, configurable | no | 50 s | `java.util.logging` |
 | .NET | stops, `ReadyAsync` throws | 30 s, configurable | no | 50 s, configurable | `onError`, else stderr |

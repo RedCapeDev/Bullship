@@ -73,9 +73,10 @@ func main() {
 | `Env` | `string` | required | environment key |
 | `HTTPClient` | `*http.Client` | a client that follows at most 10 redirects, same scheme and host only | the SDK copies it and adds the identity headers. Your redirect policy replaces the default one. A `Timeout` on it also cuts the stream |
 | `PollInterval` | `time.Duration` | 30 s (also for values of 0 or less) | longest wait between two attempts to reach the server |
-| `OnError` | `func(error)` | nil | called for connection, status, decoding and metric errors. Two goroutines call it, so it must be safe for concurrent use |
+| `OnError` | `func(error)` | nil | called for connection, status, decoding, metric and experiment event errors. Several goroutines call it, so it must be safe for concurrent use |
 | `App` | `string` | empty | sent as `X-Bullship-App`; names your application in [insights](../guides/insights.md) |
 | `MetricsInterval` | `time.Duration` | 1 minute (when 0) | how often the SDK reports evaluation counts; a negative value turns counting off |
+| `DisableExperiments` | `bool` | `false` | turns off [experiment events](#go-sdk-and-experiments) |
 
 ## Go SDK functions and methods
 
@@ -85,7 +86,8 @@ func main() {
 | `(*Client) Ready() <-chan struct{}` | closed after the first config |
 | `(*Client) Value(key string, ctx map[string]any) (json.RawMessage, string, bool)` | value, reason, found |
 | `(*Client) Bool(key string, ctx map[string]any, def bool) bool` | the value when it is a JSON boolean, else `def` |
-| `(*Client) Close() error` | stops the goroutines, sends the pending counts with a 5 s limit, always returns nil. Safe to call more than once |
+| `(*Client) Track(metric string, ctx map[string]any, value float64)` | records a value for the unit in `ctx`, see [experiments](#go-sdk-and-experiments). It does not block and returns nothing |
+| `(*Client) Close() error` | stops the goroutines, sends the pending counts and experiment events with a 5 s limit, always returns nil. Safe to call more than once |
 
 `Value` returns these results:
 
@@ -116,4 +118,17 @@ The Go SDK counts each found evaluation by flag and reason and posts the counts 
 
 ## Go SDK and experiments
 
-The Go SDK does not send experiment events. Post exposures and values yourself as the [protocol](protocol.md#report-experiment-events) describes. The reason `rule:N:variant:M` from `Value` gives the variant index M.
+While an [experiment](../guides/experiments.md) runs on a flag, `Bool` and `Value` record an exposure when the experiment rule serves the context. Call `Track` when the user does something that a metric measures:
+
+```go
+client.Track("purchase", map[string]any{"userId": "42"}, 129.0)
+```
+
+`Track` records the value in every running experiment that has the metric. The context must hold the unit attribute of the experiment, for example `userId`. For a `conversion` metric the number is ignored.
+
+- The SDK sends events every 10 s, when 500 events wait, and on `Close`.
+- At most 10,000 events wait. The SDK drops further events and reports the number to `OnError`, at most once a minute.
+- The SDK remembers the last 10,000 exposed units and sends each exposure once.
+- A failed batch is sent again with the same id for up to 30 minutes. A 4xx answer other than 408 and 429 drops the batch.
+- Units longer than 128 bytes, and values that are not a number or above 1e12 in absolute value, are ignored without an error.
+- The key must be a server key.

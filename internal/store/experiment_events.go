@@ -99,6 +99,7 @@ type ingest struct {
 	mismatch map[int64]int64
 	room     map[int64]int64
 	pending  int64
+	stmts    map[string]*sql.Stmt
 }
 
 func (s *Store) IngestExperimentEvents(ctx context.Context, env string, projects []string, b ExperimentBatch) error {
@@ -114,7 +115,7 @@ func (s *Store) IngestExperimentEvents(ctx context.Context, env string, projects
 		if n, err := result.RowsAffected(); err != nil || n == 0 {
 			return err
 		}
-		in := &ingest{ctx: ctx, tx: tx, now: now, totals: map[totalKey]*ExperimentTotal{}, mismatch: map[int64]int64{}, room: map[int64]int64{}, pending: -1}
+		in := &ingest{ctx: ctx, tx: tx, now: now, totals: map[totalKey]*ExperimentTotal{}, mismatch: map[int64]int64{}, room: map[int64]int64{}, pending: -1, stmts: map[string]*sql.Stmt{}}
 		find := func(key string) *Experiment {
 			e, ok := s.experiments[key]
 			if !ok || e.State != ExperimentRunning || e.Env != env {
@@ -149,6 +150,33 @@ func (s *Store) IngestExperimentEvents(ctx context.Context, env string, projects
 	})
 }
 
+func (in *ingest) stmt(query string) (*sql.Stmt, error) {
+	if st, ok := in.stmts[query]; ok {
+		return st, nil
+	}
+	st, err := in.tx.PrepareContext(in.ctx, query)
+	if err == nil {
+		in.stmts[query] = st
+	}
+	return st, err
+}
+
+func (in *ingest) exec(query string, args ...any) (sql.Result, error) {
+	st, err := in.stmt(query)
+	if err != nil {
+		return nil, err
+	}
+	return st.ExecContext(in.ctx, args...)
+}
+
+func (in *ingest) scan(query string, dest []any, args ...any) error {
+	st, err := in.stmt(query)
+	if err != nil {
+		return err
+	}
+	return st.QueryRowContext(in.ctx, args...).Scan(dest...)
+}
+
 func (in *ingest) clamp(at int64) int64 {
 	return min(max(at, in.now-experimentEventWindow.Milliseconds()), in.now)
 }
@@ -170,7 +198,7 @@ func (in *ingest) expose(e *Experiment, x ExposureEvent) error {
 		return nil
 	}
 	unit, at := e.unitID(x.Unit), in.clamp(x.At)
-	result, err := in.tx.ExecContext(in.ctx, `UPDATE experiment_units SET exposed_at=min(exposed_at,?) WHERE experiment=? AND unit=?`, at, e.id, unit)
+	result, err := in.exec(`UPDATE experiment_units SET exposed_at=min(exposed_at,?) WHERE experiment=? AND unit=?`, at, e.id, unit)
 	if err != nil {
 		return err
 	}
@@ -179,8 +207,8 @@ func (in *ingest) expose(e *Experiment, x ExposureEvent) error {
 	}
 	room, known := in.room[e.id]
 	if !known {
-		if err := in.tx.QueryRowContext(in.ctx, `SELECT ? - coalesce(sum(units),0) FROM experiment_totals WHERE experiment=? AND metric=?`,
-			maxExperimentUnits, e.id, ExposureMetric).Scan(&room); err != nil {
+		if err := in.scan(`SELECT ? - coalesce(sum(units),0) FROM experiment_totals WHERE experiment=? AND metric=?`,
+			[]any{&room}, maxExperimentUnits, e.id, ExposureMetric); err != nil {
 			return err
 		}
 	}
@@ -189,7 +217,7 @@ func (in *ingest) expose(e *Experiment, x ExposureEvent) error {
 		return nil
 	}
 	in.room[e.id]--
-	if _, err := in.tx.ExecContext(in.ctx, `INSERT INTO experiment_units(experiment,unit,variant,exposed_at) VALUES(?,?,?,?)`, e.id, unit, variant, at); err != nil {
+	if _, err := in.exec(`INSERT INTO experiment_units(experiment,unit,variant,exposed_at) VALUES(?,?,?,?)`, e.id, unit, variant, at); err != nil {
 		return err
 	}
 	in.total(e, ExposureMetric, variant).Units++
@@ -203,7 +231,14 @@ type pendingValue struct {
 }
 
 func (in *ingest) claimPending(e *Experiment, unit int64) error {
-	rows, err := in.tx.QueryContext(in.ctx, `SELECT metric,value,at FROM experiment_pending WHERE experiment=? AND unit=? ORDER BY id`, e.id, unit)
+	if err := in.countPending(); err != nil || in.pending == 0 {
+		return err
+	}
+	st, err := in.stmt(`SELECT metric,value,at FROM experiment_pending WHERE experiment=? AND unit=? ORDER BY id`)
+	if err != nil {
+		return err
+	}
+	rows, err := st.QueryContext(in.ctx, e.id, unit)
 	if err != nil {
 		return err
 	}
@@ -222,7 +257,7 @@ func (in *ingest) claimPending(e *Experiment, unit int64) error {
 	if err := rows.Close(); err != nil || len(waiting) == 0 {
 		return err
 	}
-	if _, err := in.tx.ExecContext(in.ctx, `DELETE FROM experiment_pending WHERE experiment=? AND unit=?`, e.id, unit); err != nil {
+	if _, err := in.exec(`DELETE FROM experiment_pending WHERE experiment=? AND unit=?`, e.id, unit); err != nil {
 		return err
 	}
 	for _, p := range waiting {
@@ -236,7 +271,7 @@ func (in *ingest) claimPending(e *Experiment, unit int64) error {
 func (in *ingest) value(e *Experiment, metric int, unit int64, value float64, at int64) error {
 	var variant int
 	var exposed int64
-	err := in.tx.QueryRowContext(in.ctx, `SELECT variant,exposed_at FROM experiment_units WHERE experiment=? AND unit=?`, e.id, unit).Scan(&variant, &exposed)
+	err := in.scan(`SELECT variant,exposed_at FROM experiment_units WHERE experiment=? AND unit=?`, []any{&variant, &exposed}, e.id, unit)
 	if errors.Is(err, sql.ErrNoRows) {
 		return in.wait(e, metric, unit, value, at)
 	}
@@ -244,7 +279,7 @@ func (in *ingest) value(e *Experiment, metric int, unit int64, value float64, at
 		return err
 	}
 	var before float64
-	err = in.tx.QueryRowContext(in.ctx, `SELECT sum FROM experiment_values WHERE experiment=? AND metric=? AND unit=?`, e.id, metric, unit).Scan(&before)
+	err = in.scan(`SELECT sum FROM experiment_values WHERE experiment=? AND metric=? AND unit=?`, []any{&before}, e.id, metric, unit)
 	first := errors.Is(err, sql.ErrNoRows)
 	if err != nil && !first {
 		return err
@@ -256,7 +291,7 @@ func (in *ingest) value(e *Experiment, metric int, unit int64, value float64, at
 		}
 		after = 1
 	}
-	if _, err := in.tx.ExecContext(in.ctx, `INSERT INTO experiment_values(experiment,metric,unit,n,sum) VALUES(?,?,?,1,?)
+	if _, err := in.exec(`INSERT INTO experiment_values(experiment,metric,unit,n,sum) VALUES(?,?,?,1,?)
 		ON CONFLICT(experiment,metric,unit) DO UPDATE SET n=n+1, sum=excluded.sum`, e.id, metric, unit, after); err != nil {
 		return err
 	}
@@ -269,24 +304,29 @@ func (in *ingest) value(e *Experiment, metric int, unit int64, value float64, at
 	return nil
 }
 
+func (in *ingest) countPending() error {
+	if in.pending >= 0 {
+		return nil
+	}
+	return in.scan(`SELECT coalesce(max(id)-min(id)+1,0) FROM experiment_pending`, []any{&in.pending})
+}
+
 func (in *ingest) wait(e *Experiment, metric int, unit int64, value float64, at int64) error {
-	if in.pending < 0 {
-		if err := in.tx.QueryRowContext(in.ctx, `SELECT coalesce(max(id)-min(id)+1,0) FROM experiment_pending`).Scan(&in.pending); err != nil {
-			return err
-		}
+	if err := in.countPending(); err != nil {
+		return err
 	}
 	if in.pending >= maxExperimentPending {
 		return nil
 	}
 	in.pending++
-	_, err := in.tx.ExecContext(in.ctx, `INSERT INTO experiment_pending(experiment,metric,unit,value,at,received_at) VALUES(?,?,?,?,?,?)`,
+	_, err := in.exec(`INSERT INTO experiment_pending(experiment,metric,unit,value,at,received_at) VALUES(?,?,?,?,?,?)`,
 		e.id, metric, unit, value, at, in.now)
 	return err
 }
 
 func (in *ingest) finish() error {
 	for key, t := range in.totals {
-		if _, err := in.tx.ExecContext(in.ctx, `INSERT INTO experiment_totals(experiment,metric,variant,units,converted,sum,sum_sq) VALUES(?,?,?,?,?,?,?)
+		if _, err := in.exec(`INSERT INTO experiment_totals(experiment,metric,variant,units,converted,sum,sum_sq) VALUES(?,?,?,?,?,?,?)
 			ON CONFLICT(experiment,metric,variant) DO UPDATE SET units=units+excluded.units, converted=converted+excluded.converted,
 				sum=sum+excluded.sum, sum_sq=sum_sq+excluded.sum_sq`,
 			key.experiment, key.metric, key.variant, t.Units, t.Converted, t.Sum, t.SumSq); err != nil {
@@ -294,7 +334,7 @@ func (in *ingest) finish() error {
 		}
 	}
 	for id, n := range in.mismatch {
-		if _, err := in.tx.ExecContext(in.ctx, `UPDATE experiments SET mismatched=mismatched+? WHERE id=?`, n, id); err != nil {
+		if _, err := in.exec(`UPDATE experiments SET mismatched=mismatched+? WHERE id=?`, n, id); err != nil {
 			return err
 		}
 	}

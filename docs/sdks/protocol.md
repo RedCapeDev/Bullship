@@ -123,6 +123,7 @@ A Bullship stream is a `text/event-stream` response to a `GET` request. It stays
 | Stream | Event name | `data` |
 |---|---|---|
 | `.../stream` | `flags` | the same object as the response of evaluate all |
+| `.../stream` with `Bullship-Experiments: 1` and a server key | `experiments`, before each `flags` event | [experiment assignments](#experiment-assignments-on-the-flag-stream) |
 | `.../config/stream` | `config` | the same object as the config response |
 
 ```text
@@ -133,6 +134,7 @@ data: {"new-checkout":true}
 
 ```
 
+- A client ignores event names it does not know.
 - The server sends one event when the stream opens, then one after each change.
 - Each event holds the full state. There are no partial updates, event IDs or `Last-Event-ID` resume.
 - `data` is one line. A blank line ends the event.
@@ -140,6 +142,21 @@ data: {"new-checkout":true}
 - The server sends the comment `: ping` every 25 seconds. Treat any received line as a sign of life.
 - The server drops a client that does not accept a write within 10 seconds.
 - The server ends streams when an API key is revoked (all streams), when the environment of the stream is deleted, and on shutdown. Reconnect.
+
+### Experiment assignments on the flag stream
+
+A server-side client sends the request header `Bullship-Experiments: 1` on `GET .../stream` to learn which running experiments cover its context. The server ignores the header unless the key is a server key. Each snapshot then starts with an `experiments` event that maps flag keys to assignments:
+
+```text
+event: experiments
+data: {"checkout-button":{"experiment":"checkout-button","unit":"42","variant":1,"metrics":["purchase"]}}
+
+event: flags
+data: {"checkout-button":"green"}
+
+```
+
+The object is empty when no running experiment covers the context. `variant` is the zero-based variant index. Use the assignment to [report experiment events](#report-experiment-events) when the application reads the flag.
 
 A response over HTTP/1.1 uses chunked transfer encoding. The client's HTTP layer must decode it.
 
@@ -196,7 +213,7 @@ The response is 204 with no body. The server ignores buckets for flags that the 
 
 ## Report experiment events
 
-`POST /api/experiment-events` records exposures and metric values for [experiments](../guides/experiments.md). Only a server key is accepted. No Bullship SDK sends these events, so your application or client posts them.
+`POST /api/experiment-events` records exposures and metric values for [experiments](../guides/experiments.md). Only a server key is accepted. The Go SDK and the TypeScript SDK with `experiments: true` send these events. Other clients post them.
 
 ```bash
 curl -X POST "$BULLSHIP_URL/api/experiment-events" \
@@ -225,7 +242,7 @@ The response is 204 with no body. An invalid field returns 400 and the server re
 - The server moves an `at` older than 1 hour, or in the future, into that window.
 - A value of a unit with no exposure waits up to about 10 minutes for the exposure. The server ignores a value dated before the exposure.
 
-With remote evaluation, the `reason` of the evaluate-one response (`rule:N:variant:M`) gives the variant index. With local evaluation, `flags.*.experiment` names the rule and the unit attribute.
+With remote evaluation, the [assignments on the flag stream](#experiment-assignments-on-the-flag-stream) or the `reason` of the evaluate-one response (`rule:N:variant:M`) give the variant index. With local evaluation, `flags.*.experiment` names the rule and the unit attribute.
 
 ## Browser access (CORS)
 

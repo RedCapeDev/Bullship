@@ -6,14 +6,14 @@ description: How to run an A/B test on a flag rule, send exposure and value even
 
 An experiment measures the [variants](../reference/evaluation.md#variants) of one rule of one flag in one environment. Your application reports which units saw which variant and what they did. Bullship compares each variant with a control variant.
 
-Experiments are managed through the HTTP API. The web UI has no experiments page. No SDK in this repository sends experiment events, so your application sends them itself.
+Experiments are managed through the HTTP API. The web UI has no experiments page. The [Go SDK](../sdks/go.md#go-sdk-and-experiments) and, on a server, the [TypeScript SDK](../sdks/typescript.md#typescript-sdk-and-experiments) send experiment events. With another SDK, the results count nothing until your application sends the events itself.
 
 ## Set up and run an experiment
 
 1. Give the flag a rule with 2 to 10 variants that have a weight above 0.
 2. Create the experiment with `PUT /api/experiments/{key}`. It is a `draft`.
 3. Start it.
-4. Send [events](#send-experiment-events) from your application.
+4. Read the flag and record values with `Track` or `track` of the Go or TypeScript SDK, or send [events](#send-experiment-events) yourself.
 5. Read the [results](#results).
 6. Stop it.
 7. Ship a variant, or edit the flag yourself.
@@ -57,12 +57,13 @@ These stay possible: disabling the flag, changing its `default`, raising the rol
 
 ## Find the variant of a unit
 
-An exposure event carries the variant position that your application served. Get it in one of two ways:
+The Go and TypeScript SDKs find the variant themselves. Without them, an exposure event carries the variant position that your application served. Get it in one of these ways:
 
+- Open the flag stream with `Bullship-Experiments: 1` and a server key. The [`experiments` event](../sdks/protocol.md#experiment-assignments-on-the-flag-stream) holds the experiment, unit and variant.
 - Call the [single flag evaluate endpoint](flags.md#evaluate-flags). The reason `rule:0:variant:1` means rule 0, variant 1. Report an exposure only when the rule number equals the experiment `rule`.
 - In Go, fetch `GET /api/environments/{env}/config` with a server key, decode it into `eval.Config` and call `EvaluateAssigned`. It returns the experiment key, the unit string and the variant when the context falls into a running experiment.
 
-Evaluating all flags and the SSE stream return values without reasons.
+Evaluating all flags returns values without reasons.
 
 The `unit` is the value of the unit attribute as a string, formatted as in [bucketing](../reference/evaluation.md#missing-stickiness-attribute). For example the number `42` becomes `"42"`.
 
