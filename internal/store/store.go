@@ -651,7 +651,15 @@ func (s *Store) DeleteEnv(ctx context.Context, key string) error {
 	if len(s.envs) == 1 {
 		return fmt.Errorf("%w: cannot delete the last environment", ErrConflict)
 	}
+	for id, setting := range s.crSettings {
+		if id[1] == key && setting.Enabled {
+			return fmt.Errorf("%w: environment %s still requires change requests in at least one project; turn that off first", ErrConflict, key)
+		}
+	}
 	err := s.tx(ctx, func(tx *sql.Tx) error {
+		if err := noOpenChangeRequests(ctx, tx, "env=?", key); err != nil {
+			return err
+		}
 		var before Env
 		if err := tx.QueryRowContext(ctx, `SELECT key,name FROM environments WHERE key=?`, key).
 			Scan(&before.Key, &before.Name); err != nil {

@@ -633,6 +633,16 @@ func (s *Store) runCR(ctx context.Context, tx *sql.Tx, ref string) error {
 	return err
 }
 
+func noOpenChangeRequests(ctx context.Context, tx *sql.Tx, where, key string) error {
+	var open int
+	err := tx.QueryRowContext(ctx, `SELECT count(*) FROM change_requests
+		WHERE state IN ('draft','in_review','approved','scheduled') AND `+where, key).Scan(&open)
+	if err == nil && open > 0 {
+		return fmt.Errorf("%w: %d open change requests; cancel or finish them first", ErrConflict, open)
+	}
+	return err
+}
+
 func (s *Store) InitCR(scheduler CRScheduler, now func() time.Time) {
 	s.sched = scheduler
 	if now != nil {

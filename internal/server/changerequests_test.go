@@ -133,6 +133,10 @@ func TestDeleteEnvDropsSettings(t *testing.T) {
 	a, srv := newTestApp(t)
 	put(t, srv, "/api/environments/qa", `{"name":"QA"}`)
 	protect(t, srv, "default", "qa", 1)
+	if code, _ := do(t, srv, http.MethodDelete, "/api/environments/qa", ""); code != http.StatusConflict {
+		t.Fatalf("delete protected env: %d, want 409", code)
+	}
+	unprotect(t, srv, "default", "qa")
 	if code, _ := do(t, srv, http.MethodDelete, "/api/environments/qa", ""); code/100 != 2 {
 		t.Fatalf("delete env: %d", code)
 	}
@@ -955,4 +959,34 @@ func TestRecreateCannotBypassProtection(t *testing.T) {
 		t.Fatalf("delete free flag: %d", code)
 	}
 	put(t, srv, "/api/flags/free", `{"description":"x","project":"default"}`)
+}
+
+func TestDeleteProjectWithChangeRequests(t *testing.T) {
+	_, srv := newTestApp(t)
+	put(t, srv, "/api/projects/p", `{"name":"P"}`)
+	put(t, srv, "/api/flags/pf", `{"description":"x","project":"p"}`)
+	protect(t, srv, "p", "production", 1)
+	cr := createCR(t, srv, "", strings.Replace(crBody("pf"), `"project":"default"`, `"project":"p"`, 1))
+	do(t, srv, http.MethodDelete, "/api/flags/pf", "")
+	if code, body := do(t, srv, http.MethodDelete, "/api/projects/p", ""); code != http.StatusConflict {
+		t.Fatalf("delete with an open request: %d %s, want 409", code, body)
+	}
+	unprotect(t, srv, "p", "production")
+	put(t, srv, "/api/environments/qa", `{"name":"QA"}`)
+	if code, body := do(t, srv, http.MethodDelete, "/api/environments/production", ""); code != http.StatusConflict {
+		t.Fatalf("delete env with an open request: %d %s, want 409", code, body)
+	}
+	crAct(t, srv, "", cr.ID, "cancel", "")
+	if code, body := do(t, srv, http.MethodDelete, "/api/projects/p", ""); code/100 != 2 {
+		t.Fatalf("delete: %d %s", code, body)
+	}
+	put(t, srv, "/api/projects/p", `{"name":"P again"}`)
+	if code, _ := do(t, srv, http.MethodGet, "/api/change-requests/"+itoa(cr.ID), ""); code != http.StatusNotFound {
+		t.Fatalf("old request in the new project: %d, want 404", code)
+	}
+}
+
+func unprotect(t *testing.T, srv *httptest.Server, project, env string) {
+	t.Helper()
+	put(t, srv, "/api/projects/"+project+"/environments/"+env+"/change-requests", `{"enabled":false,"required_approvals":1}`)
 }

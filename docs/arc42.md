@@ -204,7 +204,7 @@ Definitions (`PUT /api/flags/{key}`) and environments (`PUT /api/environments/{e
 4. Scheduled applies are durable `cr.apply` jobs on the shared scheduler; overdue jobs run when the scheduler starts. The scheduler uses its supplied transaction and runs registered after-commit callbacks only after a successful commit.
 5. Every transition records an audit event. `OnChangeRequest` hooks run within the transaction for applied, rejected, cancelled, conflict and failed outcomes.
 
-6. Protection also covers the indirect ways to change a protected state: a flag cannot leave a project that requires change requests anywhere, a flag with a state cannot move into one, and the conditions of a segment used there cannot change (all 409). A key deleted from such a project cannot be created in another one (`deleted_flags` remembers its project), and deleting a flag that is enabled or has a default other than `false` there needs a request. A request stores a hash of the conditions of every segment it uses; if one changes, approve and schedule answer 409 and apply ends in `conflict`. Raising `required_approvals` applies to requests that are already approved. Deleting a protected environment stays possible with `env.manage`.
+6. Protection also covers the indirect ways to change a protected state: a flag cannot leave a project that requires change requests anywhere, a flag with a state cannot move into one, and the conditions of a segment used there cannot change (all 409). A key deleted from such a project cannot be created in another one (`deleted_flags` remembers its project), and deleting a flag that is enabled or has a default other than `false` there needs a request. A request stores a hash of the conditions of every segment it uses; if one changes, approve and schedule answer 409 and apply ends in `conflict`. Raising `required_approvals` applies to requests that are already approved. An environment with an active policy, or an environment or project with open requests, cannot be deleted (409). Deleting a project deletes its closed requests; the audit events stay.
 
 ---
 
@@ -333,6 +333,7 @@ Targets marked TBD need load testing once SDKs exist.
 | Hand-written YAML export | Debt | The YAML export is a hand-written emitter for one fixed shape (`internal/server/pipelines.go`). Use a YAML library if the shape grows |
 | Step log in SQLite | Debt | The step log is a TEXT column capped at 1 MiB, counted in characters. The tail is kept. Move logs to files or object storage if they grow |
 | Run stream reloads whole run | Debt | The run stream reloads the whole run from SQLite on each change. This is fine for admin use. Add per-step deltas if many viewers watch one run |
+| Audit across projects | Debt | `audit.read` is global: its holder also sees the events of private projects, in the list and in the export. Give it only to people who may see everything |
 | Shared stream cap | Debt | Run streams share the `BULLSHIP_MAX_STREAMS` cap with SDK streams |
 
 ---

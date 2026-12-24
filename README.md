@@ -115,8 +115,8 @@ granted to users, groups, or service accounts. OIDC group membership is synced
 at login from the configured groups claim.
 
 Audit retention is configured through `PUT /api/settings/audit_retention_days`:
-the default is 365 days, and `0` keeps audit and login events indefinitely. The first start
-after an upgrade from 0.1.0 already removes older events, so back up the
+the default is 365 days, and `0` keeps audit and login events indefinitely. The first
+start after an upgrade from 0.1.0 already removes older events, so back up the
 database first if you need them.
 Audit events can be filtered at `GET /api/events` and exported as NDJSON from
 `GET /api/events/export`.
