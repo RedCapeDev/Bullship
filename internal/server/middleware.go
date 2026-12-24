@@ -143,7 +143,7 @@ func corsMiddleware(origins []string, next http.Handler) http.Handler {
 		w.Header().Add("Vary", "Origin")
 		w.Header().Set("Access-Control-Expose-Headers", "Retry-After") // a full server tells the SDK when to come back
 		if r.Method == "OPTIONS" {
-			w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, Bullship-Context")
+			w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, Bullship-Context, X-Bullship-App, X-Bullship-Instance")
 			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
 			w.Header().Set("Access-Control-Max-Age", "600")
 			w.WriteHeader(http.StatusNoContent)

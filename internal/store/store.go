@@ -498,8 +498,8 @@ func (s *Store) PutFlag(ctx context.Context, d FlagDef) error {
 		} else if err := s.checkRecreate(ctx, tx, d); err != nil {
 			return err
 		}
-		_, err := tx.ExecContext(ctx, `INSERT INTO flags(key,description,project) VALUES(?,?,?)
-			ON CONFLICT(key) DO UPDATE SET description=excluded.description, project=excluded.project`, d.Key, d.Description, d.Project)
+		_, err := tx.ExecContext(ctx, `INSERT INTO flags(key,description,project,created_at) VALUES(?,?,?,?)
+			ON CONFLICT(key) DO UPDATE SET description=excluded.description, project=excluded.project`, d.Key, d.Description, d.Project, s.crNow().Unix())
 		if err != nil {
 			return err
 		}
@@ -557,6 +557,12 @@ func (s *Store) DeleteFlag(ctx context.Context, key string) error {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM flag_env WHERE flag_key=?`, key); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM eval_counts WHERE flag=?`, key); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM eval_counts_daily WHERE flag=?`, key); err != nil {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM flags WHERE key=?`, key); err != nil {
@@ -673,6 +679,12 @@ func (s *Store) DeleteEnv(ctx context.Context, key string) error {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM flag_env WHERE env_key=?`, key); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM eval_counts WHERE env=?`, key); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM eval_counts_daily WHERE env=?`, key); err != nil {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM cr_settings WHERE env=?`, key); err != nil {

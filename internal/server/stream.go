@@ -77,6 +77,7 @@ func serveSSE(w http.ResponseWriter, r *http.Request, st *store.Store, heartbeat
 			}
 			lastSent = data
 		case <-tick.C:
+			sdkCallFrom(r.Context()).touch()
 			if !send(": ping\n\n") {
 				return
 			}
@@ -114,13 +115,18 @@ func streamHandler(st *store.Store, heartbeat time.Duration) http.HandlerFunc {
 			}
 		}
 		projects := projectsFrom(r)
+		call := sdkCallFrom(r.Context())
 		snapshot := func() ([]byte, bool) {
 			cfg, ok := st.Config(env, projects)
 			if !ok {
 				return nil, false
 			}
 			data, err := json.Marshal(cfg.EvaluateAll(ctx))
-			return data, err == nil
+			if err != nil {
+				return nil, false
+			}
+			call.countStream(env, cfg)
+			return data, true
 		}
 		serveSSE(w, r, st, heartbeat, env, "flags", snapshot)
 	}

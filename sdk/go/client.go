@@ -4,6 +4,8 @@ package bullship
 import (
 	"bufio"
 	"context"
+	crand "crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -31,6 +33,9 @@ type Options struct {
 	// lost the same server come back at different times.
 	PollInterval time.Duration
 	OnError      func(error)
+
+	App             string
+	MetricsInterval time.Duration
 }
 
 // staleAfter is two server heartbeats (streamHeartbeat in stream.go is 25 s). A
@@ -67,6 +72,9 @@ type Client struct {
 	ctx    context.Context
 	cancel context.CancelFunc
 	done   chan struct{}
+
+	metrics     metrics
+	metricsDone chan struct{}
 }
 
 // New validates opts and starts the background sync goroutine.
@@ -87,6 +95,16 @@ func New(ctx context.Context, o Options) (*Client, error) {
 	if o.PollInterval <= 0 {
 		o.PollInterval = 30 * time.Second
 	}
+	if o.MetricsInterval == 0 {
+		o.MetricsInterval = time.Minute
+	}
+	instance := make([]byte, 8)
+	if _, err := crand.Read(instance); err != nil {
+		return nil, fmt.Errorf("bullship: instance id: %w", err)
+	}
+	httpClient := *o.HTTPClient
+	httpClient.Transport = &headerTransport{base: httpClient.Transport, app: o.App, instance: hex.EncodeToString(instance)}
+	o.HTTPClient = &httpClient
 	cctx, cancel := context.WithCancel(ctx)
 	c := &Client{
 		opts:   o,
@@ -94,8 +112,11 @@ func New(ctx context.Context, o Options) (*Client, error) {
 		ctx:    cctx,
 		cancel: cancel,
 		done:   make(chan struct{}),
+
+		metricsDone: make(chan struct{}),
 	}
 	go c.run()
+	go c.reportMetrics()
 	return c, nil
 }
 
@@ -116,6 +137,9 @@ func (c *Client) Value(key string, ctx map[string]any) (json.RawMessage, string,
 	if !ok {
 		return nil, "not_found", false
 	}
+	if c.opts.MetricsInterval > 0 {
+		c.metrics.add(key, reason)
+	}
 	return v, reason, true
 }
 
@@ -132,10 +156,11 @@ func (c *Client) Bool(key string, ctx map[string]any, def bool) bool {
 	return b
 }
 
-// Close stops the background goroutine. It is idempotent.
+// Close stops the background goroutines and reports the last metrics. It is idempotent.
 func (c *Client) Close() error {
 	c.cancel()
 	<-c.done
+	<-c.metricsDone
 	return nil
 }
 

@@ -121,6 +121,19 @@ export type AuditEvent = {
   before: unknown
   data: unknown
 }
+export type Point = { t: string; count: number }
+export type FlagInsights = {
+  flag: string
+  from: string
+  to: string
+  granularity: 'hour' | 'day'
+  total: number
+  series: Point[]
+  envs: Record<string, number>
+  reasons: Record<string, number>
+}
+export type ClientInfo = { key_id: string; app: string; sdk: string; last_seen: string; requests_last_hour: number; instances: number }
+export type StaleFlag = { flag: string; project: string; kind: 'unused' | 'constant'; last_evaluated?: string; value?: unknown }
 export type RunRequest = { version?: number; params: Record<string, string> }
 
 export type MonitorStatus = { prometheus: boolean; kube: boolean; namespaces: string[] }
@@ -366,6 +379,12 @@ export const putCRSettings = (settings: CRSettings) =>
     `/api/projects/${encodeURIComponent(settings.project)}/environments/${encodeURIComponent(settings.env)}/change-requests`,
     settings,
   )
+
+export const flagInsights = (key: string, from?: Date, to?: Date) =>
+  call<FlagInsights>('GET', `/api/insights/flags/${encodeURIComponent(key)}${qs({ from: from?.toISOString(), to: to?.toISOString() })}`)
+export const sparklines = (days: number) => call<Record<string, number[]>>('GET', `/api/insights/sparklines${qs({ days })}`)
+export const listClients = () => call<ClientInfo[]>('GET', '/api/insights/clients')
+export const listStale = () => call<StaleFlag[]>('GET', '/api/insights/stale')
 
 export const listPipelines = () => call<Pipeline[]>('GET', '/api/pipelines')
 export const getPipeline = (id: string) => call<Pipeline>('GET', pid(id))

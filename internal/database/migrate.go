@@ -4,13 +4,14 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"time"
 )
 
 // migration is one schema step. Steps are append-only: never edit an element
 // once released; PRAGMA user_version records how many have run.
 type migration func(tx *sql.Tx) error
 
-var migrations = []migration{migration0, migration1, migration2, migration3, migration4, migration5, migration6, migration7, migration8, migration9, migration10, migration11}
+var migrations = []migration{migration0, migration1, migration2, migration3, migration4, migration5, migration6, migration7, migration8, migration9, migration10, migration11, migration12}
 
 func migrate(db *sql.DB) error { return runMigrations(db, migrations) }
 
@@ -346,6 +347,33 @@ CREATE TABLE deleted_flags (
 	project  TEXT NOT NULL
 ) WITHOUT ROWID;
 ALTER TABLE change_requests ADD COLUMN segments TEXT NOT NULL DEFAULT '{}';`)
+	return err
+}
+
+func migration12(tx *sql.Tx) error {
+	if _, err := tx.Exec(`
+CREATE TABLE eval_counts (
+	hour   INTEGER NOT NULL,
+	env    TEXT NOT NULL,
+	flag   TEXT NOT NULL,
+	reason TEXT NOT NULL,
+	count  INTEGER NOT NULL,
+	PRIMARY KEY(hour, env, flag, reason)
+) WITHOUT ROWID;
+CREATE INDEX eval_counts_flag ON eval_counts(flag, hour);
+CREATE TABLE eval_counts_daily (
+	day    INTEGER NOT NULL,
+	env    TEXT NOT NULL,
+	flag   TEXT NOT NULL,
+	reason TEXT NOT NULL,
+	count  INTEGER NOT NULL,
+	PRIMARY KEY(day, env, flag, reason)
+) WITHOUT ROWID;
+CREATE INDEX eval_counts_daily_flag ON eval_counts_daily(flag, day);
+ALTER TABLE flags ADD COLUMN created_at INTEGER NOT NULL DEFAULT 0;`); err != nil {
+		return err
+	}
+	_, err := tx.Exec(`UPDATE flags SET created_at=?`, time.Now().Unix())
 	return err
 }
 

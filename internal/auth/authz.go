@@ -429,13 +429,18 @@ func (z *Authz) Setting(key string) (json.RawMessage, error) {
 			}
 		}
 		return json.RawMessage(`365`), nil
+	case "stale_after_days":
+		if value.Valid && validStaleAfter(json.RawMessage(value.String)) == nil {
+			return []byte(value.String), nil
+		}
+		return json.RawMessage(`30`), nil
 	default:
 		return nil, fmt.Errorf("%w: setting %s", storeErrNotFound, key)
 	}
 }
 
 func (z *Authz) SetSetting(ctx context.Context, key string, value json.RawMessage) error {
-	if key != "default_root_role" && key != "audit_retention_days" {
+	if key != "default_root_role" && key != "audit_retention_days" && key != "stale_after_days" {
 		return fmt.Errorf("%w: setting %s", storeErrNotFound, key)
 	}
 	z.mu.Lock()
@@ -451,6 +456,10 @@ func (z *Authz) SetSetting(ctx context.Context, key string, value json.RawMessag
 		}
 	case "audit_retention_days":
 		if err := validRetention(value); err != nil {
+			return err
+		}
+	case "stale_after_days":
+		if err := validStaleAfter(value); err != nil {
 			return err
 		}
 	}
@@ -484,12 +493,21 @@ func validRetention(raw json.RawMessage) error {
 	return nil
 }
 
+func validStaleAfter(raw json.RawMessage) error {
+	var days int
+	if err := json.Unmarshal(raw, &days); err != nil || days < 1 || days > 400 {
+		return fmt.Errorf("%w: stale_after_days must be an integer from 1 to 400", storeErrInvalid)
+	}
+	return nil
+}
+
 func (z *Authz) Settings() map[string]json.RawMessage {
 	out := map[string]json.RawMessage{
 		"default_root_role":    json.RawMessage(`"viewer"`),
 		"audit_retention_days": json.RawMessage(`365`),
+		"stale_after_days":     json.RawMessage(`30`),
 	}
-	for _, key := range []string{"default_root_role", "audit_retention_days"} {
+	for _, key := range []string{"default_root_role", "audit_retention_days", "stale_after_days"} {
 		if v, err := z.Setting(key); err == nil {
 			out[key] = v
 		}

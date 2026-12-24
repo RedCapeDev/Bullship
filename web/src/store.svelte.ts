@@ -1,6 +1,6 @@
 import { listEnvs, listFlags, listKeys, listProjects, listSegments, type ApiKey, type Env, type FlagView, type Project, type Segment } from './api'
 
-export type Page = 'flags' | 'segments' | 'playground' | 'projects' | 'environments' | 'change-requests' | 'apikeys' | 'roles' | 'pipelines' | 'runs' | 'releases' | 'audit' | 'monitoring'
+export type Page = 'flags' | 'segments' | 'playground' | 'projects' | 'environments' | 'change-requests' | 'insights' | 'apikeys' | 'roles' | 'pipelines' | 'runs' | 'releases' | 'audit' | 'monitoring'
 
 // Seeded by migration0. Toggles here ask for confirmation and the environment cannot be deleted from the UI.
 // ponytail: client-side guard only; move to a server-side `protected` column when more environments need it.

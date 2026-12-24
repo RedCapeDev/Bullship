@@ -71,6 +71,9 @@ Convention: simplifications with a known ceiling are marked in code with a `pony
 | Management + evaluation API | HTTP/JSON under `/api/`; bearer-key authentication (`Authorization: Bearer <token>`); admin keys manage, server/client evaluate | Server and client keys are environment- and project-scoped |
 | Config and config stream | HTTP/JSON (`GET /api/environments/{env}/config`) & SSE (`.../config/stream`) | Server keys only; pushes `eval.Config` snapshot once on connect and after every change |
 | Live flag stream | SSE: `GET /api/environments/{env}/stream`; the context is base64 JSON in the `Bullship-Context` header, or `?context=<JSON>` for `EventSource` | `event: flags` with the evaluated map on connect and after each change; `: ping` every 25 s; server/client keys; `?key=` takes client keys only |
+| Evaluation metrics | HTTP/JSON: `POST /api/metrics` with `{"buckets":[{"flag","reason","count"}]}` | Server keys only; at most 1000 buckets, 204 on success. The environment comes from the key |
+| Insights | HTTP/JSON: `GET /api/insights/flags/{key}`, `/sparklines`, `/clients`, `/stale` | Management reads, filtered by project visibility |
+| Client identity | Request headers `X-Bullship-App`, `X-Bullship-Instance` and `User-Agent` | Optional; used only for the connected clients list |
 | Web UI | Static files served from `/` | Embedded in the binary (`go:embed all:dist` in `web/embed.go`); login with admin token |
 | CORS | HTTP preflight (`OPTIONS`) & headers | Configured via `BULLSHIP_CORS_ORIGINS`; evaluate and stream routes only; allows `Authorization` and `Bullship-Context`, exposes `Retry-After` |
 | Storage | Local SQLite file | Path from `BULLSHIP_DB` (default `bullship.db`; `/data/bullship.db` in the image) |
@@ -122,19 +125,20 @@ Convention: simplifications with a known ceiling are marked in code with a `pony
 | Auth & API keys | `internal/auth/` | `Auth`: in-memory hash lookup, `Authenticate`, database/static keys; `Authz`: users, OIDC, service accounts, roles, groups and project assignments |
 | App and serve | `internal/server/server.go`, `serve.go` | `App` wires the database, Store and Auth; `Handler()` registers the routes and serves the embedded UI; `Serve` runs it with graceful shutdown on SIGTERM |
 | Routes | `internal/server/flags.go`, `envs.go`, `projects.go`, `audit.go`, `changerequests.go` | Flag, environment, state, project, audit and change-request routes; audit listing and NDJSON export require `audit.read` |
+| Insights | `internal/server/insights.go` | `Counters`, `ClientTracker`, count flush and rollup, `POST /api/metrics` and the insights routes |
 | Middleware and JSON helpers | `internal/server/middleware.go`, `respond.go` | `require` (key type and environment binding), CORS, `reply` (maps the errors to status codes), `decode` |
 | Operations | `internal/server/ops.go` | Probes, the hand-written Prometheus endpoint, the access log |
 | Live streams | `internal/server/stream.go` | `serveSSE`, `streamHandler` (flags stream) and `configStreamHandler` (config stream) |
 | Embedded UI | `web/embed.go` | `web.Dist`: the built UI (`go:embed all:dist`) |
 | Evaluation engine | `eval/` | `eval.Config`, `Flag`, `Rule`, `Condition` types and evaluation logic shared between server and SDKs |
-| Go SDK | `sdk/go/` | Package `bullship` (`github.com/bullship-industries/bullship/sdk/go`): local evaluation via config stream and polling fallback |
+| Go SDK | `sdk/go/` | Package `bullship` (`github.com/bullship-industries/bullship/sdk/go`): local evaluation via config stream and polling fallback; `metrics.go` reports evaluation counts and the client identity every minute |
 | TypeScript SDK | `sdk/js/` | Package `@bullship/sdk`: remote evaluation over the flags stream |
 | Pipelines | `internal/pipeline/` | Pipeline definitions (immutable versions), the run engine (one goroutine per run), the block catalogue, plan and export |
 | Kubernetes client | `internal/kube/` | Minimal `net/http` client for Jobs, pods and pod logs; in-cluster service account or `BULLSHIP_KUBE_API` |
 | Pipeline routes | `internal/server/pipelines.go` | `/api/pipelines/...` routes (admin key), including `GET /api/pipelines/export` |
 | Monitoring | `internal/monitor/`, `internal/server/monitor.go` | Prometheus range queries and pod parsing; `/api/monitor/...` routes (admin key) for the Monitoring page |
 | Helm chart | `charts/bullship/` | StatefulSet with one replica and a PVC, Pod Security "restricted", optional Ingress, HTTPRoute, NetworkPolicy, ServiceMonitor; with `pipelines.enabled`, a Role and RoleBinding for Jobs per namespace and an optional Git export CronJob |
-| Web UI | `web/src/` | Svelte 5 app: flag detail includes a paged audit timeline with JSON diffs; global Audit supports filtering, paging and NDJSON export; Change requests manages protection policies, approvals and scheduled apply |
+| Web UI | `web/src/` | Svelte 5 app: flag detail includes a paged audit timeline with JSON diffs; global Audit supports filtering, paging and NDJSON export; Change requests manages protection policies, approvals and scheduled apply; Insights shows flag usage, connected clients and stale flags |
 
 ### 5.3 Evaluation model
 - A flag has `enabled`, a `default` (any JSON value) and an ordered list of `rules`; these live in the flag's state for one environment.
@@ -173,8 +177,8 @@ Definitions (`PUT /api/flags/{key}`) and environments (`PUT /api/environments/{e
 3. `database.ApplyRestore`: if `bullship restore` staged a file, swap it in; the old database stays as `<db>.before-restore`.
 4. `database.Open`: open SQLite (WAL, `synchronous(FULL)`, `busy_timeout`, single connection), run pending migrations in one transaction (a database written by a newer binary is refused; an M1 database at `user_version` 0 is stamped as step 0 without re-running it).
 5. `store.New` loads flag definitions, projects, environments and state into memory; the static keys from `BULLSHIP_KEYS` load into the key map.
-6. The scheduler starts its single worker and registers the daily audit-retention purge.
-7. The server listens. On SIGTERM it ends the streams, lets in-flight requests finish, stops the scheduler and closes the database.
+6. The scheduler starts its single worker with the daily audit-retention purge, the count flush (every minute) and the count rollup (hourly).
+7. The server listens. On SIGTERM it ends the streams, lets in-flight requests finish, stops the scheduler, writes the remaining evaluation counts and closes the database.
 
 ### 6.4 Live flag stream
 1. Client connects to `GET /api/environments/{env}/stream` with the context as base64 JSON in the `Bullship-Context` header (the SDK; a URL ends up in proxy logs) or as `?context=<JSON object>` (`EventSource`). The header wins. A malformed or non-object context, or one over 8 KiB, gives 400. Above `BULLSHIP_MAX_STREAMS` open streams the server answers 503 with `Retry-After`.
@@ -203,8 +207,14 @@ Definitions (`PUT /api/flags/{key}`) and environments (`PUT /api/environments/{e
 3. Apply checks every base version before writing. A mismatch marks the whole request `conflict`. Otherwise all changes run under one SQLite transaction and a savepoint. If any change fails, the savepoint rolls back every flag write and the request is marked `failed`; only after commit are in-memory states and streams updated.
 4. Scheduled applies are durable `cr.apply` jobs on the shared scheduler; overdue jobs run when the scheduler starts. The scheduler uses its supplied transaction and runs registered after-commit callbacks only after a successful commit.
 5. Every transition records an audit event. `OnChangeRequest` hooks run within the transaction for applied, rejected, cancelled, conflict and failed outcomes.
-
 6. Protection also covers the indirect ways to change a protected state: a flag cannot leave a project that requires change requests anywhere, a flag with a state cannot move into one, and the conditions of a segment used there cannot change (all 409). A key deleted from such a project cannot be created in another one (`deleted_flags` remembers its project), and deleting a flag that is enabled or has a default other than `false` there needs a request. A request stores a hash of the conditions of every segment it uses; if one changes, approve and schedule answer 409 and apply ends in `conflict`. Raising `required_approvals` applies to requests that are already approved. An environment with an active policy, or an environment or project with open requests, cannot be deleted (409). Deleting a project deletes its closed requests; the audit events stay.
+
+### 6.8 Evaluation counters
+1. The evaluate routes call `Counters.Inc(env, flag, reason)`. A flag stream snapshot counts every flag it carries under the reason `stream`, because the server cannot see which flags the client reads; insights, sparklines and `last_evaluated` leave that reason out. Only server and client keys count, so a test in the Playground does not hide a stale flag. Deleting a flag or an environment deletes its counts. The Go SDK evaluates in its own process, adds up its counts and sends them to `POST /api/metrics` every minute and on `Close`; a failed report is kept and sent again.
+2. Every 60 s `insights.flush` swaps each counter to zero and adds the counts to `eval_counts` (one row per hour, environment, flag and reason) in one transaction. If the write fails, the counts go back into the counters. `App.Close` flushes once more. A crash loses at most 60 s of counts.
+3. Every hour `insights.rollup` moves raw hours older than 30 days into `eval_counts_daily` and deletes days older than 400 days, in one transaction, so a query over both tables never counts a row twice.
+4. Insight queries read both tables. A range of up to 7 days inside the raw retention is hourly, anything else is daily, in UTC.
+5. A stale flag is older than `stale_after_days` (default 30, 1 to 400) and is either `unused` (no evaluation in that time) or `constant` (only the reasons `default` and `disabled`, with the same default in every environment). A flag that open streams delivered in that time is never `unused`, and is `constant` only if no enabled environment has rules for it.
 
 ---
 
@@ -239,6 +249,7 @@ TBD: TLS termination guidance (the chart leaves it to the Ingress or Gateway).
 | Persistence | SQLite; tables `flags` (definition), `projects`, `environments`, `flag_env` (per-environment state); rules stored as JSON text. `projects(key, name, description)` and `flags.project` (`NOT NULL DEFAULT 'default'`). Schema changes are appended steps of `migrations` (`migrate.go`); `PRAGMA user_version` records how many ran. Step 0 creates the M1 tables and seeds `production` once (while `environments` is empty), copying pre-environment flag state into it; step 1 adds projects; step 2 adds `api_keys` (`id`, `name`, `type`, `env`, `projects`, `prefix`, `hash` unique, `created_at`, `last_used_at`, `revoked_at`). Step 3 adds the pipeline tables: immutable pipeline versions, runs and step state, and `events`. Run and step state is in SQLite, so after a restart the engine resumes runs and re-attaches to Jobs by name. Legacy `flags.enabled/def/rules` columns stay but are never read after the seed |
 | Concurrency | Many readers, writes serialised: writer mutex `wmu` across the SQLite write, `RWMutex` only for the in-memory swap, single DB connection; one scheduler goroutine runs periodic tasks and durable jobs |
 | Change requests | Policies and requests are stored in `cr_settings` and `change_requests`; each flag state has a version used for stale-change detection. Protected writes return 409 unless the operation uses the narrow `withCRBypass` path (change-request apply and B9 actions). Versions never repeat: `flag_env_versions` keeps the last version of a deleted state, so a recreated one continues from it; requests are limited to 100 changes and non-user authors use id 0 |
+| Analytics | Lock-free counters: no Store lock and no disk access on the evaluate path. Connected clients are in memory only and dropped after 24 h without a request |
 | Durability | WAL with `synchronous(FULL)`: an acknowledged write survives a power loss of the node |
 | Error handling | Sentinel errors (`ErrInvalid`, `ErrNotFound`, `ErrConflict`) wrapped with detail; `reply` maps them to 400/404/409, everything else to 500, as plain text |
 | Security | Bearer tokens for API keys (`bs_<type>_<26 base32>`); only SHA-256 hash is stored. Management routes use server-side RBAC; server/client keys remain environment- and project-scoped. `?key=` only on stream routes and only for client keys. Static keys come from Secret files and cannot be revoked in the UI. CORS allow-list via `BULLSHIP_CORS_ORIGINS`. Request bodies capped at 1 MiB, request headers at 32 KiB, stream context at 8 KiB, open streams at `BULLSHIP_MAX_STREAMS`. The admin token is never generated or logged. `X-Forwarded-For` is honored only from peers in `BULLSHIP_TRUSTED_PROXIES`, walking right-to-left to select the first untrusted hop. Every response carries a Content-Security-Policy (scripts from the server only, no framing), `X-Content-Type-Options`, `X-Frame-Options` and `Referrer-Policy`; API answers are `no-store`. Domain changes record actor, before-state and after-state in the same transaction, excluding credentials and hashes. |
@@ -293,6 +304,9 @@ Lightweight ADR log. Add a row (or split into `docs/adr/`) when a decision is ma
 | 32 | Audit export uses keyset batches | Accepted | The SQLite pool has one connection; bounded reads close before response writes so slow clients do not block writers |
 | 33 | Change request apply is all-or-nothing with state versions | Accepted | Capture versions at request creation and validate all targets before applying; a savepoint rolls back partial writes |
 | 34 | In-memory state changes happen after the transaction commits | Accepted | Scheduled handlers use the supplied transaction and scheduler after-commit callbacks, so failed jobs cannot publish uncommitted state |
+| 35 | Scheduled jobs hold the Store write lock through their after-commit callbacks | Accepted | Commits and in-memory swaps happen in the same order, so a concurrent write cannot leave stale state in memory |
+| 36 | Counters are a `sync.Map` of atomics, drained by swapping each to zero; entries are never deleted | Accepted | Deleting an entry could lose the count of a concurrent increment that already holds it |
+| 37 | Connected clients are tracked in memory only | Accepted | The list is a live view; storing it would add writes for no lasting value |
 
 ---
 
@@ -334,6 +348,9 @@ Targets marked TBD need load testing once SDKs exist.
 | Step log in SQLite | Debt | The step log is a TEXT column capped at 1 MiB, counted in characters. The tail is kept. Move logs to files or object storage if they grow |
 | Run stream reloads whole run | Debt | The run stream reloads the whole run from SQLite on each change. This is fine for admin use. Add per-step deltas if many viewers watch one run |
 | Audit across projects | Debt | `audit.read` is global: its holder also sees the events of private projects, in the list and in the export. Give it only to people who may see everything |
+| Evaluation counts | Debt | A crash loses up to 60 s of counts. Past 200,000 distinct counters, new reasons are counted as `other`. The server cannot see which streamed flags a client reads, so while streams are in use an unread flag is not reported as `unused` |
+| Connected clients | Debt | Capped at 10,000 clients, 1000 instances per client and 100,000 instances in total. An open stream counts as one request, when it connects, and stays in the list while it is open |
+| Constant flags | Debt | A default that changed inside the window is not detected |
 | Shared stream cap | Debt | Run streams share the `BULLSHIP_MAX_STREAMS` cap with SDK streams |
 
 ---
@@ -354,6 +371,9 @@ Targets marked TBD need load testing once SDKs exist.
 | Protected environment | A (project, environment) whose direct flag-state writes require a change request |
 | Bypass | Internal context allowing a narrowly scoped operation to write protected state; used by CR apply and B9 actions |
 | Scheduler job | A durable one-shot task in SQLite, run by the shared scheduler when its due time arrives |
+| Connected client | A distinct API key, `X-Bullship-App` and `User-Agent` seen in the last 24 hours |
+| Stale flag | A flag nobody evaluated (`unused`) or that only returned one default everywhere (`constant`) for `stale_after_days` |
+| Reason counter | The number of evaluations per environment, flag and evaluation reason |
 | Trusted proxy | A peer in `BULLSHIP_TRUSTED_PROXIES` whose forwarded client chain may be used for request metadata |
 | Flag state | Per-environment part of a flag: `enabled`, `default`, `rules`; a flag without stored state in an environment is disabled with default `false` |
 | Rule | Ordered list of conditions (AND) plus the value returned when all match |

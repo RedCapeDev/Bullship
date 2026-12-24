@@ -121,6 +121,11 @@ database first if you need them.
 Audit events can be filtered at `GET /api/events` and exported as NDJSON from
 `GET /api/events/export`.
 
+The Insights page shows how often each flag is evaluated, which clients are
+connected and which flags are stale. `PUT /api/settings/stale_after_days` sets
+after how many days without a varying result a flag counts as stale: the default
+is 30, from 1 to 400.
+
 | Variable | Default | Meaning |
 |---|---|---|
 | `BULLSHIP_ADMIN_TOKEN_FILE` | | File with the admin token, 16 characters or more. Required, or `BULLSHIP_ADMIN_TOKEN`, unless the database already has an active admin API key. |
@@ -157,6 +162,7 @@ client, err := bullship.New(ctx, bullship.Options{
 	URL: "http://bullship.flags.svc",
 	Key: os.Getenv("BULLSHIP_API_KEY"), // a server key
 	Env: "production",
+	App: "checkout",
 })
 if err != nil {
 	return err
@@ -167,6 +173,10 @@ if client.Bool("new-checkout", map[string]any{"country": "PL"}, false) {
 	// ...
 }
 ```
+
+The Go SDK reports how often it evaluates each flag every minute
+(`MetricsInterval`; a negative value turns it off). `App` names your application
+on the Insights page.
 
 TypeScript (the evaluated flags for one user):
 

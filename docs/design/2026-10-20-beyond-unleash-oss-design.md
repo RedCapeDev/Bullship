@@ -162,10 +162,11 @@ B4 adds whatever M2 does not already ship for human users.
 - **Scheduled**: an approved request can carry `scheduled_at`. It is applied by the shared scheduler (`scheduler.go`, introduced in B6 with a durable `jobs(id, kind, ref, due_at, state, error)` table) under job kind `cr.apply`. A failed scheduled apply ends in state `failed`, with the reason recorded in the audit event.
 
 ### B8: Analytics and network view (after M2)
+**Status: IMPLEMENTED.**
 - Server-side evaluations increment atomic counters per (env, flag, reason). The `reason` set is bounded by the rule count. Every 60 s the counter map is swapped for a fresh one and the old map is flushed to `eval_counts(hour, env, flag, reason, count)` (upsert-add) in one transaction. Flushing never holds the Store lock. A crash loses at most 60 s of counts. Raw hours are kept 30 days, daily rollups kept 400 days.
-- **Connected clients**: per API key + `X-Bullship-App` header + SDK `User-Agent`, the server tracks last seen, requests per hour and distinct instance ids (`X-Bullship-Instance`). Instance ids are capped at 1000 per client (`ponytail:`). These are kept in memory and flushed every 60 s.
+- **Connected clients**: per API key + `X-Bullship-App` header + SDK `User-Agent`, the server tracks last seen, requests per hour and distinct instance ids (`X-Bullship-Instance`). Instance ids are capped at 1000 per client (`ponytail:`). These are kept in memory only and are not persisted.
 - **Stale flags**: flags not evaluated in any env for `stale_after_days` (setting, default 30), and flags that have returned one constant value everywhere for that long.
-- API: `GET /api/insights/flags/{key}?from=&to=`, `GET /api/insights/clients`, `GET /api/insights/stale`. The UI adds an Insights page and sparklines on Flags.
+- API: `GET /api/insights/flags/{key}?from=&to=`, `GET /api/insights/sparklines?days=`, `GET /api/insights/clients`, `GET /api/insights/stale`. The UI adds an Insights page and sparklines on Flags.
 
 ### B9: Signals and actions (after B5, B6)
 - A **signal endpoint** is a named inbound URL, `POST /api/signals/{endpoint}`, authenticated with its own bearer token (stored hashed). It accepts a JSON body of at most 64 KiB, and the last 100 payloads per endpoint are kept.
