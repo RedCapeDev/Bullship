@@ -1,3 +1,5 @@
+import { ExperimentReporter, type Assignments } from './experiments.js'
+
 export type Context = Record<string, unknown>
 
 export interface Options {
@@ -13,6 +15,9 @@ export interface Options {
   reconnectMs?: number
   /** Reconnect when the stream sends nothing for this long, default 50 000 ms: two server heartbeats. */
   idleMs?: number
+  /** Report A/B test exposures and `track` values. Needs a server key, so never use it in a browser. */
+  experiments?: boolean
+  onError?: (error: Error) => void
 }
 
 type Values = Record<string, unknown>
@@ -59,6 +64,7 @@ export class BullshipClient {
   #retryAfterMs = 0
   #abort: AbortController | null = null
   #retry: Timer = undefined
+  #reporter: ExperimentReporter | null = null
   #listeners = new Set<Listener>()
   #ready: Promise<void>
   #resolveReady!: () => void
@@ -72,6 +78,7 @@ export class BullshipClient {
     // 0, a negative number or NaN (a bad env variable) would retry in a tight loop.
     this.#reconnectMs = o.reconnectMs! > 0 ? o.reconnectMs! : 30_000
     this.#idleMs = o.idleMs! > 0 ? o.idleMs! : 50_000
+    if (o.experiments) this.#reporter = new ExperimentReporter(this.#url, this.#key, o.onError)
     const { promise, resolve, reject } = Promise.withResolvers<void>()
     this.#ready = promise
     this.#resolveReady = resolve
@@ -95,17 +102,25 @@ export class BullshipClient {
   }
 
   isEnabled(key: string): boolean {
+    this.#reporter?.expose(key)
     return this.#values[key] === true
   }
 
   getValue<T>(key: string, fallback: T): T {
+    this.#reporter?.expose(key)
     return Object.hasOwn(this.#values, key) ? (this.#values[key] as T) : fallback
+  }
+
+  /** Records a value for the user in the current context, in every running experiment that measures the metric. */
+  track(metric: string, value = 1): void {
+    this.#reporter?.track(metric, value)
   }
 
   /** Reconnects with the new context; old values stay until the new snapshot arrives. */
   setContext(ctx: Context): void {
     this.#context = ctx
     if (this.#closed) return
+    this.#reporter?.changeUser()
     this.#abort?.abort()
     this.#connect()
   }
@@ -118,11 +133,13 @@ export class BullshipClient {
     }
   }
 
-  close(): void {
+  /** Stops the client. The promise resolves when the last experiment events are sent, after 5 s at most. */
+  close(): Promise<void> {
     this.#closed = true
     this.#abort?.abort()
     clearTimeout(this.#retry)
     this.#retry = undefined
+    return this.#reporter?.close() ?? Promise.resolve()
   }
 
   #connect(): void {
@@ -172,7 +189,12 @@ export class BullshipClient {
     try {
       const res = await fetch(`${this.#url}${path}`, {
         signal: ac.signal,
-        headers: { Accept: 'text/event-stream', Authorization: `Bearer ${this.#key}`, 'Bullship-Context': btoa(ctx) },
+        headers: {
+          Accept: 'text/event-stream',
+          Authorization: `Bearer ${this.#key}`,
+          'Bullship-Context': btoa(ctx),
+          ...(this.#reporter && { 'Bullship-Experiments': '1' }),
+        },
       })
       if (!res.ok || !res.body) {
         const msg = `bullship: ${path} returned ${res.status}`
@@ -218,7 +240,9 @@ export class BullshipClient {
       if (line.startsWith('event:')) event = line.slice(6).trim()
       else if (line.startsWith('data:')) data.push(line.slice(5).replace(/^ /, ''))
     }
-    if (event !== 'flags' || data.length === 0) return
+    if (data.length === 0) return
+    if (event === 'experiments') this.#reporter?.assign(JSON.parse(data.join('\n')) as Assignments)
+    if (event !== 'flags') return
     const next = JSON.parse(data.join('\n')) as Values
     const first = !this.#received
     const changed = first || JSON.stringify(next) !== JSON.stringify(this.#values)

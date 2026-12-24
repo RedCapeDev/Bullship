@@ -217,6 +217,20 @@ if (flags.isEnabled('new-checkout')) {
 }
 ```
 
+On a server, `experiments: true` with a server key also records A/B test
+exposures. `track` sends what the user did, and `close` returns a promise that
+resolves when the last events are sent:
+
+```ts
+const flags = new BullshipClient({ url, key: serverKey, env: 'production', context: { userId: '42' }, experiments: true })
+await flags.ready()
+flags.getValue('checkout-button', 'blue')
+flags.track('purchase', 129)
+await flags.close()
+```
+
+A/B test results count only applications that use the Go SDK or this option.
+
 The TypeScript, Python, Java, .NET, Rust, PHP and Ruby SDKs are in
 [`sdk/js`](sdk/js), [`sdk/python`](sdk/python), [`sdk/java`](sdk/java),
 [`sdk/dotnet`](sdk/dotnet), [`sdk/rust`](sdk/rust), [`sdk/php`](sdk/php) and

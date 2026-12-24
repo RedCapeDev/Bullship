@@ -1,8 +1,10 @@
 package server
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"io"
 	"math"
 	"net/http/httptest"
 	"path/filepath"
@@ -305,5 +307,34 @@ func TestExperimentWithTheGoSDK(t *testing.T) {
 	}
 	if got.Mismatched != 0 {
 		t.Errorf("%d mismatched", got.Mismatched)
+	}
+}
+
+func TestExperimentStreamEvent(t *testing.T) {
+	app, srv := experimentSetup(t)
+	want(t, srv, 200, "POST", "/api/experiments/exp/start", "")
+	server := mkKey(t, srv, `{"name":"s","type":"server","env":"production"}`)
+	client := mkKey(t, srv, `{"name":"c","type":"client","env":"production"}`)
+	flag, _ := app.store.Get("production", "ab")
+	variant, _ := flag.VariantFor(0, "42")
+	flags := `event: flags` + "\n" + `data: {"ab":` + string(flag.Rules[0].Variants[variant].Value) + "}\n\n"
+	flags = strings.Replace(flags, `{"b": 1}`, `{"b":1}`, 1)
+	experiments := fmt.Sprintf("event: experiments\ndata: {\"ab\":{\"experiment\":\"exp\",\"unit\":\"42\",\"variant\":%d,\"metrics\":[\"buy\"]}}\n\n", variant)
+	for name, c := range map[string]struct{ token, header, want string }{
+		"server key with the header":    {server, "1", experiments + flags},
+		"server key without the header": {server, "", flags},
+		"client key with the header":    {client, "1", flags},
+	} {
+		headers := map[string]string{"Bullship-Context": base64.StdEncoding.EncodeToString([]byte(`{"userId":"42"}`))}
+		if c.header != "" {
+			headers["Bullship-Experiments"] = c.header
+		}
+		res := rawReq(t, srv, "GET", "/api/environments/production/stream", c.token, headers)
+		got := make([]byte, len(c.want))
+		_, err := io.ReadFull(res.Body, got)
+		res.Body.Close()
+		if err != nil || string(got) != c.want {
+			t.Errorf("%s: err %v\n got %q\nwant %q", name, err, got, c.want)
+		}
 	}
 }
