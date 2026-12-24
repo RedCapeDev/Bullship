@@ -196,6 +196,15 @@ The Go SDK reports how often it evaluates each flag every minute
 (`MetricsInterval`; a negative value turns it off). `App` names your application
 on the Insights page.
 
+While an A/B test runs on a flag, reading the flag also records which users saw
+which variant. Send what they did afterwards with `Track`:
+
+```go
+client.Track("purchase", map[string]any{"userId": "42"}, 129.0)
+```
+
+Events go out every 10 seconds and on `Close`. `DisableExperiments` turns them off.
+
 TypeScript (the evaluated flags for one user):
 
 ```ts

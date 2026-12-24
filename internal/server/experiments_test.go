@@ -13,6 +13,7 @@ import (
 	"github.com/bullship-industries/bullship/internal/config"
 	"github.com/bullship-industries/bullship/internal/database"
 	"github.com/bullship-industries/bullship/internal/store"
+	bullship "github.com/bullship-industries/bullship/sdk/go"
 )
 
 const (
@@ -266,5 +267,43 @@ func TestExperimentBackupRestore(t *testing.T) {
 	defer other.Close()
 	if after := want(t, other, 200, "GET", "/api/experiments/exp/results", ""); after != before {
 		t.Fatalf("before %s\nafter %s", before, after)
+	}
+}
+
+func TestExperimentWithTheGoSDK(t *testing.T) {
+	_, srv := experimentSetup(t)
+	want(t, srv, 200, "POST", "/api/experiments/exp/start", "")
+	key := mkKey(t, srv, `{"name":"s","type":"server","env":"production"}`)
+	client, err := bullship.New(bg, bullship.Options{URL: srv.URL, Key: key, Env: "production"})
+	mustNil(t, err)
+	defer client.Close()
+	select {
+	case <-client.Ready():
+	case <-time.After(5 * time.Second):
+		t.Fatal("client not ready")
+	}
+	units, converted := [2]int64{}, [2]int64{}
+	for i := range 700 {
+		user := map[string]any{"userId": i}
+		value, _, _ := client.Value("ab", user)
+		variant := 0
+		if string(value) == `{"b":1}` {
+			variant = 1
+		}
+		units[variant]++
+		if i%3 == 0 {
+			client.Track("buy", user, 1)
+			converted[variant]++
+		}
+	}
+	mustNil(t, client.Close())
+	got := resultsOf(t, srv)
+	for i, arm := range got.Metrics[0].Arms {
+		if arm.Units != units[i] || arm.Converted != converted[i] {
+			t.Errorf("variant %d: %d units and %d converted, want %d and %d", i, arm.Units, arm.Converted, units[i], converted[i])
+		}
+	}
+	if got.Mismatched != 0 {
+		t.Errorf("%d mismatched", got.Mismatched)
 	}
 }
