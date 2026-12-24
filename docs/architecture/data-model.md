@@ -15,7 +15,7 @@ description: What Bullship keeps in memory, the SQLite tables of each feature an
 | `busy_timeout` | 5000 ms |
 | Connections | 1 |
 
-Nested values such as rules, conditions and milestones are JSON text columns. Tokens are stored as hashes, never in plain text.
+Nested values such as rules, conditions and milestones are JSON text columns. API keys, sessions and signal endpoint tokens are stored as hashes, never in plain text. Webhook URLs and signing secrets are stored as they are, because the server needs them to send.
 
 ## Data held in memory
 
@@ -40,6 +40,8 @@ Connected clients exist in memory only. Evaluation counters are in memory and re
 | Release plans | `release_templates`, `release_plans` |
 | Experiments | `experiments`, `experiment_units`, `experiment_values`, `experiment_totals`, `experiment_pending`, `experiment_batches`, `experiment_purges` |
 | Pipelines | `pipelines`, `pipeline_versions`, `runs`, `run_steps`, `releases` |
+| Code references | `code_repos`, `code_repo_flags`, `code_refs` |
+| Webhooks | `webhooks` |
 
 ### Flag tables
 
@@ -52,9 +54,23 @@ Connected clients exist in memory only. Evaluation counters are in memory and re
 
 The columns `enabled`, `def` and `rules` of `flags` are not used. Only the first migration reads them.
 
+### Code reference tables
+
+| Table | Key | Holds |
+|---|---|---|
+| `code_repos` | `name` | `branch`, `commit_id` and `scanned_at` of the last scan |
+| `code_repo_flags` | `repo`, `flag` | The flags that a scan searched for, with branch, commit and time, so a flag with no places counts as covered |
+| `code_refs` | `repo`, `flag`, `path`, `line` | Places of a flag key. No source text |
+
+They are read from SQLite, not held in memory.
+
+### Webhooks table
+
+`webhooks` holds the URL, signing secret, filters and delivery state of each webhook. `cursor` is the id of the last event that was handled, and `revision` changes on each save, so that a delivery in flight does not overwrite newer settings.
+
 ### Events table
 
-`events` holds audit events of domain changes and pipeline events. A domain change and its event commit in one transaction. The [audit log](../guides/audit.md) documents the fields and types.
+`events` holds audit events of domain changes and pipeline events. It is also the queue of [webhooks](../guides/webhooks.md). A domain change and its event commit in one transaction. The [audit log](../guides/audit.md) documents the fields and types.
 
 ## Schema migrations
 
@@ -63,6 +79,7 @@ Migrations are the ordered list `migrations` in `internal/database/migrate.go`. 
 - At start, the server runs all pending steps in one transaction. A failed step leaves the database unchanged, and the server does not start.
 - A database with a higher `user_version` than the binary knows is refused.
 - A step on `main` is never edited or moved. A schema change is a new step at the end.
+- Step 17 creates the code reference tables and step 18 creates `webhooks`.
 
 A new database gets the environment `production`, the project `default` and the root roles `admin`, `editor` and `viewer`.
 
@@ -70,6 +87,6 @@ A new database gets the environment `production`, the project `default` and the 
 
 | Event | Lost |
 |---|---|
-| Restart with SIGTERM | The connected clients list |
-| Crash | The connected clients list and up to 60 seconds of evaluation counts |
+| Restart with SIGTERM | The connected clients list and the last results of query safeguards |
+| Crash | The connected clients list, the last results of query safeguards and up to 60 seconds of evaluation counts |
 | [Restore](../operations/backup-restore.md) | Everything written after the backup |

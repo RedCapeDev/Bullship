@@ -125,7 +125,7 @@ The monitored namespaces are `monitoring.namespaces`, or `pipelines.namespaces` 
 
 | Value | Type | Default | Effect |
 |---|---|---|---|
-| `monitoring.prometheusURL` | string | `""` | Prometheus base URL, `http` or `https`, without query or fragment. Empty means no charts. |
+| `monitoring.prometheusURL` | string | `""` | Prometheus base URL, `http` or `https`, without query or fragment. Empty means no charts and no [query safeguards](../guides/release-templates.md#prometheus-query-safeguards). |
 | `monitoring.prometheusPort` | integer 1 to 65535, or `""` | `""` | Prometheus pod port for the NetworkPolicy. Empty means the URL port, else 443 or 80. Set it when the Service port differs from the pod port. |
 | `monitoring.namespaces` | list of strings | `[]` | Namespaces the [Monitoring page](../guides/monitoring.md) may show. The chart creates a Role with `get` and `list` on `pods` where the pipelines Role does not cover one. |
 
@@ -146,7 +146,7 @@ With the policy on, egress is as follows.
 | `monitoring.prometheusURL` set | The Prometheus port, and UDP and TCP 53, to any address |
 | Neither | none, unless `extraEgress` adds rules |
 
-The `http` and `metric_gate` pipeline blocks on other ports, an OIDC issuer and sidecars need `extraEgress` rules.
+The `http` and `metric_gate` pipeline blocks on other ports, [webhooks](../guides/webhooks.md), an OIDC issuer and sidecars need `extraEgress` rules.
 
 ## Pod and security values
 

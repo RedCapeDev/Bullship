@@ -145,8 +145,8 @@ func TestMigration1UpgradesM1Database(t *testing.T) {
 	if err := runMigrations(db, migrations); err != nil {
 		t.Fatal(err)
 	}
-	if v := version(t, db); v != 17 {
-		t.Fatalf("version = %d, want 17", v)
+	if v := version(t, db); v != 19 {
+		t.Fatalf("version = %d, want 19", v)
 	}
 	var p string
 	if err := db.QueryRow(`SELECT project FROM flags WHERE key='old'`).Scan(&p); err != nil || p != "default" {
@@ -173,10 +173,10 @@ func TestMigration3Tables(t *testing.T) {
 	if err := runMigrations(db, migrations); err != nil {
 		t.Fatal(err)
 	}
-	if v := version(t, db); v != 17 {
-		t.Fatalf("version = %d, want 17", v)
+	if v := version(t, db); v != 19 {
+		t.Fatalf("version = %d, want 19", v)
 	}
-	for _, name := range []string{"pipelines", "pipeline_versions", "runs", "run_steps", "releases", "events", "jobs", "segments", "users", "sessions", "service_accounts", "login_events", "settings", "roles", "groups", "group_members", "assignments", "signal_endpoints", "signals", "action_sets", "action_runs", "release_templates", "release_plans", "experiments", "experiment_units", "experiment_values", "experiment_totals", "experiment_pending", "experiment_batches", "experiment_purges"} {
+	for _, name := range []string{"pipelines", "pipeline_versions", "runs", "run_steps", "releases", "events", "jobs", "segments", "users", "sessions", "service_accounts", "login_events", "settings", "roles", "groups", "group_members", "assignments", "signal_endpoints", "signals", "action_sets", "action_runs", "release_templates", "release_plans", "experiments", "experiment_units", "experiment_values", "experiment_totals", "experiment_pending", "experiment_batches", "experiment_purges", "code_repos", "code_repo_flags", "code_refs", "webhooks"} {
 		var n int
 		db.QueryRow(`SELECT count(*) FROM sqlite_master WHERE type='table' AND name=?`, name).Scan(&n)
 		if n != 1 {
@@ -187,7 +187,7 @@ func TestMigration3Tables(t *testing.T) {
 
 func TestMigration16KeepsExistingRows(t *testing.T) {
 	db := rawDB(t)
-	if err := runMigrations(db, migrations[:len(migrations)-1]); err != nil {
+	if err := runMigrations(db, migrations[:16]); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := db.Exec(`INSERT INTO flags(key, description) VALUES('kept','text');
@@ -203,5 +203,41 @@ func TestMigration16KeepsExistingRows(t *testing.T) {
 	if err := db.QueryRow(`SELECT f.description,p.state,p.version,(SELECT count(*) FROM experiments) FROM flags f JOIN release_plans p ON p.flag=f.key`).
 		Scan(&description, &state, &version, &experiments); err != nil || description != "text" || state != "active" || version != 7 || experiments != 0 {
 		t.Fatalf("%q %q %d %d err %v", description, state, version, experiments, err)
+	}
+}
+
+func TestMigration17KeepsExistingRows(t *testing.T) {
+	db := rawDB(t)
+	if err := runMigrations(db, migrations[:17]); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO flags(key, description) VALUES('kept','text');
+		INSERT INTO experiments(key,name,env,flag,rule,unit_attr,control,variants,metrics,salt,state,created_at)
+		VALUES('exp','Name','production','kept',0,'userId',1,'[]','[]',x'00','stopped',9)`); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := runMigrations(db, migrations); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var description, state string
+	var created, refs int
+	if err := db.QueryRow(`SELECT f.description,e.state,e.created_at,
+		(SELECT count(*) FROM code_repos)+(SELECT count(*) FROM code_repo_flags)+(SELECT count(*) FROM code_refs)
+		FROM flags f JOIN experiments e ON e.flag=f.key`).Scan(&description, &state, &created, &refs); err != nil ||
+		description != "text" || state != "stopped" || created != 9 || refs != 0 || version(t, db) != 19 {
+		t.Fatalf("%q %q %d %d err %v", description, state, created, refs, err)
+	}
+	for _, q := range []string{
+		`SELECT repo FROM code_repo_flags WHERE flag='a'`,
+		`SELECT repo, path, line FROM code_refs WHERE flag='a'`,
+		`SELECT flag FROM code_refs WHERE repo='a'`,
+	} {
+		var id, parent, unused int
+		var plan string
+		if err := db.QueryRow(`EXPLAIN QUERY PLAN `+q).Scan(&id, &parent, &unused, &plan); err != nil || !strings.HasPrefix(plan, "SEARCH") {
+			t.Errorf("%s: plan %q err %v", q, plan, err)
+		}
 	}
 }

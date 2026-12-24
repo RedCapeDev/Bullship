@@ -81,11 +81,22 @@ Each row is a decision that is in force. Change a row in the same pull request t
 | Decision | Reason |
 |---|---|
 | Release plans are rows plus a durable job, not in-memory timers | A timed step survives a restart |
-| Safeguards are signal-driven; Bullship computes no metrics | Thresholds belong to the alerting system |
+| A safeguard is a signal or a threshold query to the configured Prometheus; Bullship computes no metrics | Alerting systems push signals, and a simple threshold needs no alert rule. No user chooses the URL |
+| Only an admin can add a query safeguard | A query can read everything in the configured Prometheus |
 | A release rollback bypasses change requests | An emergency stop cannot wait for an approval. It only restores a state that was live, and only if nobody changed the flag since |
 | A release never overwrites a change made outside it | A kill switch or a manual edit must survive a later timer. Stop ends the plan without a write |
 | The rules of a running experiment are locked, also for approved change requests | A changed rule, value or segment mixes users between variants and makes the result wrong. Disabling the flag, changing its default and raising the rollout percent stay possible |
 | An experiment stores an HMAC of the user id with a random salt per experiment | No raw user id on disk, and ids cannot be joined across experiments. The salt is deleted with the rows per user, 90 days after the stop |
+
+## Webhooks, code references and MCP
+
+| Decision | Reason |
+|---|---|
+| The `events` table is the webhook queue, and each webhook keeps its position | No second queue. An event and its delivery cannot disagree, and a slow receiver loses nothing within the limits |
+| Webhook secrets and URLs are stored readable | The server needs both to send |
+| Only the admin root role manages webhooks | A webhook sends events of all projects, private ones too |
+| `bullship refs` uploads paths and line numbers, never source text | The server does not need the code |
+| MCP tools call the HTTP routes, not the store | One more JSON round trip, but permissions, change requests, limits and audit stay in one place |
 
 ## Pipelines
 

@@ -19,6 +19,9 @@ Every page is plain Markdown and can be read on its own. In examples, `$BULLSHIP
 - [Signals and action sets](guides/signals.md): How an alert or webhook enables or disables a flag in Bullship: signal endpoints, filters, actions, cooldown and runs.
 - [Access control](guides/access-control.md): Users, sign-in, sessions, OIDC, service accounts, API keys, roles, groups and project access in Bullship.
 - [Audit log](guides/audit.md): Audit event fields, the full list of event types, filters, NDJSON export and retention in Bullship.
+- [Webhooks](guides/webhooks.md): How to send Bullship audit events to other systems, with filters, payload, signature check, retries, Slack format and limits.
+- [Code references](guides/code-references.md): How to find where your code names each flag with bullship refs, upload the result from CI and read it in the UI and the API.
+- [MCP server](guides/mcp.md): How to connect Claude Code and other MCP clients to Bullship, with the tools, permissions and protocol versions of /mcp.
 - [Pipelines](guides/pipelines.md): How deployment pipelines work in Bullship, with every block type and param, graph rules, run states, triggers, export and HTTP API.
 - [Monitoring](guides/monitoring.md): What the Monitoring page shows, what it needs from Kubernetes and Prometheus, and the HTTP API behind it.
 

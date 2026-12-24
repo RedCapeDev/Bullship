@@ -5,7 +5,7 @@ description: "Audit event fields, the full list of event types, filters, NDJSON 
 
 # Audit log
 
-Bullship records configuration changes as audit events in the SQLite database. A change and its event are written in one transaction, except for some pipeline events. Events never contain tokens, password hashes or key hashes.
+Bullship records configuration changes as audit events in the SQLite database. A change and its event are written in one transaction, except for some pipeline events. Events never contain tokens, password hashes, key hashes, or webhook URLs and signing secrets. [Webhooks](webhooks.md) can send events to other systems.
 
 ## Audit event fields
 
@@ -19,7 +19,7 @@ Bullship records configuration changes as audit events in the SQLite database. A
 | `at` | Time in UTC |
 | `type` | Event type, listed below |
 | `actor_type` | `system`, `user`, `api_key`, `service_account`, `action` (a signal action set) or `safeguard` (a release safeguard) |
-| `actor_id` | User id, key id (`env-token` for the admin token), service account id, action set key, signal endpoint key or `system`. Can be empty for pipeline events |
+| `actor_id` | User id, key id (`env-token` for the admin token), service account id, action set key, signal endpoint key, `prometheus` for a query safeguard, or `system`. Can be empty for pipeline events |
 | `actor_name` | Name of the actor |
 | `project`, `env`, `flag` | Set when the event concerns one |
 | `target` | Key or name of the changed object. Defaults to `project/env/flag` |
@@ -48,6 +48,8 @@ Bullship records configuration changes as audit events in the SQLite database. A
 | Release template | `release_template.put`, `release_template.deleted` |
 | Release plan | `release.started`, `release.advanced`, `release.paused`, `release.resumed`, `release.completed`, `release.rolled_back` |
 | Experiment | `experiment.created`, `experiment.updated`, `experiment.started`, `experiment.stopped`, `experiment.shipped`, `experiment.deleted` |
+| Code references | `code_references.put`, `code_references.deleted` |
+| Webhook | `webhook.created`, `webhook.updated`, `webhook.deleted`, `webhook.disabled` |
 | Pipeline | `pipeline.created`, `pipeline.saved`, `pipeline.deleted`, `run.started`, `run.cancelled`, `run.finished`, `step.approved`, `step.rejected`, `flag.set_by_pipeline`, `release.promoted` |
 
 - Change request events (`cr.*`) have `project` and `env` but no `flag`. A `flag` filter does not find them.

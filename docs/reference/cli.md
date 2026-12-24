@@ -8,7 +8,7 @@ description: The subcommands of the bullship binary, their arguments, exit codes
 The `bullship` binary is the server and its operator commands. In the container image the binary is `/bullship`. The image has no shell.
 
 ```text
-bullship [version | healthcheck [url] | backup <file | -> | restore <file | ->]
+bullship [version | healthcheck [url] | backup <file | -> | restore <file | -> | refs <options>]
 ```
 
 | Command | What it does | Reads | Exit code |
@@ -18,6 +18,7 @@ bullship [version | healthcheck [url] | backup <file | -> | restore <file | ->]
 | `bullship healthcheck [url]` | Sends `GET` to `/readyz` or to `url`. | `BULLSHIP_ADDR` when no URL is given | 0 on status 200, else 1 |
 | `bullship backup <file \| ->` | Writes a copy of the database to a file or stdout. | `BULLSHIP_DB` | 0, 1 on failure, 2 on wrong arguments |
 | `bullship restore <file \| ->` | Checks a backup and stages it for the next server start. | `BULLSHIP_DB` | 0, 1 on failure, 2 on wrong arguments |
+| `bullship refs` | Searches code for flag keys and uploads [code references](../guides/code-references.md). | `BULLSHIP_API_KEY` | 0, 1 on failure, 2 on wrong arguments |
 
 An unknown command prints the usage line and exits with code 2.
 
@@ -37,6 +38,23 @@ Both commands work while the server runs. `-` means stdout for `backup` and stdi
 kubectl exec bullship-0 -c bullship -- /bullship backup - > bullship.db
 kubectl exec -i bullship-0 -c bullship -- /bullship restore - < bullship.db
 ```
+
+## bullship refs
+
+```text
+bullship refs --repo <name> --url <server> [--dir <path>] [--branch <name>] [--commit <id>] [--dry-run]
+```
+
+| Flag | Default | Meaning |
+|---|---|---|
+| `--repo` | required | Name under which the server stores the scan |
+| `--url` | required | Server URL, `http` or `https`, without user, query or fragment |
+| `--dir` | `.` | Directory to search |
+| `--branch` | empty | Branch name to show |
+| `--commit` | empty | Commit id to show |
+| `--dry-run` | off | Prints the upload as JSON and sends nothing |
+
+The API key comes from `BULLSHIP_API_KEY`. `--dry-run` also needs it, because the command reads the flag keys from the server. A redirect to another origin is refused. A summary goes to stderr. When the limits leave places out, the summary says so.
 
 ## bullship version
 

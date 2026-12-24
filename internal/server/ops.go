@@ -102,21 +102,29 @@ func (a *App) observe(next http.Handler) http.Handler {
 		if sw.code < len(a.ops.requests) {
 			a.ops.requests[sw.code].Add(1)
 		}
-		level := slog.LevelDebug
-		switch {
-		// 503 is the stream cap: load, not a fault in the server.
-		case sw.code == http.StatusUnauthorized || sw.code == http.StatusForbidden || sw.code == http.StatusServiceUnavailable:
-			level = slog.LevelWarn
-		case sw.code >= 500:
-			level = slog.LevelError
-		}
-		slog.Log(r.Context(), level, "request", "method", r.Method, "route", r.Pattern,
-			"status", sw.code, "ms", time.Since(start).Milliseconds(), "key_id", who.ID)
-		if who.adminRoute && r.Method != http.MethodGet && sw.code < 400 {
-			// The path has only keys of flags, environments and projects and the ids
-			// of API keys. remote is the proxy when there is one.
-			slog.Info("audit", "key_id", who.ID, "key_name", who.Name, "method", r.Method,
-				"route", r.Pattern, "path", r.URL.Path, "status", sw.code, "remote", r.RemoteAddr)
-		}
+		logRequest(r, who, sw.code, start)
 	})
+}
+
+func logRequest(r *http.Request, who *caller, code int, start time.Time, extra ...slog.Attr) {
+	level := slog.LevelDebug
+	switch {
+	// 503 is the stream cap: load, not a fault in the server.
+	case code == http.StatusUnauthorized || code == http.StatusForbidden || code == http.StatusServiceUnavailable:
+		level = slog.LevelWarn
+	case code >= 500:
+		level = slog.LevelError
+	}
+	more := make([]any, len(extra))
+	for i, a := range extra {
+		more[i] = a
+	}
+	slog.Log(r.Context(), level, "request", append([]any{"method", r.Method, "route", r.Pattern,
+		"status", code, "ms", time.Since(start).Milliseconds(), "key_id", who.ID}, more...)...)
+	if who.adminRoute && r.Method != http.MethodGet && code < 400 {
+		// The path has only keys of flags, environments and projects and the ids
+		// of API keys. remote is the proxy when there is one.
+		slog.Info("audit", append([]any{"key_id", who.ID, "key_name", who.Name, "method", r.Method,
+			"route", r.Pattern, "path", r.URL.Path, "status", code, "remote", r.RemoteAddr}, more...)...)
+	}
 }

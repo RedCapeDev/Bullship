@@ -150,10 +150,14 @@ export type FlagInsights = {
   reasons: Record<string, number>
 }
 export type ClientInfo = { key_id: string; app: string; sdk: string; last_seen: string; requests_last_hour: number; instances: number }
-export type StaleFlag = { flag: string; project: string; kind: 'unused' | 'constant'; last_evaluated?: string; value?: unknown }
+export type StaleFlag = { flag: string; project: string; kind: 'unused' | 'constant'; last_evaluated?: string; value?: unknown; code_references?: number }
+export type CodePlace = { path: string; line: number }
+export type CodeFlagRepo = { repo: string; branch: string; commit: string; scanned_at: string; places: CodePlace[] }
+export type FlagCodeReferences = { flag: string; covered: boolean; places: number; repos: CodeFlagRepo[] }
 export type ReleaseMilestone = { name: string; rules: Rule[]; advance_after: string }
 export type ReleaseTemplate = { key: string; name: string; description: string; milestones: ReleaseMilestone[] }
-export type Safeguard = { endpoint: string; filters?: Condition[]; rollback: boolean }
+export type Safeguard = { endpoint?: string; filters?: Condition[]; query?: string; op?: '<' | '>'; value?: number; rollback: boolean }
+export type MetricCheck = { safeguard: number; at?: string; value?: number; error?: string }
 export type ReleasePlan = {
   id: number
   template: string
@@ -168,7 +172,7 @@ export type ReleasePlan = {
   milestone_started_at: string
   pending_cr: number | null
 }
-export type ReleaseView = ReleasePlan & { milestones: ReleaseMilestone[] }
+export type ReleaseView = ReleasePlan & { milestones: ReleaseMilestone[]; checks?: MetricCheck[] }
 export type ReleaseVerb = 'advance' | 'pause' | 'resume' | 'rollback' | 'stop'
 export type SignalEndpoint = { key: string; name: string; created_at: string }
 export type SignalRecord = { id: number; received_at: string; payload: unknown }
@@ -192,6 +196,21 @@ export type ActionRun = {
   status: 'ok' | 'failed'
   results: { action: Action; changed: boolean; error?: string }[]
 }
+export type Webhook = {
+  key: string
+  host: string
+  format: 'json' | 'slack'
+  events: string[]
+  projects: string[]
+  enabled: boolean
+  created_at: string
+  last_delivery_at: string | null
+  last_error: string
+  failing_since: string | null
+  next_attempt_at: string | null
+  skipped: number
+}
+export type WebhookInput = { url?: string; format: Webhook['format']; events: string[]; projects: string[]; enabled: boolean }
 export type RunRequest = { version?: number; params: Record<string, string> }
 
 export type MetricKind = 'conversion' | 'value'
@@ -484,6 +503,8 @@ export const flagInsights = (key: string, from?: Date, to?: Date) =>
 export const sparklines = (days: number) => call<Record<string, number[]>>('GET', `/api/insights/sparklines${qs({ days })}`)
 export const listClients = () => call<ClientInfo[]>('GET', '/api/insights/clients')
 export const listStale = () => call<StaleFlag[]>('GET', '/api/insights/stale')
+export const flagCodeReferences = (key: string) =>
+  call<FlagCodeReferences>('GET', `/api/flags/${encodeURIComponent(key)}/code-references`)
 
 const tpl = (key: string) => `/api/release-templates/${encodeURIComponent(key)}`
 const rel = (env: string, flag: string) => `/api/environments/${encodeURIComponent(env)}/flags/${encodeURIComponent(flag)}/release`
@@ -579,6 +600,18 @@ export const listEvents = (q: AuditQuery = {}) =>
   call<AuditEvent[]>('GET', `/api/events${qs(q)}`)
 export const exportEvents = async (q: AuditQuery = {}) =>
   (await send('GET', `/api/events/export${qs(q)}`)).blob()
+
+const hook = (key: string) => `/api/webhooks/${encodeURIComponent(key)}`
+
+export const webhooks = {
+  list: () => call<Webhook[]>('GET', '/api/webhooks'),
+  events: () => call<string[]>('GET', '/api/webhook-events'),
+  put: (key: string, input: WebhookInput) => call<Webhook & { secret?: string }>('PUT', hook(key), input),
+  test: (key: string) => call<{ ok: boolean; error?: string }>('POST', `${hook(key)}/test`),
+  del: async (key: string) => {
+    await call('DELETE', hook(key))
+  },
+}
 
 export const monitorStatus = (signal?: AbortSignal) => call<MonitorStatus>('GET', '/api/monitor/status', undefined, signal)
 export const monitorPods = (namespace: string, signal?: AbortSignal) =>

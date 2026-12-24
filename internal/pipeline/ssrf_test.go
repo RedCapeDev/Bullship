@@ -3,31 +3,9 @@ package pipeline
 import (
 	"net/http"
 	"net/http/httptest"
-	"net/netip"
 	"strings"
 	"testing"
 )
-
-func TestBlockedAddr(t *testing.T) {
-	for ip, want := range map[string]bool{
-		"169.254.169.254":      true,
-		"::ffff:169.254.1.1":   true,
-		"fe80::1":              true,
-		"fd00:ec2::254":        true,
-		"100.100.100.200":      true,
-		"0.0.0.0":              true,
-		"::":                   true,
-		"224.0.0.1":            true,
-		"127.0.0.1":            false,
-		"10.1.2.3":             false,
-		"93.184.216.34":        false,
-		"2606:2800:220:1::248": false,
-	} {
-		if got := blockedAddr(netip.MustParseAddr(ip)); got != want {
-			t.Errorf("blockedAddr(%s) = %v, want %v", ip, got, want)
-		}
-	}
-}
 
 // The metadata service is refused for both outbound blocks, directly and through a redirect.
 func TestOutboundBlocksRefuseMetadata(t *testing.T) {

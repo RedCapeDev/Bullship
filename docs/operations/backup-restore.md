@@ -17,7 +17,7 @@ The backup, restore and restore drill steps are repeated by `hack/chart-e2e.sh` 
 | The admin token | the Secret in `auth.existingSecret` | your secret store |
 | Static API keys | the Secrets in `staticKeys` | your secret store |
 
-The database keeps only a hash of each API key. A backup does not contain API key tokens. Treat a backup as sensitive data: it holds key and password hashes, pipeline definitions with their parameters, and run logs.
+The database keeps only a hash of each API key. A backup does not contain API key tokens. It does hold the URL and the signing secret of each [webhook](../guides/webhooks.md) in readable form, because the server needs them to send. Treat a backup, and a Litestream replica, as sensitive data: it holds those secrets, key and password hashes, pipeline definitions with their parameters, and run logs.
 
 ## Back up the database
 
@@ -58,6 +58,8 @@ docker restart bullship
 3. The next server start replaces the database with the file before it opens it. The old database stays on the volume as `bullship.db.before-restore` until the next restore.
 
 Changes made between the `restore` command and the restart are lost.
+
+After a restore, webhooks continue from the position in the backup, so receivers can get some events again.
 
 A restore brings back the database as it was: API keys made in the UI return, and a key revoked after the backup works again. Revoke it again. Static keys come from Secrets, so a restore does not change them.
 

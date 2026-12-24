@@ -46,8 +46,11 @@ type ReleaseTemplate struct {
 }
 
 type Safeguard struct {
-	Endpoint string           `json:"endpoint"`
+	Endpoint string           `json:"endpoint,omitempty"`
 	Filters  []eval.Condition `json:"filters"`
+	Query    string           `json:"query,omitempty"`
+	Op       string           `json:"op,omitempty"`
+	Value    *float64         `json:"value,omitempty"`
 	Rollback bool             `json:"rollback"`
 }
 
@@ -77,6 +80,7 @@ type ReleasePlan struct {
 type releaseView struct {
 	ReleasePlan
 	Milestones []ReleaseMilestone `json:"milestones"`
+	Checks     []MetricCheck      `json:"checks,omitempty"`
 }
 
 func validateTemplate(t ReleaseTemplate) error {
@@ -527,18 +531,10 @@ func (a *App) startRelease(ctx context.Context, env, flag, project, template str
 	if safeguards == nil {
 		safeguards = []Safeguard{}
 	}
-	for i := range safeguards {
-		if safeguards[i].Endpoint == "" {
-			return ReleasePlan{}, fmt.Errorf("%w: every safeguard needs a signal endpoint", store.ErrInvalid)
-		}
-		if safeguards[i].Filters == nil {
-			safeguards[i].Filters = []eval.Condition{}
-		}
-		if err := validateFilters(safeguards[i].Filters); err != nil {
-			return ReleasePlan{}, err
-		}
-	}
 	principal, _ := auth.PrincipalFrom(ctx)
+	if err := a.checkSafeguards(principal, safeguards); err != nil {
+		return ReleasePlan{}, err
+	}
 	now := a.now().UTC()
 	p := ReleasePlan{Template: template, Project: project, Flag: flag, Env: env, State: planActive,
 		Safeguards: safeguards, StartedAt: now, MilestoneStartedAt: now, startedBy: principal.UserID}
@@ -561,6 +557,9 @@ func (a *App) startRelease(ctx context.Context, env, flag, project, template str
 			}
 		}
 		for _, s := range safeguards {
+			if s.Endpoint == "" {
+				continue
+			}
 			var n int
 			if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM signal_endpoints WHERE key=?`, s.Endpoint).Scan(&n); err != nil {
 				return err
@@ -613,7 +612,10 @@ func (a *App) currentPlan(ctx context.Context, env, flag string) (releaseView, e
 	project, _ := a.store.FlagProject(flag)
 	p, err := scanPlan(a.db.QueryRowContext(ctx, `SELECT `+planColumns+` FROM release_plans
 		WHERE flag=? AND env=? AND (?='' OR project=?) ORDER BY id DESC LIMIT 1`, flag, env, project, project))
-	return releaseView{ReleasePlan: p, Milestones: p.milestones}, err
+	if err != nil {
+		return releaseView{}, err
+	}
+	return releaseView{ReleasePlan: p, Milestones: p.milestones, Checks: a.metricChecks(p)}, nil
 }
 
 func matchingSafeguard(safeguards []Safeguard, endpoint string, payload map[string]any) (matched, rollback bool) {
@@ -655,18 +657,21 @@ func (a *App) releaseSafeguard(ctx context.Context, endpoint string, payload map
 		if !matched {
 			continue
 		}
-		if err := a.tripPlan(ctx, candidate.ID, endpoint, rollback); err != nil {
+		reason := "safeguard signal from " + endpoint
+		if err := a.tripPlan(ctx, candidate.ID, reason, reason, rollback, nil); err != nil {
 			slog.Error("release safeguard", "plan", candidate.ID, "endpoint", endpoint, "err", err)
 		}
 	}
 }
 
-func (a *App) tripPlan(ctx context.Context, id int64, endpoint string, rollback bool) error {
-	reason := "safeguard signal from " + endpoint
+func (a *App) tripPlan(ctx context.Context, id int64, source, reason string, rollback bool, current func(ReleasePlan) bool) error {
 	return a.withTx(ctx, func(tx *sql.Tx) error {
 		p, err := loadPlan(ctx, tx, id)
 		if err != nil {
 			return err
+		}
+		if current != nil && !current(p) {
+			return nil
 		}
 		switch {
 		case p.State == planAwaiting:
@@ -676,13 +681,15 @@ func (a *App) tripPlan(ctx context.Context, id int64, endpoint string, rollback 
 			p.tripped, p.Reason = true, reason
 			return savePlan(ctx, tx, &p)
 		case (p.State == planActive || p.State == planPaused) && rollback:
+			previous := p.Reason
 			p.Reason = reason
 			err := a.rollbackPlan(ctx, tx, &p)
 			if !refused(err) {
 				return err
 			}
-			failure := reason + "; rollback refused: " + err.Error()
-			if p.State == planPaused && p.Reason == failure {
+			refusal := "; rollback refused: " + err.Error()
+			failure := reason + refusal
+			if p.State == planPaused && strings.HasPrefix(previous, source) && strings.HasSuffix(previous, refusal) {
 				return nil
 			}
 			return a.pausePlan(ctx, tx, &p, failure)

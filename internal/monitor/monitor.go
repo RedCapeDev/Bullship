@@ -153,6 +153,79 @@ func (pt promPoint) parse() (ms, v float64, ok bool) {
 	return math.Round(ts * 1000), v, true
 }
 
+type QueryError string
+
+func (e QueryError) Error() string { return string(e) }
+
+const (
+	errUnreachable = QueryError("Prometheus could not be reached")
+	errTimeout     = QueryError("Prometheus did not answer in time")
+	errAnswer      = QueryError("Prometheus sent an invalid answer")
+	errNoData      = QueryError("the query returned no data")
+	errNotFinite   = QueryError("the value is not a finite number")
+	errType        = QueryError("the query must return a number or one series")
+)
+
+func (p *Prom) Single(ctx context.Context, query string) (float64, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, p.base+"/api/v1/query?"+url.Values{"query": {query}}.Encode(), nil)
+	if err != nil {
+		return 0, errUnreachable
+	}
+	failed := func(fallback QueryError) error {
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return errTimeout
+		}
+		return fallback
+	}
+	resp, err := p.client.Do(req)
+	if err != nil {
+		return 0, failed(errUnreachable)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return 0, QueryError(fmt.Sprintf("Prometheus answered with status %d", resp.StatusCode))
+	}
+	var body struct {
+		Status string
+		Data   struct {
+			ResultType string
+			Result     json.RawMessage
+		}
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, maxBody)).Decode(&body); err != nil {
+		return 0, failed(errAnswer)
+	}
+	if body.Status != "success" {
+		return 0, errAnswer
+	}
+	var sample promPoint
+	switch body.Data.ResultType {
+	case "scalar":
+		if err := json.Unmarshal(body.Data.Result, &sample); err != nil {
+			return 0, errAnswer
+		}
+	case "vector":
+		var series []promResult
+		if err := json.Unmarshal(body.Data.Result, &series); err != nil {
+			return 0, errAnswer
+		}
+		if len(series) == 0 {
+			return 0, errNoData
+		}
+		if len(series) > 1 {
+			return 0, QueryError(fmt.Sprintf("the query returned %d series, it must return one", len(series)))
+		}
+		sample = series[0].Value
+	default:
+		return 0, errType
+	}
+	_, value, ok := sample.parse()
+	if !ok {
+		return 0, errNotFinite
+	}
+	return value, nil
+}
+
 type promResult struct {
 	Metric map[string]string `json:"metric"`
 	Value  promPoint         `json:"value"`

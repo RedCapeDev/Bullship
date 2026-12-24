@@ -44,7 +44,7 @@ The server writes JSON lines to stdout. Set the level with `BULLSHIP_LOG_LEVEL`.
 
 ### Request lines
 
-Each finished request writes a line with `"msg":"request"` and the fields `method`, `route`, `status`, `ms` and `key_id`. The line holds the route pattern, never the URL, because a stream URL can hold `?key=`.
+Each finished request writes a line with `"msg":"request"` and the fields `method`, `route`, `status`, `ms` and `key_id`. The line holds the route pattern, never the URL, because a stream URL can hold `?key=`. A tool call of the [MCP server](../guides/mcp.md) writes a second line for the API request behind it, with `via` set to `mcp`. Metrics do not count that inner request.
 
 | Status | Level |
 |---|---|

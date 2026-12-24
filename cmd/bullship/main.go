@@ -1,5 +1,5 @@
 // Command bullship is the feature flag server and its operator commands:
-// version, healthcheck, backup and restore.
+// version, healthcheck, backup, restore and refs.
 package main
 
 import (
@@ -26,6 +26,8 @@ func main() {
 		switch os.Args[1] {
 		case "version":
 			fmt.Println(buildVersion())
+		case "refs":
+			os.Exit(refsCommand(os.Args[2:]))
 		case "healthcheck":
 			os.Exit(healthcheck(os.Args[2:]))
 		case "backup", "restore":
@@ -45,7 +47,7 @@ func main() {
 				fmt.Fprintln(os.Stderr, "restore: the backup is checked and staged. Restart the server to apply it; the current data is kept as <db>.before-restore.")
 			}
 		default:
-			fmt.Fprintln(os.Stderr, "usage: bullship [version | healthcheck [url] | backup <file | -> | restore <file | ->]")
+			fmt.Fprintln(os.Stderr, "usage: bullship [version | healthcheck [url] | backup <file | -> | restore <file | -> | refs <options>]")
 			os.Exit(2)
 		}
 		return

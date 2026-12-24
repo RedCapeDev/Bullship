@@ -165,7 +165,7 @@ Body fields:
 
 ## Service accounts
 
-A service account is a non-human identity with a root role. It signs in with admin keys that belong to it, and it can be assigned project roles. [Signal action sets](signals.md) run as a service account.
+A service account is a non-human identity with a root role. It signs in with admin keys that belong to it, and it can be assigned project roles. [Signal action sets](signals.md) run as a service account. Use one for an [MCP client](mcp.md) or for [`bullship refs`](code-references.md).
 
 ```bash
 curl -X POST "$BULLSHIP_URL/api/service-accounts" \
@@ -225,7 +225,7 @@ An update changes only the fields you send. Disabling, demoting or deleting the 
 | `user.manage` | Users, service accounts, roles, groups, settings, sign-in history | global only | yes | no | no |
 | `audit.read` | Read and export the [audit log](audit.md) | global only | yes | no | no |
 
-Some routes need the `admin` root role itself, not a permission: release template writes, [signal](signals.md) management, [pipelines](pipelines.md) and [monitoring](monitoring.md). An admin key without a service account also passes.
+Some routes need the `admin` root role itself, not a permission: release template writes, [query safeguards](release-templates.md#prometheus-query-safeguards), [webhooks](webhooks.md), [signal](signals.md) management, [pipelines](pipelines.md) and [monitoring](monitoring.md). An admin key without a service account also passes.
 
 ## Roles
 

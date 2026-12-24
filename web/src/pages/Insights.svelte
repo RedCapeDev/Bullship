@@ -3,6 +3,7 @@
   import { flagInsights, listClients, listStale, type ClientInfo, type FlagInsights, type StaleFlag } from '../api'
   import { db, errMsg } from '../store.svelte'
   import Sparkline from '../components/Sparkline.svelte'
+  import CodeReferences from '../components/CodeReferences.svelte'
   import Spinner from '../Spinner.svelte'
 
   const ranges = [
@@ -19,6 +20,7 @@
   let insightsError = $state('')
   let clients = $state<ClientInfo[]>([])
   let stale = $state<StaleFlag[]>([])
+  let opened = $state('')
   let error = $state('')
   let loading = $state(true)
   let requestID = 0
@@ -168,14 +170,28 @@
     {#if stale.length}
       <div class="scroll">
         <table>
-          <thead><tr><th scope="col">Flag</th><th scope="col">Project</th><th scope="col">Why</th><th scope="col">Last evaluated</th></tr></thead>
+          <thead><tr><th scope="col">Flag</th><th scope="col">Project</th><th scope="col">Why</th><th scope="col">Last evaluated</th><th scope="col">Code references</th></tr></thead>
           <tbody>
             {#each stale as item (item.flag)}
               <tr>
                 <td class="mono">{item.flag}</td><td>{item.project}</td>
                 <td>{#if item.kind === 'unused'}Not evaluated{:else}Constant value <code>{JSON.stringify(item.value)}</code>{/if}</td>
                 <td>{item.last_evaluated ? new Date(item.last_evaluated).toLocaleString() : 'Never'}</td>
+                <td>
+                  {#if item.code_references === undefined}
+                    Not scanned
+                  {:else if item.code_references === 0}
+                    No code references
+                  {:else}
+                    <button class="secondary" type="button" aria-expanded={opened === item.flag} onclick={() => (opened = opened === item.flag ? '' : item.flag)}>
+                      {item.code_references} {item.code_references === 1 ? 'place' : 'places'}
+                    </button>
+                  {/if}
+                </td>
               </tr>
+              {#if opened === item.flag}
+                <tr><td colspan="5"><CodeReferences flag={item.flag} /></td></tr>
+              {/if}
             {/each}
           </tbody>
         </table>

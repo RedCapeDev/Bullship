@@ -13,7 +13,7 @@ description: The packages of the Bullship server, how it starts, how a write rea
  applications <----SSE---- | broker -> streams        scheduler, pipeline engine  |
                            +------------------------------------------------------+
                                              |
-                                             +--> Kubernetes API, Prometheus (optional)
+                                             +--> Kubernetes API, Prometheus, webhook receivers (optional)
 ```
 
 One process owns one SQLite file. All flag reads come from memory. SQLite is the durable copy. There is no second replica, external database, cache or queue.
@@ -31,19 +31,20 @@ One process owns one SQLite file. All flag reads come from memory. SQLite is the
 
 | Path | Responsibility |
 |---|---|
-| `cmd/bullship/` | `main()`, subcommands, JSON logs, Go memory limit from the cgroup |
+| `cmd/bullship/` | `main()`, subcommands including `refs`, JSON logs, Go memory limit from the cgroup |
 | `eval/` | Pure evaluation: rules, operators, segments, rollouts, variants, explanations, `eval.Config`. Shared with the Go SDK |
 | `internal/config/` | All `BULLSHIP_*` variables, checked at start |
 | `internal/database/` | File lock, connection, migrations, backup and restore |
-| `internal/store/` | Flags, environments, projects, segments, change requests and experiments in memory and SQLite, and the broker for streams |
+| `internal/store/` | Flags, environments, projects, segments, change requests and experiments in memory and SQLite, code references, and the broker for streams |
 | `internal/auth/` | Admin token, API keys, users, sessions, OIDC, service accounts, roles, groups |
 | `internal/audit/` | Actor in the request context and audit event writes |
 | `internal/scheduler/` | One worker for periodic tasks and durable one-shot jobs |
 | `internal/experiment/` | Experiment statistics |
-| `internal/server/` | HTTP routes, streams, OFREP, insights, signals, release plans, probes, metrics |
+| `internal/server/` | HTTP routes, streams, OFREP, the MCP server, insights, signals, release plans, webhooks, probes, metrics |
 | `internal/pipeline/` | Pipeline graphs, blocks, run engine, plan preview |
 | `internal/kube/` | Small `net/http` client for Jobs, pods and logs |
-| `internal/monitor/` | Prometheus range queries and pod parsing |
+| `internal/monitor/` | Prometheus queries and pod parsing |
+| `internal/outbound/` | HTTP client that refuses blocked addresses, for pipelines and webhooks |
 | `web/` | Svelte UI. `web/embed.go` embeds the built files |
 | `sdk/` | The eight SDKs. The Go SDK uses the `eval/` package |
 | `charts/bullship/` | Helm chart |
@@ -57,7 +58,7 @@ One process owns one SQLite file. All flag reads come from memory. SQLite is the
 3. Swap in a file staged by `bullship restore`. The old database stays as `<db>.before-restore`.
 4. Open SQLite and run the pending migrations in one transaction.
 5. Load flags, environments, projects, segments and credentials into memory.
-6. Start the scheduler and the pipeline engine.
+6. Start the scheduler, the pipeline engine, the query safeguard checks and webhook delivery.
 7. Listen.
 
 On SIGTERM the server ends the streams, finishes requests in flight, stops the engine and the scheduler, writes the remaining evaluation counts and closes the database.
@@ -87,6 +88,8 @@ A stream subscribes to the broker before it reads its first snapshot, so a chang
 | `experiments.purge` | 10 minutes | Deletes expired experiment rows |
 | Scheduled change request | at its due time | Applies the request |
 | `release.advance` | at its due time | Writes the next milestone of a release plan |
+| Query safeguard checks | 30 seconds, when Prometheus is set | Runs the queries of unfinished plans, outside any transaction |
+| Webhook delivery | when events wait | One goroutine reads the `events` table as a queue and sends from the position of each webhook. No transaction is open during a request |
 
 One-shot jobs are rows in SQLite. A job that was due while the server was down runs after the start.
 
