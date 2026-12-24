@@ -134,6 +134,25 @@ export type FlagInsights = {
 }
 export type ClientInfo = { key_id: string; app: string; sdk: string; last_seen: string; requests_last_hour: number; instances: number }
 export type StaleFlag = { flag: string; project: string; kind: 'unused' | 'constant'; last_evaluated?: string; value?: unknown }
+export type ReleaseMilestone = { name: string; rules: Rule[]; advance_after: string }
+export type ReleaseTemplate = { key: string; name: string; description: string; milestones: ReleaseMilestone[] }
+export type Safeguard = { endpoint: string; filters?: Condition[]; rollback: boolean }
+export type ReleasePlan = {
+  id: number
+  template: string
+  project: string
+  flag: string
+  env: string
+  current: number
+  state: 'active' | 'paused' | 'awaiting_approval' | 'completed' | 'rolled_back'
+  reason: string
+  safeguards: Safeguard[]
+  started_at: string
+  milestone_started_at: string
+  pending_cr: number | null
+}
+export type ReleaseView = ReleasePlan & { milestones: ReleaseMilestone[] }
+export type ReleaseVerb = 'advance' | 'pause' | 'resume' | 'rollback' | 'stop'
 export type SignalEndpoint = { key: string; name: string; created_at: string }
 export type SignalRecord = { id: number; received_at: string; payload: unknown }
 export type Action = { type: 'enable_flag' | 'disable_flag'; project: string; env: string; flag: string }
@@ -407,6 +426,28 @@ export const flagInsights = (key: string, from?: Date, to?: Date) =>
 export const sparklines = (days: number) => call<Record<string, number[]>>('GET', `/api/insights/sparklines${qs({ days })}`)
 export const listClients = () => call<ClientInfo[]>('GET', '/api/insights/clients')
 export const listStale = () => call<StaleFlag[]>('GET', '/api/insights/stale')
+
+const tpl = (key: string) => `/api/release-templates/${encodeURIComponent(key)}`
+const rel = (env: string, flag: string) => `/api/environments/${encodeURIComponent(env)}/flags/${encodeURIComponent(flag)}/release`
+export const releaseTemplates = {
+  list: () => call<ReleaseTemplate[]>('GET', '/api/release-templates'),
+  put: ({ key, ...body }: ReleaseTemplate) => call<ReleaseTemplate>('PUT', tpl(key), body),
+  del: async (key: string) => {
+    await call('DELETE', tpl(key))
+  },
+}
+export async function getRelease(env: string, flag: string): Promise<ReleaseView | null> {
+  try {
+    return await call<ReleaseView>('GET', rel(env, flag))
+  } catch (e) {
+    if (typeof e === 'object' && e !== null && 'status' in e && e.status === 404) return null
+    throw e
+  }
+}
+export const startRelease = (env: string, flag: string, template: string, safeguards: Safeguard[]) =>
+  call<ReleasePlan>('POST', rel(env, flag), { template, safeguards })
+export const releaseAction = (env: string, flag: string, verb: ReleaseVerb) =>
+  verb === 'stop' ? call<ReleasePlan>('DELETE', rel(env, flag)) : call<ReleasePlan>('POST', `${rel(env, flag)}/${verb}`)
 
 const sep = (key: string) => `/api/signal-endpoints/${encodeURIComponent(key)}`
 const asp = (key: string) => `/api/action-sets/${encodeURIComponent(key)}`
