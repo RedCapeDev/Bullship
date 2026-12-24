@@ -70,13 +70,15 @@ if (!$changed || !$client->isEnabled('checkout')
 $head = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\n";
 $snapshot = "event: flags\ndata: {\"round\":%d}\n\n";
 $malformed = "event: flags\ndata: {\n\n";
+$event = sprintf($snapshot, 2);
+$chunk = static fn (string $part): string => dechex(strlen($part)) . "\r\n$part\r\n";
 $responses = [
     "HTTP/1.1 503 Service Unavailable\r\n\r\n",
     $head,
     $head,
     $head . sprintf($snapshot, 1) . $malformed,
     $head,
-    $head . sprintf($snapshot, 2),
+    "HTTP/1.1 200 OK\r\ntransfer-encoding: Chunked\r\n\r\n" . $chunk(substr($event, 0, 20)) . $chunk(substr($event, 20)),
 ];
 $server = stream_socket_server('tcp://127.0.0.1:0', $errno, $errstr);
 if ($server === false) {
@@ -94,6 +96,9 @@ if ($child === 0) {
         while (($line = fgets($connection)) !== false && $line !== "\r\n") {
         }
         fwrite($connection, $response);
+        if ($response === end($responses)) {
+            fgets($connection);
+        }
         fclose($connection);
     }
     exit(0);
