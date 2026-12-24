@@ -777,6 +777,29 @@ func (z *Authz) Authorize(p Principal, permission Permission, project, env strin
 func (z *Authz) CanSeeProject(p Principal, project string) bool {
 	z.mu.RLock()
 	defer z.mu.RUnlock()
+	return z.canSeeProjectLocked(p, project)
+}
+
+func (z *Authz) SDKProjects(p Principal) []string {
+	if p.Kind != "service_account" {
+		return p.Projects
+	}
+	if p.RootRole == rootAdmin {
+		return []string{"*"}
+	}
+	z.mu.RLock()
+	defer z.mu.RUnlock()
+	visible := make([]string, 0, len(z.vis))
+	for project := range z.vis {
+		if z.canSeeProjectLocked(p, project) {
+			visible = append(visible, project)
+		}
+	}
+	sort.Strings(visible)
+	return visible
+}
+
+func (z *Authz) canSeeProjectLocked(p Principal, project string) bool {
 	visibility, exists := z.vis[project]
 	if !exists {
 		return false

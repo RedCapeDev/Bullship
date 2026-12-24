@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -109,6 +110,16 @@ func TestEnvBoundKeyNeedsEnvRoute(t *testing.T) {
 	}
 }
 
+var rootAdminRoutes = []string{
+	"GET /api/pipelines", "POST /api/pipelines", "GET /api/pipelines/export",
+	"GET /api/pipelines/x", "GET /api/pipelines/x/versions/1", "PUT /api/pipelines/x", "DELETE /api/pipelines/x",
+	"POST /api/pipelines/x/plan", "POST /api/pipelines/x/runs",
+	"GET /api/runs", "GET /api/runs/x", "GET /api/runs/x/stream", "POST /api/runs/x/cancel",
+	"POST /api/runs/x/steps/n/approve", "GET /api/runs/x/steps/n/log",
+	"GET /api/releases",
+	"GET /api/monitor/status", "GET /api/monitor/pods", "GET /api/monitor/series", "GET /api/monitor/summary",
+}
+
 // Every route under /api answers 401 without a token, and the admin routes refuse
 // server and client keys. A route added without require shows up here.
 func TestEveryAPIRouteRequiresAuth(t *testing.T) {
@@ -121,14 +132,9 @@ func TestEveryAPIRouteRequiresAuth(t *testing.T) {
 		"PUT /api/environments/production/flags/x",
 		"GET /api/projects", "PUT /api/projects/x", "DELETE /api/projects/x",
 		"GET /api/api-keys", "POST /api/api-keys", "DELETE /api/api-keys/x",
-		"GET /api/pipelines", "POST /api/pipelines", "GET /api/pipelines/export",
-		"GET /api/pipelines/x", "GET /api/pipelines/x/versions/1", "PUT /api/pipelines/x", "DELETE /api/pipelines/x",
-		"POST /api/pipelines/x/plan", "POST /api/pipelines/x/runs",
-		"GET /api/runs", "GET /api/runs/x", "GET /api/runs/x/stream", "POST /api/runs/x/cancel",
-		"POST /api/runs/x/steps/n/approve", "GET /api/runs/x/steps/n/log",
-		"GET /api/releases", "GET /api/events",
-		"GET /api/monitor/status", "GET /api/monitor/pods", "GET /api/monitor/series", "GET /api/monitor/summary",
+		"GET /api/events",
 	}
+	adminRoutes = append(adminRoutes, rootAdminRoutes...)
 	sdkRoutes := []string{
 		"POST /api/environments/production/evaluate", "POST /api/environments/production/evaluate/x",
 		"GET /api/environments/production/config", "GET /api/environments/production/stream",
@@ -150,5 +156,111 @@ func TestEveryAPIRouteRequiresAuth(t *testing.T) {
 				t.Errorf("%s with a server or client key: %d, want 403", route, code)
 			}
 		}
+	}
+}
+
+func serviceAccountKey(t *testing.T, a *App, role string) (string, int64) {
+	t.Helper()
+	account, err := a.authz.CreateServiceAccount(t.Context(), "sa-"+role, role)
+	mustNil(t, err)
+	_, token, err := a.auth.CreateKey(t.Context(), "sa-"+role, auth.KeyAdmin, "", nil, account.ID)
+	mustNil(t, err)
+	return token, account.ID
+}
+
+func TestRootAdminRoutesRefuseOtherRoles(t *testing.T) {
+	a, srv := newTestApp(t)
+	for _, role := range []string{"viewer", "editor"} {
+		key, _ := serviceAccountKey(t, a, role)
+		session, _ := sessionToken(t, a, role)
+		for _, route := range rootAdminRoutes {
+			method, path, _ := strings.Cut(route, " ")
+			if code, _ := doAs(t, srv, key, method, path, ""); code != http.StatusForbidden {
+				t.Errorf("%s as a %s service account: %d, want 403", route, role, code)
+			}
+			if code, _ := doSession(t, srv, session, method, path, ""); code != http.StatusForbidden {
+				t.Errorf("%s as a %s user: %d, want 403", route, role, code)
+			}
+		}
+	}
+	admin, _ := serviceAccountKey(t, a, "admin")
+	for _, path := range []string{"/api/pipelines", "/api/runs", "/api/releases", "/api/monitor/status"} {
+		if code, body := doAs(t, srv, admin, "GET", path, ""); code != http.StatusOK {
+			t.Errorf("GET %s as an admin service account: %d %s", path, code, body)
+		}
+	}
+}
+
+func TestServiceAccountSDKRoutesHidePrivateProjects(t *testing.T) {
+	a, srv := newTestApp(t)
+	put(t, srv, "/api/projects/private", `{"visibility":"private"}`)
+	put(t, srv, "/api/flags/secret", `{"project":"private"}`)
+	put(t, srv, "/api/flags/public", `{}`)
+	put(t, srv, "/api/roles/qa", `{"name":"QA","type":"project","grants":[{"perm":"flag.update"}]}`)
+	viewer, viewerID := serviceAccountKey(t, a, "viewer")
+	admin, _ := serviceAccountKey(t, a, "admin")
+
+	const env = "/api/environments/production"
+	check := func(token string, wantSecret bool) {
+		t.Helper()
+		for _, route := range []string{"POST /evaluate", "GET /config"} {
+			method, path, _ := strings.Cut(route, " ")
+			code, body := doAs(t, srv, token, method, env+path, `{}`)
+			if code != http.StatusOK || !strings.Contains(body, "public") || strings.Contains(body, "secret") != wantSecret {
+				t.Errorf("%s: %d %s, want secret: %v", route, code, body, wantSecret)
+			}
+		}
+		want := http.StatusNotFound
+		if wantSecret {
+			want = http.StatusOK
+		}
+		if code, _ := doAs(t, srv, token, "POST", env+"/evaluate/secret", `{}`); code != want {
+			t.Errorf("evaluate one flag: %d, want %d", code, want)
+		}
+	}
+	check(viewer, false)
+	check(admin, true)
+
+	type stream struct {
+		path string
+		next func() string
+	}
+	var streams []stream
+	for _, path := range []string{"/stream", "/config/stream"} {
+		reader, _ := openSSE(t, srv, env+path, viewer)
+		streams = append(streams, stream{path, func() string {
+			_, data, err := readEvent(t, reader)
+			mustNil(t, err)
+			return data
+		}})
+	}
+	expect := func(step string, wantSecret bool) {
+		t.Helper()
+		for _, s := range streams {
+			if data := s.next(); !strings.Contains(data, "public") || strings.Contains(data, "secret") != wantSecret {
+				t.Errorf("%s %s: %s, want secret: %v", s.path, step, data, wantSecret)
+			}
+		}
+	}
+	expect("before the grant", false)
+	put(t, srv, "/api/projects/private/access", fmt.Sprintf(`[{"principal_type":"service_account","principal_id":"%d","role":"qa"}]`, viewerID))
+	expect("after the grant", true)
+	check(viewer, true)
+	put(t, srv, "/api/projects/private/access", `[]`)
+	expect("after the grant is removed", false)
+	check(viewer, false)
+	put(t, srv, "/api/projects/private", `{"visibility":"open"}`)
+	expect("after the project is opened", true)
+	put(t, srv, "/api/projects/private", `{"visibility":"private"}`)
+	expect("after the project is private again", false)
+}
+
+func TestServiceAccountWithoutVisibleProjectsGetsNoFlags(t *testing.T) {
+	a, srv := newTestApp(t)
+	put(t, srv, "/api/flags/secret", `{}`)
+	put(t, srv, "/api/projects/default", `{"visibility":"private"}`)
+	viewer, _ := serviceAccountKey(t, a, "viewer")
+	if code, body := doAs(t, srv, viewer, "POST", "/api/environments/production/evaluate", `{}`); code != http.StatusOK || strings.Contains(body, "secret") {
+		t.Fatalf("evaluate: %d %s", code, body)
 	}
 }

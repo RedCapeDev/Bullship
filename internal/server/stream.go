@@ -86,7 +86,7 @@ func serveSSE(w http.ResponseWriter, r *http.Request, st *store.Store, heartbeat
 
 // streamHandler serves GET /api/environments/{env}/stream: the evaluated flag map for the
 // request context, sent once on connect and again after every change to the environment.
-func streamHandler(st *store.Store, heartbeat time.Duration) http.HandlerFunc {
+func (a *App) streamHandler(heartbeat time.Duration) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		env := r.PathValue("env")
 		ctx := map[string]any{}
@@ -113,33 +113,31 @@ func streamHandler(st *store.Store, heartbeat time.Duration) http.HandlerFunc {
 				return
 			}
 		}
-		projects := projectsFrom(r)
 		snapshot := func() ([]byte, bool) {
-			cfg, ok := st.Config(env, projects)
+			cfg, ok := a.store.Config(env, a.sdkProjects(r))
 			if !ok {
 				return nil, false
 			}
 			data, err := json.Marshal(cfg.EvaluateAll(ctx))
 			return data, err == nil
 		}
-		serveSSE(w, r, st, heartbeat, env, "flags", snapshot)
+		serveSSE(w, r, a.store, heartbeat, env, "flags", snapshot)
 	}
 }
 
 // configStreamHandler serves GET /api/environments/{env}/config/stream: the eval.Config
 // for the request's projects, sent once on connect and again after every change.
-func configStreamHandler(st *store.Store, heartbeat time.Duration) http.HandlerFunc {
+func (a *App) configStreamHandler(heartbeat time.Duration) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		env := r.PathValue("env")
-		projects := projectsFrom(r)
 		snapshot := func() ([]byte, bool) {
-			cfg, ok := st.Config(env, projects)
+			cfg, ok := a.store.Config(env, a.sdkProjects(r))
 			if !ok {
 				return nil, false
 			}
 			data, err := json.Marshal(cfg)
 			return data, err == nil
 		}
-		serveSSE(w, r, st, heartbeat, env, "config", snapshot)
+		serveSSE(w, r, a.store, heartbeat, env, "config", snapshot)
 	}
 }

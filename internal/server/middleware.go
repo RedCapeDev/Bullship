@@ -75,12 +75,16 @@ func (a *App) require(types ...auth.KeyType) func(http.Handler) http.Handler {
 	}
 }
 
+func isAdmin(p auth.Principal) bool {
+	return p.RootRole == "admin" || (p.Kind == "apikey" && p.KeyType == auth.KeyAdmin)
+}
+
 func (a *App) requireRootAdmin() func(http.Handler) http.Handler {
 	requireAuthenticated := a.require()
 	return func(next http.Handler) http.Handler {
 		return requireAuthenticated(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			p, _ := auth.PrincipalFrom(r.Context())
-			if p.Kind == "user" && p.RootRole != "admin" {
+			if !isAdmin(p) {
 				reply(w, nil, fmt.Errorf("%w: admin required", auth.ErrForbidden))
 				return
 			}

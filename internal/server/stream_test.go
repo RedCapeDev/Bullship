@@ -293,7 +293,7 @@ func TestStreamUnsubscribesOnDisconnect(t *testing.T) {
 func TestStreamHeadersAndHeartbeat(t *testing.T) {
 	app, _ := newTestApp(t)
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /api/environments/{env}/stream", streamHandler(app.store, 20*time.Millisecond))
+	mux.HandleFunc("GET /api/environments/{env}/stream", app.streamHandler(20*time.Millisecond))
 	srv := httptest.NewServer(mux)
 	defer srv.Close()
 	res, r, cancel := openStream(t, srv, "production", "")

@@ -51,6 +51,7 @@ func (a *App) projectRoutes(mux *http.ServeMux) {
 			return
 		}
 		a.authz.SetProjectVisibility(p.Key, p.Visibility)
+		a.store.Broker.PublishAll()
 		reply(w, p, nil)
 	})))
 	mux.Handle("DELETE /api/projects/{project}", admin(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

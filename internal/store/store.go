@@ -221,7 +221,7 @@ func (s *Store) Config(env string, projects []string) (*eval.Config, bool) {
 		return nil, false
 	}
 	all := false
-	if len(projects) == 0 {
+	if projects == nil {
 		all = true
 	} else {
 		for _, p := range projects {
