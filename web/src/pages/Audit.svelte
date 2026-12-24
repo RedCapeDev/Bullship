@@ -1,8 +1,9 @@
 <script lang="ts">
-  import { listEvents, type AuditEvent } from '../api'
-  import { errMsg, notify } from '../store.svelte'
+  import { exportEvents, listEvents, type AuditEvent, type AuditQuery } from '../api'
+  import { db, errMsg, notify, ui } from '../store.svelte'
   import Skeleton from '../Skeleton.svelte'
   import { fadeOut, pop } from '../motion'
+  import JsonDiff from '../components/JsonDiff.svelte'
 
   const types = [
     'flag.created', 'flag.updated', 'flag.deleted', 'state.updated',
@@ -24,10 +25,36 @@
 
   let events = $state<AuditEvent[]>([])
   let type = $state('')
+  let project = $state('')
+  let env = $state('')
+  let flag = $state(ui.auditFlag)
+  let actor = $state('')
+  let from = $state('')
+  let to = $state('')
   let shown = $state<number | null>(null)
   let loading = $state(true)
   let loadingMore = $state(false)
+  let exporting = $state(false)
   let hasMore = $state(false)
+  let requestID = 0
+
+  function iso(value: string) {
+    if (!value) return undefined
+    const date = new Date(value)
+    return Number.isNaN(date.getTime()) ? undefined : date.toISOString()
+  }
+
+  function query(): AuditQuery {
+    return {
+      type: type || undefined,
+      project: project || undefined,
+      env: env || undefined,
+      flag: flag.trim() || undefined,
+      actor: actor.trim() || undefined,
+      from: iso(from),
+      to: iso(to),
+    }
+  }
 
   function diff(data: unknown) {
     const d = data as Saved
@@ -42,39 +69,68 @@
   }
 
   $effect(() => {
-    const t = type
+    const filters = query()
+    const id = ++requestID
     shown = null
     loading = true
     loadingMore = false
     hasMore = false
     events = []
-    listEvents({ type: t || undefined, limit: pageSize })
+    listEvents({ ...filters, limit: pageSize })
       .then(
-        (e) => {
-          if (t !== type) return
-          events = e
-          hasMore = e.length === pageSize
+        (page) => {
+          if (id !== requestID) return
+          events = page
+          hasMore = page.length === pageSize
         },
-        (e) => t === type && notify(errMsg(e), 'err'),
+        (e) => id === requestID && notify(errMsg(e), 'err'),
       )
-      .finally(() => t === type && (loading = false))
+      .finally(() => id === requestID && (loading = false))
   })
 
   async function loadMore() {
-    const t = type
-    const before = events.at(-1)?.id
-    if (before === undefined || loadingMore) return
+    const filters = query()
+    const id = requestID
+    const cursor = events.at(-1)?.id
+    if (cursor === undefined || loadingMore) return
     loadingMore = true
     try {
-      const page = await listEvents({ type: t || undefined, limit: pageSize, before })
-      if (t !== type) return
+      const page = await listEvents({ ...filters, limit: pageSize, cursor })
+      if (id !== requestID) return
       events = [...events, ...page]
       hasMore = page.length === pageSize
     } catch (e) {
-      if (t === type) notify(errMsg(e), 'err')
+      if (id === requestID) notify(errMsg(e), 'err')
     } finally {
-      if (t === type) loadingMore = false
+      if (id === requestID) loadingMore = false
     }
+  }
+
+  async function download() {
+    exporting = true
+    try {
+      const blob = await exportEvents(query())
+      const url = URL.createObjectURL(blob)
+      const link = document.createElement('a')
+      link.href = url
+      link.download = 'bullship-audit.ndjson'
+      link.click()
+      URL.revokeObjectURL(url)
+    } catch (e) {
+      notify(errMsg(e), 'err')
+    } finally {
+      exporting = false
+    }
+  }
+
+  function clearFilters() {
+    type = ''
+    project = ''
+    env = ''
+    flag = ''
+    actor = ''
+    from = ''
+    to = ''
   }
 </script>
 
@@ -82,13 +138,48 @@
   <header class="head">
     <div>
       <h1>Audit</h1>
-      <p>Last {events.length} events</p>
+      <p>{events.length} events in this view</p>
     </div>
-    <select aria-label="Event type" bind:value={type}>
-      <option value="">all</option>
-      {#each types as t (t)}<option value={t}>{t}</option>{/each}
-    </select>
+    <div class="head-actions">
+      <button class="secondary" type="button" disabled={exporting} onclick={download}>
+        {exporting ? 'Exporting…' : 'Export NDJSON'}
+      </button>
+      <button class="secondary" type="button" onclick={clearFilters}>Clear filters</button>
+    </div>
   </header>
+
+  <div class="filters">
+    <label>Event type
+      <select aria-label="Event type" bind:value={type}>
+        <option value="">All types</option>
+        {#each types as t (t)}<option value={t}>{t}</option>{/each}
+      </select>
+    </label>
+    <label>Project
+      <select bind:value={project}>
+        <option value="">All projects</option>
+        {#each db.projects as p (p.key)}<option value={p.key}>{p.key}</option>{/each}
+      </select>
+    </label>
+    <label>Environment
+      <select bind:value={env}>
+        <option value="">All environments</option>
+        {#each db.envs as e (e.key)}<option value={e.key}>{e.name || e.key}</option>{/each}
+      </select>
+    </label>
+    <label>Flag
+      <input class="mono" placeholder="Flag key" bind:value={flag} />
+    </label>
+    <label>Actor
+      <input placeholder="ID, name, or type" bind:value={actor} />
+    </label>
+    <label>From
+      <input type="datetime-local" bind:value={from} />
+    </label>
+    <label>To
+      <input type="datetime-local" bind:value={to} />
+    </label>
+  </div>
 
   <div class="table" aria-busy={loading}>
     <div class="grid" style="--cols: 180px minmax(0,1fr) 170px minmax(0,1.4fr)">
@@ -96,28 +187,33 @@
       {#if loading}
         <Skeleton rows={8} cols={4} />
       {:else}
-      {#each events as e (e.id)}
-        <div class="tr">
-          <span class="dim">{new Date(e.at).toLocaleString()}</span>
-          <span>{e.actor_name}<small class="dim">{e.actor_type}</small></span>
-          <span class="mono dim">{e.type}</span>
-          <button class="link mono" type="button" aria-expanded={shown === e.id} onclick={() => (shown = shown === e.id ? null : e.id)}>{e.target}</button>
-        </div>
-        {#if shown === e.id}
-          <div class="detail" in:pop out:fadeOut>
-            {#if e.type === 'pipeline.saved'}
-              {@const d = diff(e.data)}
-              <p class="mono">added: {d.added.join(', ') || 'none'}</p>
-              <p class="mono">removed: {d.removed.join(', ') || 'none'}</p>
-              <p class="mono">changed: {d.changed.join(', ') || 'none'}</p>
-            {:else}
-              <pre>{JSON.stringify(e.data, null, 2)}</pre>
-            {/if}
+        {#each events as e (e.id)}
+          <div class="tr">
+            <span class="dim">{new Date(e.at).toLocaleString()}</span>
+            <span>{e.actor_name}<small class="dim">{e.actor_type}</small></span>
+            <span class="mono dim">{e.type}</span>
+            <button class="link mono" type="button" aria-expanded={shown === e.id} onclick={() => (shown = shown === e.id ? null : e.id)}>{e.target}</button>
           </div>
-        {/if}
-      {:else}
-        <div class="empty"><b>No events</b>Nothing matches this filter.</div>
-      {/each}
+          {#if shown === e.id}
+            <div class="detail" in:pop out:fadeOut>
+              <p>{e.ip || 'Unknown IP'} · {e.user_agent || 'Unknown user agent'}</p>
+              {#if e.type === 'pipeline.saved'}
+                {@const d = diff(e.data)}
+                <p class="mono">added: {d.added.join(', ') || 'none'}</p>
+                <p class="mono">removed: {d.removed.join(', ') || 'none'}</p>
+                <p class="mono">changed: {d.changed.join(', ') || 'none'}</p>
+              {:else if e.before !== null && e.before !== undefined}
+                <JsonDiff before={e.before} after={e.data} />
+              {:else if e.type === 'state.updated'}
+                <JsonDiff before={e.before} after={e.data} />
+              {:else}
+                <pre>{JSON.stringify(e.data, null, 2)}</pre>
+              {/if}
+            </div>
+          {/if}
+        {:else}
+          <div class="empty"><b>No events</b>Nothing matches this filter.</div>
+        {/each}
       {/if}
     </div>
   </div>
@@ -129,6 +225,26 @@
 </div>
 
 <style>
+  .head-actions {
+    display: flex;
+    gap: 8px;
+  }
+  .filters {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+    gap: 10px;
+    margin-bottom: 14px;
+  }
+  .filters label {
+    display: grid;
+    gap: 5px;
+    color: var(--soft);
+    font-size: 12px;
+  }
+  .filters input,
+  .filters select {
+    min-width: 0;
+  }
   .tr span small {
     display: block;
   }
@@ -140,12 +256,18 @@
     color: var(--soft);
   }
   .detail p {
-    margin: 2px 0;
+    margin: 2px 0 8px;
   }
   .detail pre {
     margin: 0;
     white-space: pre-wrap;
     overflow-wrap: anywhere;
     font: 12px var(--mono);
+  }
+  @media (max-width: 640px) {
+    .head-actions {
+      grid-template-columns: 1fr;
+      flex-wrap: wrap;
+    }
   }
 </style>

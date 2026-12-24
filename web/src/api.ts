@@ -2,7 +2,25 @@ export type Condition = { attr: string; op: string; value: unknown }
 export type Rollout = { percent: number; stickiness?: string }
 export type Variant = { value: unknown; weight: number }
 export type Rule = { conditions: Condition[]; segments?: string[]; value: unknown; rollout?: Rollout; variants?: Variant[] }
-export type State = { enabled: boolean; default: unknown; rules: Rule[] }
+export type State = { enabled: boolean; default: unknown; rules: Rule[]; version?: number }
+export type Change = { op: 'set_state' | 'clear_state'; flag: string; payload?: State; base_version: number }
+export type Approval = { user_id: number; at: string }
+export type ChangeRequest = {
+  id: number
+  project: string
+  env: string
+  title: string
+  state: 'draft' | 'in_review' | 'approved' | 'scheduled' | 'applied' | 'rejected' | 'cancelled' | 'conflict' | 'failed'
+  author_id: number
+  changes: Change[]
+  approvals: Approval[]
+  scheduled_at?: string
+  error?: string
+  created_at: string
+  updated_at: string
+  revision: string
+}
+export type CRSettings = { project: string; env: string; enabled: boolean; required_approvals: number }
 export type FlagView = { key: string; description: string; project: string; environments: Record<string, State> }
 export type Project = { key: string; name: string; description: string; visibility: 'open' | 'protected' | 'private' }
 export type Env = { key: string; name: string }
@@ -93,11 +111,14 @@ export type AuditEvent = {
   actor_type: string
   actor_id: string
   actor_name: string
+  ip: string
+  user_agent: string
   type: string
   project: string
   env: string
   flag: string
   target: string
+  before: unknown
   data: unknown
 }
 export type RunRequest = { version?: number; params: Record<string, string> }
@@ -323,6 +344,29 @@ const qs = (q: Record<string, string | number | undefined>) => {
   return s ? `?${s}` : ''
 }
 
+export const listCRs = (filters: { project?: string; env?: string; state?: string } = {}) =>
+  call<ChangeRequest[]>('GET', `/api/change-requests${qs(filters)}`)
+export const getCR = (id: number) => call<ChangeRequest>('GET', `/api/change-requests/${id}`)
+export const createCR = (body: {
+  project: string
+  env: string
+  title: string
+  changes: Array<Omit<Change, 'base_version'>>
+}) =>
+  call<ChangeRequest>('POST', '/api/change-requests', body)
+export const updateCR = (id: number, body: { title: string; changes: Change[] }) =>
+  call<ChangeRequest>('PUT', `/api/change-requests/${id}`, body)
+export const crAction = (id: number, action: string, body?: unknown) =>
+  call<ChangeRequest>('POST', `/api/change-requests/${id}/${encodeURIComponent(action)}`, body)
+export const getCRSettings = (project: string, env: string) =>
+  call<CRSettings>('GET', `/api/projects/${encodeURIComponent(project)}/environments/${encodeURIComponent(env)}/change-requests`)
+export const putCRSettings = (settings: CRSettings) =>
+  call<CRSettings>(
+    'PUT',
+    `/api/projects/${encodeURIComponent(settings.project)}/environments/${encodeURIComponent(settings.env)}/change-requests`,
+    settings,
+  )
+
 export const listPipelines = () => call<Pipeline[]>('GET', '/api/pipelines')
 export const getPipeline = (id: string) => call<Pipeline>('GET', pid(id))
 export const getPipelineVersion = (id: string, v: number) => call<Graph>('GET', `${pid(id)}/versions/${v}`)
@@ -346,8 +390,23 @@ export const stepLog = async (run: string, node: string) =>
   (await call<{ log: string }>('GET', `${rid(run)}/steps/${encodeURIComponent(node)}/log`)).log
 
 export const listReleases = () => call<{ envs: Env[]; releases: Release[] }>('GET', '/api/releases')
-export const listEvents = (q: { type?: string; target?: string; limit?: number; before?: number } = {}) =>
+export type AuditQuery = {
+  type?: string
+  target?: string
+  project?: string
+  env?: string
+  flag?: string
+  actor?: string
+  from?: string
+  to?: string
+  limit?: number
+  cursor?: number
+  before?: number
+}
+export const listEvents = (q: AuditQuery = {}) =>
   call<AuditEvent[]>('GET', `/api/events${qs(q)}`)
+export const exportEvents = async (q: AuditQuery = {}) =>
+  (await send('GET', `/api/events/export${qs(q)}`)).blob()
 
 export const monitorStatus = (signal?: AbortSignal) => call<MonitorStatus>('GET', '/api/monitor/status', undefined, signal)
 export const monitorPods = (namespace: string, signal?: AbortSignal) =>

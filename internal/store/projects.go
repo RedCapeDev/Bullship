@@ -57,6 +57,19 @@ func (s *Store) PutProject(ctx context.Context, p Project) error {
 		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM projects WHERE key=?`, p.Key).Scan(&count); err != nil {
 			return err
 		}
+		var before json.RawMessage
+		if count > 0 {
+			var old Project
+			if err := tx.QueryRowContext(ctx, `SELECT key,name,description,visibility FROM projects WHERE key=?`, p.Key).
+				Scan(&old.Key, &old.Name, &old.Description, &old.Visibility); err != nil {
+				return err
+			}
+			encoded, err := json.Marshal(old)
+			if err != nil {
+				return err
+			}
+			before = encoded
+		}
 		_, err := tx.ExecContext(ctx, `INSERT INTO projects(key,name,description,visibility) VALUES(?,?,?,?)
 			ON CONFLICT(key) DO UPDATE SET name=excluded.name, description=excluded.description, visibility=excluded.visibility`, p.Key, p.Name, p.Description, p.Visibility)
 		if err != nil {
@@ -70,7 +83,7 @@ func (s *Store) PutProject(ctx context.Context, p Project) error {
 		if count == 0 {
 			typ = "project.created"
 		}
-		return recordEvent(ctx, tx, Event{Type: typ, Project: p.Key, Data: data})
+		return recordEvent(ctx, tx, Event{Type: typ, Project: p.Key, Before: before, Data: data})
 	})
 	if err != nil {
 		return err
@@ -105,16 +118,39 @@ func (s *Store) DeleteProject(ctx context.Context, key string) error {
 		}
 	}
 	err := s.tx(ctx, func(tx *sql.Tx) error {
+		if err := noOpenChangeRequests(ctx, tx, "project=?", key); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM change_requests WHERE project=?`, key); err != nil {
+			return err
+		}
+		var before Project
+		if err := tx.QueryRowContext(ctx, `SELECT key,name,description,visibility FROM projects WHERE key=?`, key).
+			Scan(&before.Key, &before.Name, &before.Description, &before.Visibility); err != nil {
+			return err
+		}
+		beforeJSON, err := json.Marshal(before)
+		if err != nil {
+			return err
+		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM projects WHERE key=?`, key); err != nil {
 			return err
 		}
-		return recordEvent(ctx, tx, Event{Type: "project.deleted", Project: key})
+		if _, err := tx.ExecContext(ctx, `DELETE FROM cr_settings WHERE project=?`, key); err != nil {
+			return err
+		}
+		return recordEvent(ctx, tx, Event{Type: "project.deleted", Project: key, Before: beforeJSON})
 	})
 	if err != nil {
 		return err
 	}
 	s.mu.Lock()
 	delete(s.projects, key)
+	for id := range s.crSettings {
+		if id[0] == key {
+			delete(s.crSettings, id)
+		}
+	}
 	s.mu.Unlock()
 	return nil
 }

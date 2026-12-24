@@ -17,6 +17,7 @@ import (
 	"github.com/bullship-industries/bullship/internal/kube"
 	"github.com/bullship-industries/bullship/internal/monitor"
 	"github.com/bullship-industries/bullship/internal/pipeline"
+	"github.com/bullship-industries/bullship/internal/scheduler"
 	"github.com/bullship-industries/bullship/internal/store"
 	"github.com/bullship-industries/bullship/web"
 )
@@ -31,6 +32,8 @@ type App struct {
 	authz  *auth.Authz
 	pipes  *pipeline.Repo
 	engine *pipeline.Engine
+	sched  *scheduler.Scheduler
+	now    func() time.Time
 	kube   *kube.Kube
 	prom   *monitor.Prom
 	ops    ops
@@ -87,8 +90,9 @@ func New(cfg config.Config) (*App, error) {
 		lock.Close()
 		return nil, err
 	}
-	pipes := pipeline.NewRepo(db, time.Now)
-	a := &App{cfg: cfg, db: db, lock: lock, store: st, auth: au, authz: authz, pipes: pipes, kube: kubeClient(cfg)}
+	now := time.Now
+	pipes := pipeline.NewRepo(db, now)
+	a := &App{cfg: cfg, db: db, lock: lock, store: st, auth: au, authz: authz, pipes: pipes, kube: kubeClient(cfg), now: now}
 	if cfg.PrometheusURL != "" {
 		a.prom = monitor.NewProm(cfg.PrometheusURL)
 	}
@@ -96,10 +100,18 @@ func New(cfg config.Config) (*App, error) {
 	if a.kube != nil {
 		jobs = a.kube
 	}
-	a.engine = pipeline.NewEngine(pipes, st, jobs, time.Now)
+	a.engine = pipeline.NewEngine(pipes, st, jobs, now)
 	a.engine.SetJobDefaults(kube.JobDefaults{Namespace: cfg.StepNamespace, ServiceAccount: cfg.StepServiceAccount})
 	a.ops.started = time.Now()
+	a.sched = scheduler.New(db, func() time.Time { return a.now() })
+	a.sched.Every("audit.purge", 24*time.Hour, a.purgeAudit)
+	st.InitCR(a.sched, func() time.Time { return a.now() })
+	a.sched.Start(context.Background())
 	return a, nil
+}
+
+func (a *App) withTx(ctx context.Context, fn func(*sql.Tx) error) error {
+	return a.store.WithTx(ctx, fn)
 }
 
 // Handler is the HTTP API and the embedded UI.
@@ -113,6 +125,7 @@ func (a *App) Handler() http.Handler {
 	a.segmentRoutes(mux)
 	a.apiKeyRoutes(mux)
 	a.auditRoutes(mux)
+	a.changeRequestRoutes(mux)
 	a.pipelineRoutes(mux)
 	a.monitorRoutes(mux)
 	sdk := a.require(auth.KeyServer, auth.KeyClient)
@@ -199,6 +212,9 @@ func kubeClient(cfg config.Config) *kube.Kube {
 func (a *App) Close() error {
 	if a.engine != nil {
 		a.engine.Stop()
+	}
+	if a.sched != nil {
+		a.sched.Stop()
 	}
 	if a.auth != nil {
 		a.auth.Close()

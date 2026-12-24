@@ -26,11 +26,11 @@ func TestPutStateResponseAndDefaults(t *testing.T) {
 	_, srv := newTestApp(t)
 	put(t, srv, "/api/flags/f", `{}`)
 	code, body := do(t, srv, "PUT", "/api/environments/production/flags/f", `{"enabled":true}`)
-	if code != 200 || strings.TrimSpace(body) != `{"enabled":true,"default":false,"rules":[]}` {
+	if code != 200 || strings.TrimSpace(body) != `{"enabled":true,"default":false,"rules":[],"version":1}` {
 		t.Fatalf("%d %s", code, body)
 	}
 	_, list := do(t, srv, "GET", "/api/flags", "")
-	if !strings.Contains(list, `"production":{"enabled":true,"default":false,"rules":[]}`) {
+	if !strings.Contains(list, `"production":{"enabled":true,"default":false,"rules":[],"version":1}`) {
 		t.Fatal(list)
 	}
 }

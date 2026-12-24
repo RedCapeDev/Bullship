@@ -10,7 +10,7 @@ import (
 // once released; PRAGMA user_version records how many have run.
 type migration func(tx *sql.Tx) error
 
-var migrations = []migration{migration0, migration1, migration2, migration3, migration4, migration5, migration6, migration7}
+var migrations = []migration{migration0, migration1, migration2, migration3, migration4, migration5, migration6, migration7, migration8, migration9, migration10, migration11}
 
 func migrate(db *sql.DB) error { return runMigrations(db, migrations) }
 
@@ -275,6 +275,77 @@ ALTER TABLE events ADD COLUMN flag TEXT NOT NULL DEFAULT '';
 CREATE INDEX events_project_at ON events(project, at);
 CREATE INDEX events_env_at ON events(env, at);
 CREATE INDEX events_flag_at ON events(flag, at);`)
+	return err
+}
+
+func migration8(tx *sql.Tx) error {
+	_, err := tx.Exec(`
+CREATE TABLE jobs (
+	id      INTEGER PRIMARY KEY AUTOINCREMENT,
+	kind    TEXT NOT NULL,
+	ref     TEXT NOT NULL,
+	due_at  INTEGER NOT NULL,
+	state   TEXT NOT NULL DEFAULT 'pending' CHECK(state IN ('pending','done','failed','cancelled')),
+	error   TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX jobs_due ON jobs(state, due_at);`)
+	return err
+}
+
+func migration9(tx *sql.Tx) error {
+	_, err := tx.Exec(`
+ALTER TABLE events ADD COLUMN before_state TEXT;
+ALTER TABLE events ADD COLUMN ip TEXT NOT NULL DEFAULT '';
+ALTER TABLE events ADD COLUMN user_agent TEXT NOT NULL DEFAULT '';
+CREATE INDEX events_flag_id ON events(flag, id);
+CREATE INDEX events_project_id ON events(project, id);
+CREATE INDEX events_env_id ON events(env, id);`)
+	return err
+}
+
+func migration10(tx *sql.Tx) error {
+	_, err := tx.Exec(`
+ALTER TABLE flag_env ADD COLUMN version INTEGER NOT NULL DEFAULT 0;
+UPDATE flag_env SET version=1;
+CREATE TABLE cr_settings (
+	project TEXT NOT NULL,
+	env TEXT NOT NULL,
+	enabled INTEGER NOT NULL DEFAULT 0,
+	required_approvals INTEGER NOT NULL DEFAULT 1 CHECK(required_approvals >= 1),
+	PRIMARY KEY(project, env)
+) WITHOUT ROWID;
+CREATE TABLE change_requests (
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	project TEXT NOT NULL,
+	env TEXT NOT NULL,
+	title TEXT NOT NULL,
+	state TEXT NOT NULL,
+	author_id INTEGER NOT NULL DEFAULT 0,
+	changes TEXT NOT NULL,
+	approvals TEXT NOT NULL DEFAULT '[]',
+	scheduled_at TEXT,
+	job_id INTEGER,
+	error TEXT NOT NULL DEFAULT '',
+	created_at TEXT NOT NULL,
+	updated_at TEXT NOT NULL
+);
+CREATE INDEX change_requests_env ON change_requests(project, env, state);`)
+	return err
+}
+
+func migration11(tx *sql.Tx) error {
+	_, err := tx.Exec(`
+CREATE TABLE flag_env_versions (
+	flag_key TEXT NOT NULL,
+	env_key  TEXT NOT NULL,
+	version  INTEGER NOT NULL,
+	PRIMARY KEY(flag_key, env_key)
+) WITHOUT ROWID;
+CREATE TABLE deleted_flags (
+	flag_key TEXT PRIMARY KEY,
+	project  TEXT NOT NULL
+) WITHOUT ROWID;
+ALTER TABLE change_requests ADD COLUMN segments TEXT NOT NULL DEFAULT '{}';`)
 	return err
 }
 

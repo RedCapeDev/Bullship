@@ -8,6 +8,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/bullship-industries/bullship/internal/audit"
 	"github.com/bullship-industries/bullship/internal/auth"
 )
 
@@ -92,7 +93,8 @@ func (a *App) observe(next http.Handler) http.Handler {
 		start := time.Now()
 		sw := &statusWriter{ResponseWriter: w}
 		who := &caller{}
-		r = r.WithContext(context.WithValue(r.Context(), callerKey{}, who))
+		ctx := audit.WithRequest(r.Context(), audit.Request{IP: clientIP(r, a.cfg.TrustedProxies), UserAgent: r.UserAgent()})
+		r = r.WithContext(context.WithValue(ctx, callerKey{}, who))
 		next.ServeHTTP(sw, r)
 		if sw.code == 0 {
 			sw.code = http.StatusOK

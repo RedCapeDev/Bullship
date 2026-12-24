@@ -144,7 +144,7 @@ B4 adds whatever M2 does not already ship for human users.
   - `private`: only members see the project; it is hidden from lists, and other users get 404.
 - One authorizer, `authorize(principal, permission, project, env) error`. Every mutating handler calls it, and the decision is computed from an in-memory copy of roles and assignments.
 
-### B6: Advanced audit log and event timeline (extends M4)
+### B6: Advanced audit log and event timeline (extends M4) *(implemented)*
 - Each event records `id, at, actor_type (user|service_account|api_key|system|action), actor_id, ip, user_agent, type, project, env, flag, before JSON, after JSON`.
 - The client IP comes from `X-Forwarded-For` only when the peer address is in `BULLSHIP_TRUSTED_PROXIES` (a CIDR list). Otherwise it is the remote address.
 - Retention setting `audit_retention_days`: default 365, `0` = keep forever. A purge runs once a day.
@@ -152,7 +152,9 @@ B4 adds whatever M2 does not already ship for human users.
 - Export: `GET /api/events/export?from=&to=` streams NDJSON.
 
 ### B7: Change requests and scheduled changes
-- Each (project, env) has a setting `{enabled, required_approvals ≥ 1}`. The UI Settings mock already shows "Require change approval".
+> **Status: IMPLEMENTED.**
+
+- Each (project, env) has a setting `{enabled, required_approvals ≥ 1}`. The UI exposes a policy control for each project/environment pair.
 - When enabled, direct state writes to that env return 409 `change request required`. A global `DELETE /api/flags/{key}` returns 409 while the flag has state with `enabled=true` in any env that requires change requests. The way to remove it is a request that clears that state first.
 - `POST /api/change-requests {project, env, title, changes: [{op: set_state|clear_state, flag, payload}]}`. Requests are env-scoped only. `clear_state` deletes the `flag_env` row, so the flag reads as disabled there, and never touches other envs. Each change records the target's `version` at creation (new integer column on `flag_env`, incremented on every write; a missing row counts as version 0).
 - Lifecycle: `draft → in_review → approved → applied`, with side exits `rejected` and `cancelled`. Approvals come from distinct users holding `changerequest.approve` for that env. The author cannot approve their own request. Any edit after an approval resets approvals.

@@ -235,12 +235,19 @@ func (z *Authz) PutRole(ctx context.Context, r Role) error {
 	if r.Grants == nil {
 		r.Grants = []Grant{}
 	}
+	var before json.RawMessage
 	raw, err := json.Marshal(r.Grants)
 	if err != nil {
 		return err
 	}
 	z.mu.Lock()
 	defer z.mu.Unlock()
+	if old, existed := z.roles[r.Key]; existed {
+		before, err = json.Marshal(old)
+		if err != nil {
+			return err
+		}
+	}
 	if old, ok := z.roles[r.Key]; ok && old.Builtin {
 		return fmt.Errorf("%w: built-in role %s", store.ErrConflict, r.Key)
 	}
@@ -280,7 +287,7 @@ func (z *Authz) PutRole(ctx context.Context, r Role) error {
 		if count == 0 {
 			typ = "role.created"
 		}
-		return audit.Record(ctx, tx, audit.Event{Type: typ, Target: r.Key, Data: data})
+		return audit.Record(ctx, tx, audit.Event{Type: typ, Target: r.Key, Before: before, Data: data})
 	})
 	if err != nil {
 		return err
@@ -317,11 +324,15 @@ func (z *Authz) DeleteRole(ctx context.Context, key string) error {
 	if isDefault {
 		return fmt.Errorf("%w: role %s is the default root role", store.ErrConflict, key)
 	}
+	before, err := json.Marshal(r)
+	if err != nil {
+		return err
+	}
 	if err := audit.WithTx(ctx, z.db, func(tx *sql.Tx) error {
 		if _, err := tx.ExecContext(ctx, `DELETE FROM roles WHERE key=?`, key); err != nil {
 			return err
 		}
-		return audit.Record(ctx, tx, audit.Event{Type: "role.deleted", Target: key})
+		return audit.Record(ctx, tx, audit.Event{Type: "role.deleted", Target: key, Before: before})
 	}); err != nil {
 		return err
 	}
@@ -383,6 +394,15 @@ func (z *Authz) PutGroup(ctx context.Context, g Group) error {
 		g.Members = append(g.Members, id)
 	}
 	sort.Slice(g.Members, func(i, j int) bool { return g.Members[i] < g.Members[j] })
+	old, existed := z.groups[g.Key]
+	var before json.RawMessage
+	if existed {
+		encoded, err := json.Marshal(old)
+		if err != nil {
+			return err
+		}
+		before = encoded
+	}
 	data, err := json.Marshal(g)
 	if err != nil {
 		return err
@@ -408,7 +428,7 @@ func (z *Authz) PutGroup(ctx context.Context, g Group) error {
 		if count == 0 {
 			typ = "group.created"
 		}
-		return audit.Record(ctx, tx, audit.Event{Type: typ, Target: g.Key, Data: data})
+		return audit.Record(ctx, tx, audit.Event{Type: typ, Target: g.Key, Before: before, Data: data})
 	})
 	if err != nil {
 		return err
@@ -420,8 +440,13 @@ func (z *Authz) PutGroup(ctx context.Context, g Group) error {
 func (z *Authz) DeleteGroup(ctx context.Context, key string) error {
 	z.mu.Lock()
 	defer z.mu.Unlock()
-	if _, ok := z.groups[key]; !ok {
+	group, ok := z.groups[key]
+	if !ok {
 		return fmt.Errorf("%w: group %s", store.ErrNotFound, key)
+	}
+	before, err := json.Marshal(group)
+	if err != nil {
+		return err
 	}
 	if err := audit.WithTx(ctx, z.db, func(tx *sql.Tx) error {
 		if _, err := tx.ExecContext(ctx, `DELETE FROM assignments WHERE principal_type='group' AND principal_id=?`, key); err != nil {
@@ -433,7 +458,7 @@ func (z *Authz) DeleteGroup(ctx context.Context, key string) error {
 		if _, err := tx.ExecContext(ctx, `DELETE FROM groups WHERE key=?`, key); err != nil {
 			return err
 		}
-		return audit.Record(ctx, tx, audit.Event{Type: "group.deleted", Target: key})
+		return audit.Record(ctx, tx, audit.Event{Type: "group.deleted", Target: key, Before: before})
 	}); err != nil {
 		return err
 	}
@@ -514,6 +539,10 @@ func (z *Authz) SetAssignments(ctx context.Context, project string, assignments 
 	if err != nil {
 		return err
 	}
+	before, err := json.Marshal(z.assign[project])
+	if err != nil {
+		return err
+	}
 	if err := audit.WithTx(ctx, z.db, func(tx *sql.Tx) error {
 		if _, err := tx.ExecContext(ctx, `DELETE FROM assignments WHERE project=?`, project); err != nil {
 			return err
@@ -523,7 +552,7 @@ func (z *Authz) SetAssignments(ctx context.Context, project string, assignments 
 				return err
 			}
 		}
-		return audit.Record(ctx, tx, audit.Event{Type: "access.updated", Project: project, Data: data})
+		return audit.Record(ctx, tx, audit.Event{Type: "access.updated", Project: project, Before: before, Data: data})
 	}); err != nil {
 		return err
 	}
@@ -593,7 +622,10 @@ func (z *Authz) SyncOIDCGroups(ctx context.Context, userID int64, claimValues []
 	}
 	if err := audit.WithTx(ctx, z.db, func(tx *sql.Tx) error {
 		for _, c := range changes {
-			var err error
+			before, err := json.Marshal(z.groups[c.key])
+			if err != nil {
+				return err
+			}
 			if c.add {
 				_, err = tx.ExecContext(ctx, `INSERT INTO group_members(group_key,user_id) VALUES(?,?)`, c.key, userID)
 			} else {
@@ -613,7 +645,7 @@ func (z *Authz) SyncOIDCGroups(ctx context.Context, userID int64, claimValues []
 			if err != nil {
 				return err
 			}
-			if err := audit.Record(ctx, tx, audit.Event{Type: "group.updated", Target: c.key, Data: data}); err != nil {
+			if err := audit.Record(ctx, tx, audit.Event{Type: "group.updated", Target: c.key, Before: before, Data: data}); err != nil {
 				return err
 			}
 		}

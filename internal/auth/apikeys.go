@@ -446,13 +446,17 @@ func (a *Auth) RevokeKey(ctx context.Context, id string) error {
 		if !ok {
 			return fmt.Errorf("%w: key %s", store.ErrNotFound, id)
 		}
+		before, err := json.Marshal(e.APIKey)
+		if err != nil {
+			return err
+		}
 		revoked := e.APIKey
 		revoked.RevokedAt = &now
 		data, err := json.Marshal(revoked)
 		if err != nil {
 			return err
 		}
-		return audit.Record(ctx, tx, audit.Event{Type: "apikey.revoked", Env: e.Env, Target: e.Name, Data: data})
+		return audit.Record(ctx, tx, audit.Event{Type: "apikey.revoked", Env: e.Env, Target: e.Name, Before: before, Data: data})
 	}); err != nil {
 		return err
 	}

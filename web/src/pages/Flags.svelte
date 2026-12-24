@@ -9,6 +9,8 @@
   import { flip } from 'svelte/animate'
   import { DUR, fadeIn, fadeOut, ms, pop } from '../motion'
   import RuleEditor from '../pipelines/RuleEditor.svelte'
+  import Timeline from '../components/Timeline.svelte'
+  import CRDialog from '../components/CRDialog.svelte'
 
   let q = $state('')
   let creating = $state(false)
@@ -18,9 +20,11 @@
   let pending: { flag: FlagView; env: Env; on: boolean } | null = $state(null)
   let dialog: HTMLDialogElement | undefined = $state()
   let detail = $state<FlagView | null>(null)
+  let showTimeline = $state(false)
   let detailEnv = $state('')
   let detailState = $state<State | null>(null)
   let detailError = $state('')
+  let crIntent: { project: string; env: string; flag: string; payload: State } | null = $state(null)
 
   const visible = $derived(
     db.flags.filter(
@@ -71,6 +75,7 @@
 
   function openDetail(flag: FlagView) {
     detail = flag
+    showTimeline = false
     detailEnv = db.envs[0]?.key ?? ''
     selectDetailEnv(detailEnv)
   }
@@ -94,8 +99,17 @@
       await refresh()
       notify(`${detail.key} rules saved in ${detailEnv}`)
     } catch (e) {
+      if (isCRRequired(e)) {
+        crIntent = { project: detail.project, env: detailEnv, flag: detail.key, payload: structuredClone(detailState) }
+        return
+      }
       detailError = errMsg(e)
     }
+  }
+
+  function isCRRequired(error: unknown) {
+    return typeof error === 'object' && error !== null && 'status' in error && error.status === 409 &&
+      errMsg(error).includes('change request required')
   }
 
   // The spread uses state fetched right before the PUT, so default and rules set through the API are kept.
@@ -105,7 +119,16 @@
     try {
       const current = (await listFlags()).find((f) => f.key === flag.key)?.environments[env.key]
       if (!current) throw new Error(`${flag.key} no longer exists in ${env.name}`)
-      flag.environments[env.key] = await putState(env.key, flag.key, { ...current, enabled: on })
+      const payload = { ...current, enabled: on }
+      try {
+        flag.environments[env.key] = await putState(env.key, flag.key, payload)
+      } catch (e) {
+        if (isCRRequired(e)) {
+          crIntent = { project: flag.project, env: env.key, flag: flag.key, payload }
+          return
+        }
+        throw e
+      }
       notify(`${flag.key} turned ${on ? 'on' : 'off'} in ${env.name}`, on ? 'on' : 'off')
     } catch (e) {
       notify(errMsg(e), 'err')
@@ -219,7 +242,13 @@
       }} /></label>
       <RuleEditor bind:rules={detailState.rules} segments={db.segments} project={detail.project} />
       {#if detailError}<p class="error" role="alert">{detailError}</p>{/if}
-      <div class="panel-foot"><button class="primary" type="button" onclick={saveDetail}>Save rules</button></div>
+      <div class="panel-foot">
+        <button class="secondary" type="button" aria-expanded={showTimeline} onclick={() => showTimeline = !showTimeline}>
+          {showTimeline ? 'Hide timeline' : 'View timeline'}
+        </button>
+        <button class="primary" type="button" onclick={saveDetail}>Save rules</button>
+      </div>
+      {#if showTimeline && detail}<Timeline flag={detail.key} />{/if}
     </section>
   {/if}
 </div>
@@ -228,7 +257,7 @@
   {#if pending}
     {@const name = pending.env.name || pending.env.key}
     <b>Turn {pending.on ? 'on' : 'off'} {pending.flag.key} in {name}?</b>
-    <p>{name} is protected. This change takes effect for all users immediately.</p>
+    <p>Changes to {name} apply immediately unless approval is required.</p>
     <div>
       <button class="secondary" type="button" onclick={() => (pending = null)}>Cancel</button>
       <button class="primary" type="button" onclick={() => pending && apply(pending.flag, pending.env, pending.on)}
@@ -237,3 +266,13 @@
     </div>
   {/if}
 </dialog>
+
+{#if crIntent}
+  <CRDialog
+    project={crIntent.project}
+    env={crIntent.env}
+    flag={crIntent.flag}
+    payload={crIntent.payload}
+    onclose={() => (crIntent = null)}
+  />
+{/if}
