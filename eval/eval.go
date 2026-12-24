@@ -2,14 +2,12 @@ package eval
 
 import (
 	"encoding/json"
-	"reflect"
 	"strconv"
-	"strings"
 )
 
 type Condition struct {
 	Attr  string `json:"attr"`
-	Op    string `json:"op"` // eq, neq, in, contains, gt, lt
+	Op    string `json:"op"` // eq, neq, in, contains, gt, lt, semver_eq, semver_gt, semver_lt, semver_gte, semver_lte, regex
 	Value any    `json:"value"`
 }
 
@@ -40,29 +38,11 @@ func (c Condition) match(ctx map[string]any) bool {
 	if !ok {
 		return false
 	}
-	// reflect.DeepEqual, not ==: comparing two JSON arrays or objects with == panics.
-	switch c.Op {
-	case "eq":
-		return reflect.DeepEqual(got, c.Value)
-	case "neq":
-		return !reflect.DeepEqual(got, c.Value)
-	case "in":
-		list, _ := c.Value.([]any)
-		for _, v := range list {
-			if reflect.DeepEqual(v, got) {
-				return true
-			}
-		}
-	case "contains":
-		g, ok1 := got.(string)
-		v, ok2 := c.Value.(string)
-		return ok1 && ok2 && strings.Contains(g, v)
-	case "gt", "lt":
-		g, ok1 := got.(float64)
-		v, ok2 := c.Value.(float64)
-		return ok1 && ok2 && (c.Op == "gt" && g > v || c.Op == "lt" && g < v)
+	op, ok := operatorFor(c.Op)
+	if !ok {
+		return false
 	}
-	return false
+	return op.match(got, c.Value)
 }
 
 func (r Rule) matches(ctx map[string]any, segments map[string]Segment) bool {
@@ -86,7 +66,6 @@ func (r Rule) matches(ctx map[string]any, segments map[string]Segment) bool {
 }
 
 // Evaluate returns the value for ctx and why it was chosen.
-// ponytail: no percentage rollouts / regex / semver ops yet; add as new Condition ops.
 func (f Flag) Evaluate(ctx map[string]any) (json.RawMessage, string) {
 	return f.evaluate(ctx, nil)
 }

@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { Rule, Segment } from '../api'
+  import { keepsTextValue, olderSdkNote, versionAndRegexOperators } from '../operators'
 
   let { rules = $bindable<Rule[]>([]), segments = [], project = 'default' }:
     { rules: Rule[]; segments: Segment[]; project: string } = $props()
@@ -26,8 +27,13 @@
   }
 
   function setConditionValue(ruleIndex: number, conditionIndex: number, text: string) {
+    const condition = rules[ruleIndex].conditions[conditionIndex]
+    if (keepsTextValue(condition.op)) {
+      condition.value = text
+      return
+    }
     try {
-      rules[ruleIndex].conditions[conditionIndex].value = JSON.parse(text)
+      condition.value = JSON.parse(text)
     } catch {}
   }
 
@@ -56,9 +62,10 @@
               <option value="eq">equals</option><option value="neq">not equals</option>
               <option value="in">in</option><option value="contains">contains</option>
               <option value="gt">greater than</option><option value="lt">less than</option>
+              {#each versionAndRegexOperators as o (o.op)}<option value={o.op}>{o.label}</option>{/each}
             </select>
           </label>
-          <label>Value JSON<input value={JSON.stringify(condition.value)} oninput={(e) => setConditionValue(i, ci, e.currentTarget.value)} /></label>
+          <label>{keepsTextValue(condition.op) ? 'Value text' : 'Value JSON'}<input value={keepsTextValue(condition.op) ? String(condition.value ?? '') : JSON.stringify(condition.value)} oninput={(e) => setConditionValue(i, ci, e.currentTarget.value)} /></label>
           <button class="secondary" type="button" onclick={() => rule.conditions = rule.conditions.filter((_, n) => n !== ci)}>Remove</button>
         </div>
       {/each}

@@ -51,18 +51,6 @@ func (s *Store) validateRuleSegments(project string, rules []eval.Rule) error {
 	return nil
 }
 
-func validCondition(c eval.Condition) bool {
-	if c.Attr == "" {
-		return false
-	}
-	switch c.Op {
-	case "eq", "neq", "in", "contains", "gt", "lt":
-		return true
-	default:
-		return false
-	}
-}
-
 func (s *Store) PutSegment(ctx context.Context, d SegmentDef) error {
 	if !ValidKey(d.Key) {
 		return fmt.Errorf("%w: segment key %q", ErrInvalid, d.Key)
@@ -71,8 +59,11 @@ func (s *Store) PutSegment(ctx context.Context, d SegmentDef) error {
 		return fmt.Errorf("%w: segment %s requires at least one condition", ErrInvalid, d.Key)
 	}
 	for _, c := range d.Conditions {
-		if !validCondition(c) {
+		if c.Attr == "" {
 			return fmt.Errorf("%w: invalid condition for segment %s", ErrInvalid, d.Key)
+		}
+		if err := c.Validate(); err != nil {
+			return fmt.Errorf("%w: invalid condition for segment %s: %v", ErrInvalid, d.Key, err)
 		}
 	}
 	s.wmu.Lock()

@@ -371,10 +371,8 @@ func (a *App) servicePrincipal(id int64) (auth.Principal, bool) {
 
 func validateFilters(filters []eval.Condition) error {
 	for _, f := range filters {
-		switch f.Op {
-		case "eq", "neq", "in", "contains", "gt", "lt":
-		default:
-			return fmt.Errorf("%w: filter operator %q", store.ErrInvalid, f.Op)
+		if err := f.Validate(); err != nil {
+			return fmt.Errorf("%w: filter on %s: %v", store.ErrInvalid, f.Attr, err)
 		}
 		if f.Attr == "" {
 			return fmt.Errorf("%w: every filter needs an attribute", store.ErrInvalid)

@@ -2,6 +2,7 @@
   import Plus from '@lucide/svelte/icons/plus'
   import Trash2 from '@lucide/svelte/icons/trash-2'
   import { deleteSegment, putSegment, type Segment } from '../api'
+  import { keepsTextValue, olderSdkNote, versionAndRegexOperators } from '../operators'
   import { db, errMsg, notify, refresh, run } from '../store.svelte'
 
   let creating = $state(false)
@@ -19,7 +20,7 @@
     formError = ''
     for (const c of form.conditions) {
       if (!c.attr) return (formError = 'Every condition needs an attribute')
-      if (typeof c.value === 'string') {
+      if (typeof c.value === 'string' && !keepsTextValue(c.op)) {
         try {
           c.value = JSON.parse(c.value)
         } catch {}
@@ -59,7 +60,7 @@
           </select>
         </label>
       </div>
-      <div class="panel-head"><b>Conditions</b></div>
+      <div class="panel-head"><b>Conditions</b><small>{olderSdkNote}</small></div>
       {#each form.conditions as c, i}
         <div class="fields">
           <label>Attribute<input bind:value={c.attr} placeholder="plan" /></label>
@@ -68,6 +69,7 @@
               <option value="eq">equals</option><option value="neq">not equals</option>
               <option value="in">in</option><option value="contains">contains</option>
               <option value="gt">greater than</option><option value="lt">less than</option>
+              {#each versionAndRegexOperators as o (o.op)}<option value={o.op}>{o.label}</option>{/each}
             </select>
           </label>
           <label>Value JSON<input bind:value={c.value as any} placeholder={'"pro"'} /></label>
