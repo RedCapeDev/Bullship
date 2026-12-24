@@ -2,7 +2,7 @@
 
 **Goal:** A team starts an experiment on a rule with variants, sends conversion events from its services, and reads in Bullship which variant won. Everything stays in the one binary and the one SQLite file.
 
-**Architecture:** `internal/experiment` holds the model, the statistics and the repository. `internal/server/experiments.go` exposes it. A running experiment adds a small marker to the flag in `eval.Config`. The Go SDK, and the TypeScript SDK on a server, send the first exposure of each user when the application reads the flag, and send values through `Track`. The server stores one row per user and keeps running totals in the same transaction, so results never scan the user rows.
+**Architecture:** `internal/experiment` holds the statistics. The model and the ingest live in `internal/store`, because the lock and the marker need the Store's maps and its write lock. `internal/server/experiments.go` exposes them. A running experiment adds a small marker to the flag in `eval.Config`. The Go SDK, and the TypeScript SDK on a server, send the first exposure of each user when the application reads the flag, and send values through `Track`. The server stores one row per user and keeps running totals in the same transaction, so results never scan the user rows.
 
 **Precondition:** B8, B9 and B10 have merged for the schema step, which is migration 16. The statistics and the `eval` change need only B8. B8 has merged (`Scheduler.Every`, SDK metrics flush, SDK identity headers), and so has the bucket fix from PR 31.
 
@@ -36,7 +36,7 @@ The price is an interval about 1.55 times wider than a z interval at 5,000 users
 - Schema change is one appended element of `migrations`.
 - No comments in code. Errors wrap the `store` sentinels.
 - Commits are authored by Greg with a sign-off.
-- Limits: 20 running experiments, 2 to 10 variants, 1 to 5 metrics, 2 million units per experiment, 1000 events per batch, 256 KiB per batch, 128 characters per unit.
+- Limits: 20 running experiments, 2 to 10 variants, 1 to 5 metrics, 2 million units per experiment, 1000 events per batch, 1 MiB per batch, 128 bytes per unit.
 - Gates per task: `go vet ./... && go test -race ./...`. UI tasks add `npm run check && npm run build` in `web`. The TypeScript SDK task adds `npm test` in `sdk/js`.
 
 ## SDK compatibility
@@ -74,15 +74,15 @@ func SampleRatio(units []int64, weights []int) float64
 
 ## Task 2: Schema and repository
 
-**Files:** append one migration; create `internal/experiment/model.go`, `repo.go`, `repo_test.go`.
+**Files:** append one migration; create `internal/store/experiments.go`, `experiment_events.go`, `experiments_test.go`.
 
-- `experiments(key TEXT PRIMARY KEY, name, project, env, flag, rule_index INTEGER, unit_attr, control INTEGER, variants TEXT, salt BLOB, state TEXT, created_at, started_at, stopped_at, mismatched INTEGER, winner INTEGER)`, and a unique index on `(env, flag) WHERE state = 'running'`.
-- `experiment_metrics(experiment, metric, kind, direction, is_primary, PRIMARY KEY(experiment, metric))`. `kind` is `conversion` or `value`. `direction` is `increase` or `decrease`.
+- `experiments(id INTEGER PRIMARY KEY AUTOINCREMENT, key TEXT UNIQUE, name, env, flag, rule, unit_attr, control, variants, metrics, salt, state, created_at, started_at, stopped_at, shipped, shipping, ship_request, mismatched, purged)`, and a unique index on `(env, flag) WHERE state = 'running'`. The numeric id keeps old rows apart from a new experiment with the same key. The project comes from the flag. `metrics` is JSON with `key`, `kind` (`conversion` or `value`), `direction` (`increase` or `decrease`) and `primary`.
 - `experiment_units(experiment, unit, variant, exposed_at, PRIMARY KEY(experiment, unit)) WITHOUT ROWID`.
 - `experiment_values(experiment, metric, unit, n, sum, PRIMARY KEY(experiment, metric, unit)) WITHOUT ROWID`.
-- `experiment_totals(experiment, metric, variant, units, converted, sum, sum_sq, PRIMARY KEY(experiment, metric, variant))`. The row with an empty metric holds the number of exposed units.
+- `experiment_totals(experiment, metric, variant, units, converted, sum, sum_sq, PRIMARY KEY(experiment, metric, variant))`. `metric` is the position in `metrics`. The row with metric -1 holds the number of exposed units.
 - `experiment_pending(id INTEGER PRIMARY KEY, experiment, metric, unit, value, at)`: values with no exposure yet, kept 10 minutes, at most 100,000 rows.
 - `experiment_batches(id TEXT PRIMARY KEY, at)`: batch ids, kept 1 hour.
+- `experiment_purges(experiment INTEGER PRIMARY KEY)`: experiments whose rows per user must go. They are deleted in parts of 5000 rows.
 
 States are `draft`, `running` and `stopped`. A stopped experiment cannot start again. `Start` copies the rule's variants and `unit_attr` (the rollout stickiness, or `userId`). It refuses a disabled flag, a rule without variants, and an environment where the flag already has a running experiment.
 

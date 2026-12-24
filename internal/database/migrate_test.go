@@ -145,8 +145,8 @@ func TestMigration1UpgradesM1Database(t *testing.T) {
 	if err := runMigrations(db, migrations); err != nil {
 		t.Fatal(err)
 	}
-	if v := version(t, db); v != 16 {
-		t.Fatalf("version = %d, want 16", v)
+	if v := version(t, db); v != 17 {
+		t.Fatalf("version = %d, want 17", v)
 	}
 	var p string
 	if err := db.QueryRow(`SELECT project FROM flags WHERE key='old'`).Scan(&p); err != nil || p != "default" {
@@ -173,14 +173,35 @@ func TestMigration3Tables(t *testing.T) {
 	if err := runMigrations(db, migrations); err != nil {
 		t.Fatal(err)
 	}
-	if v := version(t, db); v != 16 {
-		t.Fatalf("version = %d, want 16", v)
+	if v := version(t, db); v != 17 {
+		t.Fatalf("version = %d, want 17", v)
 	}
-	for _, name := range []string{"pipelines", "pipeline_versions", "runs", "run_steps", "releases", "events", "jobs", "segments", "users", "sessions", "service_accounts", "login_events", "settings", "roles", "groups", "group_members", "assignments", "signal_endpoints", "signals", "action_sets", "action_runs", "release_templates", "release_plans"} {
+	for _, name := range []string{"pipelines", "pipeline_versions", "runs", "run_steps", "releases", "events", "jobs", "segments", "users", "sessions", "service_accounts", "login_events", "settings", "roles", "groups", "group_members", "assignments", "signal_endpoints", "signals", "action_sets", "action_runs", "release_templates", "release_plans", "experiments", "experiment_units", "experiment_values", "experiment_totals", "experiment_pending", "experiment_batches", "experiment_purges"} {
 		var n int
 		db.QueryRow(`SELECT count(*) FROM sqlite_master WHERE type='table' AND name=?`, name).Scan(&n)
 		if n != 1 {
 			t.Errorf("table %s missing", name)
 		}
+	}
+}
+
+func TestMigration16KeepsExistingRows(t *testing.T) {
+	db := rawDB(t)
+	if err := runMigrations(db, migrations[:len(migrations)-1]); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO flags(key, description) VALUES('kept','text');
+		INSERT INTO release_plans(template,project,flag,env,current_idx,state,reason,safeguards,milestones,base,segments,version,tripped,started_by,started_at,milestone_started_at)
+		VALUES('gradual','default','kept','production',2,'active','','[]','[]','{}','{}',7,0,3,4,5)`); err != nil {
+		t.Fatal(err)
+	}
+	if err := runMigrations(db, migrations); err != nil {
+		t.Fatal(err)
+	}
+	var description, state string
+	var version, experiments int
+	if err := db.QueryRow(`SELECT f.description,p.state,p.version,(SELECT count(*) FROM experiments) FROM flags f JOIN release_plans p ON p.flag=f.key`).
+		Scan(&description, &state, &version, &experiments); err != nil || description != "text" || state != "active" || version != 7 || experiments != 0 {
+		t.Fatalf("%q %q %d %d err %v", description, state, version, experiments, err)
 	}
 }

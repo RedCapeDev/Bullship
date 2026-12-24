@@ -373,10 +373,8 @@ func (s *Store) CRAction(ctx context.Context, id int64, action string, in CRInpu
 		}
 		return updated, nil
 	}
-	s.wmu.Lock()
-	defer s.wmu.Unlock()
 	var updated ChangeRequest
-	err := s.tx(ctx, func(tx *sql.Tx) error {
+	err := s.WithTx(ctx, func(tx *sql.Tx) error {
 		cr, err := scanChangeRequest(tx.QueryRowContext(ctx, `SELECT id,project,env,title,state,author_id,changes,approvals,scheduled_at,error,created_at,updated_at,job_id,segments
 			FROM change_requests WHERE id=?`, id))
 		if err != nil {

@@ -119,6 +119,8 @@ func New(cfg config.Config) (*App, error) {
 	a.sched.Handle("release.advance", a.releaseAdvanceJob)
 	a.OnSignal(a.releaseSafeguard)
 	a.OnChangeRequest(a.releaseCRDone)
+	a.OnChangeRequest(a.shipRequestDone)
+	a.sched.Every("experiments.purge", experimentPurgeEvery, a.store.PurgeExperiments)
 	a.sched.Start(context.Background())
 	return a, nil
 }
@@ -144,6 +146,7 @@ func (a *App) Handler() http.Handler {
 	a.insightsRoutes(mux)
 	a.registerSignalRoutes(mux)
 	a.releaseTemplateRoutes(mux)
+	a.experimentRoutes(mux)
 	sdk := a.require(auth.KeyServer, auth.KeyClient)
 	server := a.require(auth.KeyServer)
 	mux.Handle("GET /api/environments/{env}/stream", sdk(a.trackClient(streamHandler(a.store, streamHeartbeat))))
