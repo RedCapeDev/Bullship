@@ -177,6 +177,51 @@ export type ActionRun = {
 }
 export type RunRequest = { version?: number; params: Record<string, string> }
 
+export type MetricKind = 'conversion' | 'value'
+export type MetricDirection = 'increase' | 'decrease'
+export type ExperimentMetric = { key: string; kind: MetricKind; direction: MetricDirection; primary: boolean }
+export type Experiment = {
+  key: string
+  name: string
+  project: string
+  env: string
+  flag: string
+  rule: number
+  unit_attr?: string
+  control: number
+  variants?: Variant[]
+  metrics: ExperimentMetric[]
+  state: 'draft' | 'running' | 'stopped'
+  created_at: string
+  started_at?: string
+  stopped_at?: string
+  shipped?: number
+  shipping?: number
+  ship_request?: number
+}
+export type ExperimentDraft = Pick<Experiment, 'name' | 'env' | 'flag' | 'rule' | 'control' | 'metrics'>
+export type ResultStatus = 'bad_sample_ratio' | 'collecting' | 'no_difference_yet' | 'better' | 'worse'
+export type Comparison = { diff: number; low: number; high: number; relative?: number; significant: boolean }
+export type ExperimentArm = {
+  variant: number
+  value: unknown
+  control: boolean
+  units: number
+  converted: number
+  sum: number
+  mean: number
+  comparison?: Comparison
+  status?: ResultStatus
+}
+export type ExperimentMetricResult = ExperimentMetric & { arms: ExperimentArm[] }
+export type ExperimentResults = {
+  experiment: Experiment
+  status: ResultStatus
+  sample_ratio: number
+  mismatched: number
+  metrics: ExperimentMetricResult[]
+}
+
 export type MonitorStatus = { prometheus: boolean; kube: boolean; namespaces: string[] }
 export type PodContainer = {
   name: string
@@ -466,6 +511,19 @@ export const actionSets = {
     await call('DELETE', asp(key))
   },
   runs: (key: string) => call<ActionRun[]>('GET', `${asp(key)}/runs`),
+}
+
+const exp = (key: string) => `/api/experiments/${encodeURIComponent(key)}`
+export const experiments = {
+  list: () => call<Experiment[]>('GET', '/api/experiments'),
+  put: (key: string, body: ExperimentDraft) => call<Experiment>('PUT', exp(key), body),
+  del: async (key: string) => {
+    await call('DELETE', exp(key))
+  },
+  start: (key: string) => call<Experiment>('POST', `${exp(key)}/start`),
+  stop: (key: string) => call<Experiment>('POST', `${exp(key)}/stop`),
+  ship: (key: string, variant: number) => call<Experiment>('POST', `${exp(key)}/ship`, { variant }),
+  results: (key: string) => call<ExperimentResults>('GET', `${exp(key)}/results`),
 }
 
 export const listPipelines = () => call<Pipeline[]>('GET', '/api/pipelines')

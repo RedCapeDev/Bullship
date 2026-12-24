@@ -7,6 +7,7 @@
   import { db, go, refresh, toast, ui, type Page } from './store.svelte'
   import LayoutDashboard from '@lucide/svelte/icons/layout-dashboard'
   import Flag from '@lucide/svelte/icons/flag'
+  import FlaskConical from '@lucide/svelte/icons/flask-conical'
   import FolderKanban from '@lucide/svelte/icons/folder-kanban'
   import Layers from '@lucide/svelte/icons/layers'
   import Workflow from '@lucide/svelte/icons/workflow'
@@ -25,6 +26,7 @@
   import CircleX from '@lucide/svelte/icons/circle-x'
   import RefreshCw from '@lucide/svelte/icons/refresh-cw'
   import Flags from './pages/Flags.svelte'
+  import Experiments from './pages/Experiments.svelte'
   import Segments from './pages/Segments.svelte'
   import Playground from './pages/Playground.svelte'
   import Environments from './pages/Environments.svelte'
@@ -55,6 +57,7 @@
       title: 'Feature flags',
       items: [
         { id: 'flags', label: 'Flags', icon: Flag, count: () => db.flags.length },
+        { id: 'experiments', label: 'Experiments', icon: FlaskConical },
         { id: 'segments', label: 'Segments', icon: Layers, count: () => db.segments.length },
         { id: 'playground', label: 'Playground', icon: CirclePlay },
         { id: 'projects', label: 'Projects', icon: FolderKanban, count: () => db.projects.length },
@@ -158,6 +161,8 @@
       <div in:rise>
       {#if ui.page === 'flags'}
         <Flags />
+      {:else if ui.page === 'experiments'}
+        <Experiments />
       {:else if ui.page === 'segments'}
         <Segments />
       {:else if ui.page === 'playground'}
