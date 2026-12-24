@@ -17,7 +17,10 @@ type Variant struct {
 	Weight int             `json:"weight"`
 }
 
-const defaultStickiness = "userId"
+const (
+	defaultStickiness = "userId"
+	noVariant         = -1
+)
 
 func bucket(seed, value string, n uint32) uint32 {
 	h := uint32(2166136261)
@@ -96,41 +99,45 @@ func (r Rule) Validate() error {
 	return nil
 }
 
-func (r Rule) pick(flagKey string, ctx map[string]any) (json.RawMessage, string, bool) {
+func (r Rule) UnitAttr() string {
+	if r.Rollout != nil && r.Rollout.Stickiness != "" {
+		return r.Rollout.Stickiness
+	}
+	return defaultStickiness
+}
+
+func (r Rule) pick(flagKey string, ctx map[string]any) (json.RawMessage, int, bool) {
+	if r.Rollout == nil && len(r.Variants) == 0 {
+		return r.Value, noVariant, true
+	}
+	unit, known := stickyValue(ctx[r.UnitAttr()])
 	if r.Rollout != nil {
 		threshold := rolloutThreshold(r.Rollout.Percent)
-		if threshold == 0 {
-			return nil, "", false
-		}
-		stickiness := r.Rollout.Stickiness
-		if stickiness == "" {
-			stickiness = defaultStickiness
-		}
-		value, ok := ctx[stickiness]
-		sticky, ok := stickyValue(value)
-		if !ok || bucket(flagKey, sticky, 10000) >= threshold {
-			return nil, "", false
+		if threshold == 0 || !known || bucket(flagKey, unit, 10000) >= threshold {
+			return nil, noVariant, false
 		}
 	}
 	if len(r.Variants) == 0 {
-		return r.Value, "", true
+		return r.Value, noVariant, true
 	}
-	stickiness := defaultStickiness
-	if r.Rollout != nil && r.Rollout.Stickiness != "" {
-		stickiness = r.Rollout.Stickiness
+	if !known {
+		return nil, noVariant, false
 	}
-	value, ok := ctx[stickiness]
-	sticky, ok := stickyValue(value)
+	i, ok := r.variantFor(flagKey, unit)
 	if !ok {
-		return nil, "", false
+		return nil, noVariant, false
 	}
-	n := bucket(flagKey+":variant", sticky, 1000)
+	return r.Variants[i].Value, i, true
+}
+
+func (r Rule) variantFor(flagKey, unit string) (int, bool) {
+	n := bucket(flagKey+":variant", unit, 1000)
 	total := 0
 	for i, variant := range r.Variants {
 		total += variant.Weight
 		if n < uint32(total) {
-			return variant.Value, ":variant:" + strconv.Itoa(i), true
+			return i, true
 		}
 	}
-	return nil, "", false
+	return noVariant, false
 }

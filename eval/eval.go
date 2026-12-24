@@ -32,6 +32,7 @@ type Flag struct {
 	Enabled     bool            `json:"enabled"`
 	Default     json.RawMessage `json:"default"` // any JSON: bool, string, number, object
 	Rules       []Rule          `json:"rules"`   // first match wins
+	Experiment  *Experiment     `json:"experiment,omitempty"`
 }
 
 func (c Condition) match(ctx map[string]any) bool {
@@ -91,16 +92,25 @@ func (f Flag) Evaluate(ctx map[string]any) (json.RawMessage, string) {
 }
 
 func (f Flag) evaluate(ctx map[string]any, segments map[string]Segment) (json.RawMessage, string) {
+	value, reason, _, _ := f.decide(ctx, segments)
+	return value, reason
+}
+
+func (f Flag) decide(ctx map[string]any, segments map[string]Segment) (value json.RawMessage, reason string, rule, variant int) {
 	if !f.Enabled {
-		return f.Default, "disabled"
+		return f.Default, "disabled", noRule, noVariant
 	}
 	for i, r := range f.Rules {
-		if r.matches(ctx, segments) {
-			value, suffix, ok := r.pick(f.Key, ctx)
-			if ok {
-				return value, "rule:" + strconv.Itoa(i) + suffix
+		if !r.matches(ctx, segments) {
+			continue
+		}
+		if value, variant, ok := r.pick(f.Key, ctx); ok {
+			reason := "rule:" + strconv.Itoa(i)
+			if variant != noVariant {
+				reason += ":variant:" + strconv.Itoa(variant)
 			}
+			return value, reason, i, variant
 		}
 	}
-	return f.Default, "default"
+	return f.Default, "default", noRule, noVariant
 }
