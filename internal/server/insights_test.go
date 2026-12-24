@@ -174,6 +174,7 @@ func TestFlushUpsertAdds(t *testing.T) {
 
 func TestFlushFailureKeepsCounts(t *testing.T) {
 	a, _ := newTestApp(t)
+	a.sched.Stop()
 	a.counters.Inc("production", "f", "default", 7)
 	ctx, cancel := context.WithCancel(bg)
 	cancel()
@@ -264,6 +265,7 @@ func countedConfig(t testing.TB, a *App) *eval.Config {
 
 func TestEvaluateAllCounted(t *testing.T) {
 	a, _ := newTestApp(t)
+	a.sched.Stop()
 	cfg := countedConfig(t, a)
 	ctx := map[string]any{"country": "PL"}
 	if got, want := (&sdkCall{app: a}).evaluateAll("production", cfg, ctx), cfg.EvaluateAll(ctx); !reflect.DeepEqual(got, want) {
@@ -370,6 +372,7 @@ func TestTrackClientMiddleware(t *testing.T) {
 
 func TestMetricsEndpoint(t *testing.T) {
 	a, srv := newTestApp(t)
+	a.sched.Stop()
 	put(t, srv, "/api/projects/p2", `{"name":"P2"}`)
 	put(t, srv, "/api/flags/f", `{"description":"x"}`)
 	put(t, srv, "/api/flags/other", `{"description":"x","project":"p2"}`)
@@ -591,6 +594,7 @@ func TestInsightsRespectProjectVisibility(t *testing.T) {
 
 func TestStreamCountsAndKeepsClientAlive(t *testing.T) {
 	a, _ := newTestApp(t)
+	a.sched.Stop()
 	countedConfig(t, a)
 	_, token, err := a.auth.CreateKey(bg, "web", auth.KeyClient, "production", nil)
 	mustNil(t, err)
