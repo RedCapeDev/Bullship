@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"context"
+	"fmt"
 	"github.com/bullship-industries/bullship/internal/pipeline"
 )
 
@@ -223,5 +225,32 @@ func TestExportYAMLHostile(t *testing.T) {
 	}
 	if strings.Contains(got, "# c\n") || strings.ContainsAny(got, "\x7f\u0085") {
 		t.Fatalf("raw control character in a scalar:\n%s", got)
+	}
+}
+
+func TestPipelinesAndMonitoringNeedAnAdmin(t *testing.T) {
+	a, srv := newTestApp(t)
+	token := func(role string) string {
+		sa, err := a.authz.CreateServiceAccount(context.Background(), role+"-bot", role)
+		mustNil(t, err)
+		code, body := do(t, srv, "POST", fmt.Sprintf("/api/service-accounts/%d/keys", sa.ID), `{"name":"`+role+`"}`)
+		if code != 200 {
+			t.Fatalf("key: %d %s", code, body)
+		}
+		var out struct{ Token string }
+		mustNil(t, json.Unmarshal([]byte(body), &out))
+		return out.Token
+	}
+	for role, want := range map[string]int{"viewer": 403, "editor": 403, "admin": 200} {
+		key := token(role)
+		for _, c := range []struct{ method, path, body string }{
+			{"GET", "/api/pipelines", ""},
+			{"POST", "/api/pipelines", `{"project":"default","name":"from ` + role + `","graph":` + approvalGraph + `}`},
+			{"GET", "/api/monitor/status", ""},
+		} {
+			if code, body := doAs(t, srv, key, c.method, c.path, c.body); code != want {
+				t.Errorf("%s %s as %s: %d %s, want %d", c.method, c.path, role, code, body, want)
+			}
+		}
 	}
 }
