@@ -110,7 +110,7 @@ func securityHeaders(next http.Handler) http.Handler {
 	})
 }
 
-// corsMiddleware adds CORS headers only to SDK routes: evaluate and stream.
+// corsMiddleware adds CORS headers only to SDK routes: evaluate, stream and OFREP.
 func corsMiddleware(origins []string, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		path := r.URL.Path
@@ -125,6 +125,7 @@ func corsMiddleware(origins []string, next http.Handler) http.Handler {
 				}
 			}
 		}
+		ofrep := path == ofrepFlagsPath || strings.HasPrefix(path, ofrepFlagsPath+"/")
 		origin := r.Header.Get("Origin")
 		match := false
 		if origin != "" {
@@ -135,15 +136,19 @@ func corsMiddleware(origins []string, next http.Handler) http.Handler {
 				}
 			}
 		}
-		if !sdk || !match {
+		if !sdk && !ofrep || !match {
 			next.ServeHTTP(w, r)
 			return
 		}
 		w.Header().Set("Access-Control-Allow-Origin", origin)
 		w.Header().Add("Vary", "Origin")
-		w.Header().Set("Access-Control-Expose-Headers", "Retry-After") // a full server tells the SDK when to come back
+		expose, allow := "Retry-After", "Authorization, Content-Type, Bullship-Context, X-Bullship-App, X-Bullship-Instance"
+		if ofrep {
+			expose, allow = expose+", ETag", allow+", If-None-Match, X-API-Key"
+		}
+		w.Header().Set("Access-Control-Expose-Headers", expose) // a full server tells the SDK when to come back
 		if r.Method == "OPTIONS" {
-			w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, Bullship-Context, X-Bullship-App, X-Bullship-Instance")
+			w.Header().Set("Access-Control-Allow-Headers", allow)
 			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
 			w.Header().Set("Access-Control-Max-Age", "600")
 			w.WriteHeader(http.StatusNoContent)
