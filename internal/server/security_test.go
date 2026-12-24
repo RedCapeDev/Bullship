@@ -121,6 +121,7 @@ var rootAdminRoutes = []string{
 	"GET /api/signal-endpoints", "PUT /api/signal-endpoints/x", "DELETE /api/signal-endpoints/x", "GET /api/signal-endpoints/x/signals",
 	"GET /api/action-sets", "PUT /api/action-sets/x", "DELETE /api/action-sets/x", "GET /api/action-sets/x/runs",
 	"PUT /api/release-templates/x", "DELETE /api/release-templates/x",
+	"GET /api/webhooks", "GET /api/webhook-events", "PUT /api/webhooks/x", "DELETE /api/webhooks/x", "POST /api/webhooks/x/test",
 }
 
 // Every route under /api answers 401 without a token, and the admin routes refuse

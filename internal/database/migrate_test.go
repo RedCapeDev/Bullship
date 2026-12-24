@@ -145,8 +145,8 @@ func TestMigration1UpgradesM1Database(t *testing.T) {
 	if err := runMigrations(db, migrations); err != nil {
 		t.Fatal(err)
 	}
-	if v := version(t, db); v != 18 {
-		t.Fatalf("version = %d, want 18", v)
+	if v := version(t, db); v != 19 {
+		t.Fatalf("version = %d, want 19", v)
 	}
 	var p string
 	if err := db.QueryRow(`SELECT project FROM flags WHERE key='old'`).Scan(&p); err != nil || p != "default" {
@@ -173,10 +173,10 @@ func TestMigration3Tables(t *testing.T) {
 	if err := runMigrations(db, migrations); err != nil {
 		t.Fatal(err)
 	}
-	if v := version(t, db); v != 18 {
-		t.Fatalf("version = %d, want 18", v)
+	if v := version(t, db); v != 19 {
+		t.Fatalf("version = %d, want 19", v)
 	}
-	for _, name := range []string{"pipelines", "pipeline_versions", "runs", "run_steps", "releases", "events", "jobs", "segments", "users", "sessions", "service_accounts", "login_events", "settings", "roles", "groups", "group_members", "assignments", "signal_endpoints", "signals", "action_sets", "action_runs", "release_templates", "release_plans", "experiments", "experiment_units", "experiment_values", "experiment_totals", "experiment_pending", "experiment_batches", "experiment_purges", "code_repos", "code_repo_flags", "code_refs"} {
+	for _, name := range []string{"pipelines", "pipeline_versions", "runs", "run_steps", "releases", "events", "jobs", "segments", "users", "sessions", "service_accounts", "login_events", "settings", "roles", "groups", "group_members", "assignments", "signal_endpoints", "signals", "action_sets", "action_runs", "release_templates", "release_plans", "experiments", "experiment_units", "experiment_values", "experiment_totals", "experiment_pending", "experiment_batches", "experiment_purges", "code_repos", "code_repo_flags", "code_refs", "webhooks"} {
 		var n int
 		db.QueryRow(`SELECT count(*) FROM sqlite_master WHERE type='table' AND name=?`, name).Scan(&n)
 		if n != 1 {
@@ -226,7 +226,7 @@ func TestMigration17KeepsExistingRows(t *testing.T) {
 	if err := db.QueryRow(`SELECT f.description,e.state,e.created_at,
 		(SELECT count(*) FROM code_repos)+(SELECT count(*) FROM code_repo_flags)+(SELECT count(*) FROM code_refs)
 		FROM flags f JOIN experiments e ON e.flag=f.key`).Scan(&description, &state, &created, &refs); err != nil ||
-		description != "text" || state != "stopped" || created != 9 || refs != 0 || version(t, db) != 18 {
+		description != "text" || state != "stopped" || created != 9 || refs != 0 || version(t, db) != 19 {
 		t.Fatalf("%q %q %d %d err %v", description, state, created, refs, err)
 	}
 	for _, q := range []string{

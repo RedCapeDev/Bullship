@@ -44,6 +44,7 @@ type App struct {
 
 	metrics metricState
 
+	hooks    *webhookDispatcher
 	sigMu    sync.Mutex
 	sigHooks []func(context.Context, string, map[string]any)
 }
@@ -125,6 +126,7 @@ func New(cfg config.Config) (*App, error) {
 	a.sched.Every("experiments.purge", experimentPurgeEvery, a.store.PurgeExperiments)
 	a.sched.Start(context.Background())
 	a.startMetricChecks()
+	a.hooks = a.startWebhooks()
 	return a, nil
 }
 
@@ -152,6 +154,7 @@ func (a *App) Handler() http.Handler {
 	a.experimentRoutes(mux)
 	a.ofrepRoutes(mux)
 	a.codeRefRoutes(mux)
+	a.webhookRoutes(mux)
 	sdk := a.require(auth.KeyServer, auth.KeyClient)
 	server := a.require(auth.KeyServer)
 	mux.Handle("GET /api/environments/{env}/stream", sdk(a.trackClient(a.streamHandler(streamHeartbeat))))
@@ -235,6 +238,9 @@ func kubeClient(cfg config.Config) *kube.Kube {
 // Close stops the background work and closes the database.
 func (a *App) Close() error {
 	a.stopMetricChecks()
+	if a.hooks != nil {
+		a.hooks.stop()
+	}
 	if a.engine != nil {
 		a.engine.Stop()
 	}

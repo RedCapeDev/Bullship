@@ -196,6 +196,21 @@ export type ActionRun = {
   status: 'ok' | 'failed'
   results: { action: Action; changed: boolean; error?: string }[]
 }
+export type Webhook = {
+  key: string
+  host: string
+  format: 'json' | 'slack'
+  events: string[]
+  projects: string[]
+  enabled: boolean
+  created_at: string
+  last_delivery_at: string | null
+  last_error: string
+  failing_since: string | null
+  next_attempt_at: string | null
+  skipped: number
+}
+export type WebhookInput = { url?: string; format: Webhook['format']; events: string[]; projects: string[]; enabled: boolean }
 export type RunRequest = { version?: number; params: Record<string, string> }
 
 export type MetricKind = 'conversion' | 'value'
@@ -585,6 +600,18 @@ export const listEvents = (q: AuditQuery = {}) =>
   call<AuditEvent[]>('GET', `/api/events${qs(q)}`)
 export const exportEvents = async (q: AuditQuery = {}) =>
   (await send('GET', `/api/events/export${qs(q)}`)).blob()
+
+const hook = (key: string) => `/api/webhooks/${encodeURIComponent(key)}`
+
+export const webhooks = {
+  list: () => call<Webhook[]>('GET', '/api/webhooks'),
+  events: () => call<string[]>('GET', '/api/webhook-events'),
+  put: (key: string, input: WebhookInput) => call<Webhook & { secret?: string }>('PUT', hook(key), input),
+  test: (key: string) => call<{ ok: boolean; error?: string }>('POST', `${hook(key)}/test`),
+  del: async (key: string) => {
+    await call('DELETE', hook(key))
+  },
+}
 
 export const monitorStatus = (signal?: AbortSignal) => call<MonitorStatus>('GET', '/api/monitor/status', undefined, signal)
 export const monitorPods = (namespace: string, signal?: AbortSignal) =>

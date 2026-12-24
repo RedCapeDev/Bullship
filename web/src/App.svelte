@@ -17,6 +17,7 @@
   import GitPullRequest from '@lucide/svelte/icons/git-pull-request'
   import ChartLine from '@lucide/svelte/icons/chart-line'
   import Webhook from '@lucide/svelte/icons/webhook'
+  import Send from '@lucide/svelte/icons/send'
   import Milestone from '@lucide/svelte/icons/milestone'
   import KeyRound from '@lucide/svelte/icons/key-round'
   import UsersRound from '@lucide/svelte/icons/users-round'
@@ -41,6 +42,7 @@
   import ChangeRequests from './pages/ChangeRequests.svelte'
   import Insights from './pages/Insights.svelte'
   import Signals from './pages/Signals.svelte'
+  import Webhooks from './pages/Webhooks.svelte'
   import ReleaseTemplates from './pages/ReleaseTemplates.svelte'
   import Progress from './Progress.svelte'
   import Spinner from './Spinner.svelte'
@@ -82,6 +84,7 @@
         { id: 'apikeys', label: 'API keys', icon: KeyRound, count: () => db.keys.length },
         { id: 'roles', label: 'Roles & groups', icon: UsersRound },
         { id: 'signals', label: 'Signals', icon: Webhook },
+        { id: 'webhooks', label: 'Webhooks', icon: Send },
       ],
     },
   ]
@@ -185,6 +188,8 @@
         <Insights />
       {:else if ui.page === 'signals'}
         <Signals />
+      {:else if ui.page === 'webhooks'}
+        <Webhooks />
       {:else if ui.page === 'release-templates'}
         <ReleaseTemplates />
       {:else if ui.page === 'monitoring'}
