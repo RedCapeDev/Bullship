@@ -124,6 +124,9 @@ func (s *Store) DeleteProject(ctx context.Context, key string) error {
 		if _, err := tx.ExecContext(ctx, `DELETE FROM change_requests WHERE project=?`, key); err != nil {
 			return err
 		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM release_plans WHERE project=?`, key); err != nil {
+			return err
+		}
 		var before Project
 		if err := tx.QueryRowContext(ctx, `SELECT key,name,description,visibility FROM projects WHERE key=?`, key).
 			Scan(&before.Key, &before.Name, &before.Description, &before.Visibility); err != nil {

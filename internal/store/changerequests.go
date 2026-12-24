@@ -182,7 +182,7 @@ func crRevision(title string, changes, segments []byte) string {
 	return hex.EncodeToString(h.Sum(nil)[:16])
 }
 
-func (s *Store) segmentHashes(changes []Change) (map[string]string, error) {
+func (s *Store) SegmentHashes(changes []Change) (map[string]string, error) {
 	hashes := map[string]string{}
 	for _, change := range changes {
 		if change.Payload == nil {
@@ -217,7 +217,7 @@ func (s *Store) segmentHash(key string) (string, error) {
 }
 
 func (s *Store) changedSegment(cr ChangeRequest) (string, error) {
-	current, err := s.segmentHashes(cr.Changes)
+	current, err := s.SegmentHashes(cr.Changes)
 	if err != nil {
 		return "", err
 	}
@@ -243,7 +243,7 @@ func (s *Store) insertChangeRequest(ctx context.Context, tx *sql.Tx, cr ChangeRe
 	if err != nil {
 		return ChangeRequest{}, err
 	}
-	cr.Segments, err = s.segmentHashes(cr.Changes)
+	cr.Segments, err = s.SegmentHashes(cr.Changes)
 	if err != nil {
 		return ChangeRequest{}, err
 	}
@@ -322,7 +322,7 @@ func (s *Store) UpdateChangeRequest(ctx context.Context, id int64, title string,
 		if err != nil {
 			return err
 		}
-		hashes, err := s.segmentHashes(changes)
+		hashes, err := s.SegmentHashes(changes)
 		if err != nil {
 			return err
 		}

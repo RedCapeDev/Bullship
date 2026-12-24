@@ -180,6 +180,7 @@ B4 adds whatever M2 does not already ship for human users.
 - Action sets bypass change requests, because only an `admin` can create one *(design call)*. Every execution writes an audit event with `actor_type=action`.
 
 ### B10: Release templates and safeguarded progression (after M5, B9)
+**Status: IMPLEMENTED.**
 - A **template** is a named, ordered list of milestones. Each milestone is a list of M5 rollout rules (for example 1% → 10% → 50% → 100%) with an optional `advance_after` duration.
 - Applying a template to (flag, env) creates a release plan whose `current` milestone writes that milestone's rules as the env state. This goes through B7 if change requests are enabled for that env.
 - Progression: `POST .../release/advance` moves forward manually; otherwise the scheduler advances after `advance_after`.

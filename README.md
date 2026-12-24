@@ -134,6 +134,16 @@ Then point Alertmanager or another webhook at
 object of at most 64 KiB. Action sets do not wait for change requests.
 Create the service account with `POST /api/service-accounts`.
 
+Release templates walk a flag through milestones, for example 1%, 10% and 100%.
+An admin creates a template on the Release templates page. In the detail panel of
+a flag, pick a template per environment and start the release, then advance,
+pause, resume or roll back. A milestone with `advance_after` moves on by itself.
+Where an environment requires change requests, every milestone waits for its
+approval, but a rollback does not. A safeguard names a signal endpoint and pauses
+the release, or rolls it back, when a signal arrives. Over the API a safeguard can
+also filter the payload. If the flag is changed by other means during a release,
+Bullship does not overwrite it: stop the release and start a new one.
+
 | Variable | Default | Meaning |
 |---|---|---|
 | `BULLSHIP_ADMIN_TOKEN_FILE` | | File with the admin token, 16 characters or more. Required, or `BULLSHIP_ADMIN_TOKEN`, unless the database already has an active admin API key. |

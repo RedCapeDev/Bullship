@@ -201,6 +201,13 @@ func (a *App) DeleteSignalEndpoint(ctx context.Context, key string) error {
 		if used > 0 {
 			return fmt.Errorf("%w: signal endpoint %s is used by %d action sets", store.ErrConflict, key, used)
 		}
+		if err := tx.QueryRowContext(ctx, `SELECT count(DISTINCT p.id) FROM release_plans p, json_each(p.safeguards) g
+			WHERE p.state IN ('active','paused','awaiting_approval') AND json_extract(g.value,'$.endpoint')=?`, key).Scan(&used); err != nil {
+			return err
+		}
+		if used > 0 {
+			return fmt.Errorf("%w: signal endpoint %s is a safeguard of %d unfinished release plans", store.ErrConflict, key, used)
+		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM signals WHERE endpoint=?`, key); err != nil {
 			return err
 		}
@@ -362,14 +369,8 @@ func (a *App) servicePrincipal(id int64) (auth.Principal, bool) {
 	}, true
 }
 
-func (a *App) validateActionSet(s ActionSet) error {
-	if !store.ValidKey(s.Key) {
-		return fmt.Errorf("%w: action set key %q", store.ErrInvalid, s.Key)
-	}
-	if s.CooldownSeconds < 0 || s.CooldownSeconds > maxCooldown {
-		return fmt.Errorf("%w: cooldown_seconds must be from 0 to %d", store.ErrInvalid, maxCooldown)
-	}
-	for _, f := range s.Filters {
+func validateFilters(filters []eval.Condition) error {
+	for _, f := range filters {
 		switch f.Op {
 		case "eq", "neq", "in", "contains", "gt", "lt":
 		default:
@@ -378,6 +379,19 @@ func (a *App) validateActionSet(s ActionSet) error {
 		if f.Attr == "" {
 			return fmt.Errorf("%w: every filter needs an attribute", store.ErrInvalid)
 		}
+	}
+	return nil
+}
+
+func (a *App) validateActionSet(s ActionSet) error {
+	if !store.ValidKey(s.Key) {
+		return fmt.Errorf("%w: action set key %q", store.ErrInvalid, s.Key)
+	}
+	if s.CooldownSeconds < 0 || s.CooldownSeconds > maxCooldown {
+		return fmt.Errorf("%w: cooldown_seconds must be from 0 to %d", store.ErrInvalid, maxCooldown)
+	}
+	if err := validateFilters(s.Filters); err != nil {
+		return err
 	}
 	if len(s.Actions) == 0 {
 		return fmt.Errorf("%w: at least one action is required", store.ErrInvalid)

@@ -11,7 +11,7 @@ import (
 // once released; PRAGMA user_version records how many have run.
 type migration func(tx *sql.Tx) error
 
-var migrations = []migration{migration0, migration1, migration2, migration3, migration4, migration5, migration6, migration7, migration8, migration9, migration10, migration11, migration12, migration13, migration14}
+var migrations = []migration{migration0, migration1, migration2, migration3, migration4, migration5, migration6, migration7, migration8, migration9, migration10, migration11, migration12, migration13, migration14, migration15}
 
 func migrate(db *sql.DB) error { return runMigrations(db, migrations) }
 
@@ -417,6 +417,41 @@ CREATE TABLE action_runs (
 	results    TEXT NOT NULL
 );
 CREATE INDEX action_runs_set ON action_runs(action_set, id);`)
+	return err
+}
+
+func migration15(tx *sql.Tx) error {
+	_, err := tx.Exec(`
+CREATE TABLE release_templates (
+	key         TEXT PRIMARY KEY,
+	name        TEXT NOT NULL,
+	description TEXT NOT NULL,
+	milestones  TEXT NOT NULL
+) WITHOUT ROWID;
+CREATE TABLE release_plans (
+	id                   INTEGER PRIMARY KEY AUTOINCREMENT,
+	template             TEXT NOT NULL,
+	project              TEXT NOT NULL,
+	flag                 TEXT NOT NULL,
+	env                  TEXT NOT NULL,
+	current_idx          INTEGER NOT NULL,
+	state                TEXT NOT NULL,
+	reason               TEXT NOT NULL,
+	safeguards           TEXT NOT NULL,
+	milestones           TEXT NOT NULL,
+	base                 TEXT NOT NULL,
+	segments             TEXT NOT NULL,
+	version              INTEGER NOT NULL,
+	job_id               INTEGER,
+	tripped              INTEGER NOT NULL,
+	pending_cr           INTEGER,
+	started_by           INTEGER NOT NULL,
+	started_at           INTEGER NOT NULL,
+	milestone_started_at INTEGER NOT NULL
+);
+CREATE UNIQUE INDEX release_plans_unfinished ON release_plans(flag, env) WHERE state IN ('active','paused','awaiting_approval');
+CREATE INDEX release_plans_target ON release_plans(flag, env, id);
+CREATE INDEX release_plans_pending_cr ON release_plans(pending_cr) WHERE pending_cr IS NOT NULL;`)
 	return err
 }
 

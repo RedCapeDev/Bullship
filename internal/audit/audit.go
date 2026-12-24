@@ -76,6 +76,8 @@ var EventTypes = []string{
 	"cr.scheduled", "cr.applied", "cr.conflict", "cr.failed",
 	"signal_endpoint.put", "signal_endpoint.deleted",
 	"action_set.put", "action_set.deleted", "action.run",
+	"release_template.put", "release_template.deleted",
+	"release.started", "release.advanced", "release.paused", "release.resumed", "release.completed", "release.rolled_back",
 }
 
 func WithTx(ctx context.Context, db *sql.DB, fn func(*sql.Tx) error) error {

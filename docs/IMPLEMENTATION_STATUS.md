@@ -14,4 +14,4 @@ This file tracks the product roadmap in build order. Update it after each milest
 | 6 | B7 Change requests | implemented | Per-project/environment approval policies, distinct-user approvals, protected writes, atomic apply with version checks, scheduled apply, audit events and UI |
 | 7 | B8 Analytics | implemented | Hourly and daily evaluation counts, Go SDK metrics, connected clients, stale flags, Insights page and sparklines |
 | 8 | B9 Signals and actions | implemented | Token-protected signal endpoints, stored payloads, action sets with filters, cooldown and service account permissions, audited runs, Signals page |
-| 9 | B10 Release templates | pending | Safeguarded release progression |
+| 9 | B10 Release templates | implemented | Release templates, per-flag release plans with manual and timed steps, change requests in protected environments, signal safeguards, rollback, UI |

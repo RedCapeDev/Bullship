@@ -13,6 +13,7 @@
   import Timeline from '../components/Timeline.svelte'
   import Sparkline from '../components/Sparkline.svelte'
   import CRDialog from '../components/CRDialog.svelte'
+  import ReleasePanel from '../components/ReleasePanel.svelte'
 
   let q = $state('')
   let spark = $state<Record<string, number[]> | null>(null)
@@ -96,6 +97,12 @@
     detailState = state
       ? JSON.parse(JSON.stringify(state)) as State
       : { enabled: false, default: false, rules: [] }
+  }
+
+  async function releaseChanged() {
+    await refresh()
+    detail = db.flags.find((f) => f.key === detail?.key) ?? null
+    selectDetailEnv(detailEnv)
   }
 
   async function saveDetail() {
@@ -258,6 +265,9 @@
         </button>
         <button class="primary" type="button" onclick={saveDetail}>Save rules</button>
       </div>
+      {#key `${detail.key}/${detailEnv}`}
+        <ReleasePanel env={detailEnv} flag={detail.key} onchange={releaseChanged} />
+      {/key}
       {#if showTimeline && detail}<Timeline flag={detail.key} />{/if}
     </section>
   {/if}
