@@ -100,7 +100,7 @@
   - Weights are integers that sum to 1000.
   - When the rule matches, the variant is chosen by `bucket(flagKey + ":variant", stickinessValue)` over 1000 buckets.
   - The reason becomes `rule:<n>:variant:<i>`, and the variant's value replaces the rule's `value`.
-- Bucketing: 32-bit FNV-1a of `seed + ":" + value`, modulo the bucket count. Number context values are formatted with `strconv.FormatFloat(v, 'f', -1, 64)` and booleans as `true`/`false`. It is the same function in server and Go SDK.
+- Bucketing: 32-bit FNV-1a of `seed + ":" + value`, mixed with the MurmurHash3 `fmix32` finalizer, modulo the bucket count. Without the finalizer, the assignments of different flags are correlated. Number context values are formatted with `strconv.FormatFloat(v, 'f', -1, 64)` and booleans as `true`/`false`. It is the same function in server and Go SDK.
 - Validation on write returns 400 when:
   - `percent` is out of range;
   - variant weights do not sum to 1000;
