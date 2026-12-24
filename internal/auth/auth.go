@@ -114,10 +114,12 @@ func (a *Auth) Authenticate(r *http.Request) (Principal, error) {
 	e.dirty.Store(true)
 	if e.ServiceAccountID != 0 && a.authz != nil {
 		if sa, ok := a.authz.ServiceAccount(e.ServiceAccountID); ok {
-			return Principal{
+			p := Principal{
 				Kind: "service_account", ID: fmt.Sprintf("%d", sa.ID), Name: sa.Name,
-				KeyType: KeyAdmin, ServiceAccountID: sa.ID, RootRole: sa.RootRole, Projects: []string{"*"}, At: time.Now(),
-			}, nil
+				KeyType: KeyAdmin, ServiceAccountID: sa.ID, RootRole: sa.RootRole, At: time.Now(),
+			}
+			p.Projects = a.authz.SDKProjects(p)
+			return p, nil
 		}
 		return Principal{}, fmt.Errorf("%w: service account revoked", ErrUnauthorized)
 	}

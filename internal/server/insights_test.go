@@ -595,7 +595,7 @@ func TestStreamCountsAndKeepsClientAlive(t *testing.T) {
 	_, token, err := a.auth.CreateKey(bg, "web", auth.KeyClient, "production", nil)
 	mustNil(t, err)
 	mux := http.NewServeMux()
-	mux.Handle("GET /api/environments/{env}/stream", a.require(auth.KeyClient)(a.trackClient(streamHandler(a.store, 10*time.Millisecond))))
+	mux.Handle("GET /api/environments/{env}/stream", a.require(auth.KeyClient)(a.trackClient(a.streamHandler(10*time.Millisecond))))
 	srv := httptest.NewServer(mux)
 	defer srv.Close()
 	_, stop := openSSE(t, srv, "/api/environments/production/stream", token)
