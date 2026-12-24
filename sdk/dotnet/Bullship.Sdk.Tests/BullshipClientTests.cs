@@ -96,4 +96,24 @@ public class BullshipClientTests
         Assert.True(await calls.WaitAsync(TimeSpan.FromSeconds(5)));
         Assert.True(await calls.WaitAsync(TimeSpan.FromSeconds(5)));
     }
+
+    [Fact]
+    public async Task ClosesQuietlyWhileABrokenEventArrives()
+    {
+        var response = Encoding.UTF8.GetBytes(StreamHead + "event: flags\ndata: {\"a\":[" + string.Concat(Enumerable.Repeat("0,", 400_000)) + "\n\n");
+        var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        for (var round = 0; round < 40; round++)
+        {
+            var client = new BullshipClient($"http://127.0.0.1:{port}", "test-key", "prod", onError: _ => { });
+            using var socket = await listener.AcceptTcpClientAsync();
+            using var reader = new StreamReader(socket.GetStream());
+            while (await reader.ReadLineAsync() is { Length: > 0 }) { }
+            await socket.GetStream().WriteAsync(response);
+            await Task.Delay(round / 4);
+            await client.DisposeAsync();
+        }
+        listener.Stop();
+    }
 }

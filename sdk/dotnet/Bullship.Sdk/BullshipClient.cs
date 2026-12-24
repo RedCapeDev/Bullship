@@ -103,8 +103,8 @@ public sealed class BullshipClient : IAsyncDisposable
                     await ConsumeAsync(reader, _stop.Token).ConfigureAwait(false);
                 }
             }
-            catch (OperationCanceledException) when (_stop.IsCancellationRequested) { return; }
-            catch (Exception ex) when (!_stop.IsCancellationRequested)
+            catch when (_stop.IsCancellationRequested) { return; }
+            catch (Exception ex)
             {
                 Report(ex);
             }
