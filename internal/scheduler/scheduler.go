@@ -34,6 +34,8 @@ type Scheduler struct {
 	cancel   context.CancelFunc
 	done     chan struct{}
 	started  bool
+
+	writeLock sync.Locker
 }
 
 func New(db *sql.DB, now func() time.Time) *Scheduler {
@@ -52,6 +54,12 @@ func New(db *sql.DB, now func() time.Time) *Scheduler {
 func (s *Scheduler) Handle(kind string, fn Handler) {
 	s.mu.Lock()
 	s.handlers[kind] = fn
+	s.mu.Unlock()
+}
+
+func (s *Scheduler) SetWriteLock(lock sync.Locker) {
+	s.mu.Lock()
+	s.writeLock = lock
 	s.mu.Unlock()
 }
 
@@ -273,57 +281,72 @@ func callPeriodic(ctx context.Context, fn func(context.Context) error) (err erro
 
 func (s *Scheduler) runDue(ctx context.Context, now time.Time) error {
 	for ctx.Err() == nil {
-		tx, err := s.db.BeginTx(ctx, nil)
-		if err != nil {
+		more, err := s.runNext(ctx, now)
+		if err != nil || !more {
 			return err
 		}
-		var id int64
-		var kind, ref string
-		err = tx.QueryRowContext(ctx, `SELECT id,kind,ref FROM jobs
-			WHERE state='pending' AND due_at<=? ORDER BY due_at,id LIMIT 1`, now.UnixMilli()).
-			Scan(&id, &kind, &ref)
-		if errors.Is(err, sql.ErrNoRows) {
-			tx.Rollback()
-			return nil
-		}
-		if err != nil {
-			tx.Rollback()
-			return err
-		}
-		s.mu.Lock()
-		handler := s.handlers[kind]
-		s.mu.Unlock()
-		if handler == nil {
-			err = fmt.Errorf("no handler for kind %q", kind)
-		} else {
-			err = callHandler(ctx, handler, tx, ref)
-		}
-		if ctx.Err() != nil {
-			tx.Rollback()
-			s.DiscardAfterCommit(tx)
-			return nil
-		}
-		if err != nil {
-			tx.Rollback()
-			s.DiscardAfterCommit(tx)
-			if markErr := s.markFailed(ctx, id, err); markErr != nil {
-				return markErr
-			}
-			slog.Error("scheduler: job failed", "id", id, "kind", kind, "ref", ref, "err", err)
-			continue
-		}
-		if _, err := tx.ExecContext(ctx, `UPDATE jobs SET state='done',error='' WHERE id=? AND state='pending'`, id); err != nil {
-			tx.Rollback()
-			s.DiscardAfterCommit(tx)
-			return err
-		}
-		if err := tx.Commit(); err != nil {
-			s.DiscardAfterCommit(tx)
-			return err
-		}
-		s.RunAfterCommit(tx)
 	}
 	return nil
+}
+
+func (s *Scheduler) runNext(ctx context.Context, now time.Time) (bool, error) {
+	s.mu.Lock()
+	lock := s.writeLock
+	s.mu.Unlock()
+	if lock != nil {
+		lock.Lock()
+		defer lock.Unlock()
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return false, err
+	}
+	var id int64
+	var kind, ref string
+	err = tx.QueryRowContext(ctx, `SELECT id,kind,ref FROM jobs
+		WHERE state='pending' AND due_at<=? ORDER BY due_at,id LIMIT 1`, now.UnixMilli()).
+		Scan(&id, &kind, &ref)
+	if errors.Is(err, sql.ErrNoRows) {
+		tx.Rollback()
+		return false, nil
+	}
+	if err != nil {
+		tx.Rollback()
+		return false, err
+	}
+	s.mu.Lock()
+	handler := s.handlers[kind]
+	s.mu.Unlock()
+	if handler == nil {
+		err = fmt.Errorf("no handler for kind %q", kind)
+	} else {
+		err = callHandler(ctx, handler, tx, ref)
+	}
+	if ctx.Err() != nil {
+		tx.Rollback()
+		s.DiscardAfterCommit(tx)
+		return false, nil
+	}
+	if err != nil {
+		tx.Rollback()
+		s.DiscardAfterCommit(tx)
+		if markErr := s.markFailed(ctx, id, err); markErr != nil {
+			return false, markErr
+		}
+		slog.Error("scheduler: job failed", "id", id, "kind", kind, "ref", ref, "err", err)
+		return true, nil
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE jobs SET state='done',error='' WHERE id=? AND state='pending'`, id); err != nil {
+		tx.Rollback()
+		s.DiscardAfterCommit(tx)
+		return false, err
+	}
+	if err := tx.Commit(); err != nil {
+		s.DiscardAfterCommit(tx)
+		return false, err
+	}
+	s.RunAfterCommit(tx)
+	return true, nil
 }
 
 func callHandler(ctx context.Context, handler Handler, tx *sql.Tx, ref string) (err error) {

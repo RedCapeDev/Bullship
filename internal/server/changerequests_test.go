@@ -721,3 +721,37 @@ func protect(t *testing.T, srv *httptest.Server, project, env string, approvals 
 		t.Fatalf("protect %s/%s: %d %s", project, env, code, response)
 	}
 }
+
+func TestMoveFlagCannotBypassProtection(t *testing.T) {
+	a, srv := crSetup(t, 1)
+	put(t, srv, "/api/projects/p2", `{"name":"P2"}`)
+	put(t, srv, "/api/flags/f", `{"description":"x","project":"p2"}`)
+	put(t, srv, "/api/environments/production/flags/f", `{"enabled":true,"default":true}`)
+	if code, body := do(t, srv, http.MethodPut, "/api/flags/f", `{"description":"x","project":"default"}`); code != http.StatusConflict {
+		t.Fatalf("move enabled flag into protected project: %d %s, want 409", code, body)
+	}
+	put(t, srv, "/api/flags/g", `{"description":"x"}`)
+	bypassPut(t, a, "production", "g", store.State{Enabled: true, Default: json.RawMessage("true")})
+	if code, body := do(t, srv, http.MethodPut, "/api/flags/g", `{"description":"x","project":"p2"}`); code != http.StatusConflict {
+		t.Fatalf("move enabled flag out of protected project: %d %s, want 409", code, body)
+	}
+	put(t, srv, "/api/flags/g", `{"description":"renamed"}`)
+}
+
+func TestCRApplyFailsWhenFlagMovedProject(t *testing.T) {
+	a, srv := crSetup(t, 1)
+	alice, _ := newUser(t, a, "alice-moved-cr@example.test", "editor")
+	bob, _ := newUser(t, a, "bob-moved-cr@example.test", "admin")
+	cr := approved(t, srv, alice, bob, crBody("f"))
+	put(t, srv, "/api/projects/p2", `{"name":"P2"}`)
+	put(t, srv, "/api/flags/f", `{"description":"x","project":"p2"}`)
+	if code, body := crAct(t, srv, alice, cr.ID, "apply", ""); code != http.StatusConflict {
+		t.Fatalf("apply after move: %d %s, want 409", code, body)
+	}
+	if got := createGet(t, srv, cr.ID); got.State != "failed" || !strings.Contains(got.Error, "p2") {
+		t.Fatalf("change request after move: %+v", got)
+	}
+	if stateOf(t, a, "production", "f").Enabled {
+		t.Fatal("change request approved in default changed a flag in p2")
+	}
+}

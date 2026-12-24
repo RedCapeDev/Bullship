@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strconv"
+	"sync"
 	"time"
 )
 
@@ -38,6 +39,7 @@ type ChangeRequest struct {
 }
 
 type CRScheduler interface {
+	SetWriteLock(sync.Locker)
 	Handle(string, func(context.Context, *sql.Tx, string) error)
 	Schedule(context.Context, *sql.Tx, string, string, time.Time) (int64, error)
 	Cancel(context.Context, *sql.Tx, int64) error
@@ -420,17 +422,11 @@ func (s *Store) applyCRTx(ctx context.Context, tx *sql.Tx, id int64, action stri
 		return ChangeRequest{}, err
 	}
 	for _, change := range cr.Changes {
-		switch change.Op {
-		case "set_state":
-			if change.Payload == nil {
-				err = fmt.Errorf("missing state payload")
-			} else {
-				err = s.PutStateTx(WithCRBypass(ctx), tx, cr.Env, change.Flag, *change.Payload)
-			}
-		case "clear_state":
-			err = s.ClearStateTx(WithCRBypass(ctx), tx, cr.Env, change.Flag)
-		default:
-			err = fmt.Errorf("unsupported operation %q", change.Op)
+		project, exists := s.FlagProject(change.Flag)
+		if exists && project != cr.Project {
+			err = fmt.Errorf("%w: flag moved to project %s", ErrConflict, project)
+		} else {
+			err = s.applyChangeTx(ctx, tx, cr.Env, change)
 		}
 		if err != nil {
 			if _, rollbackErr := tx.ExecContext(ctx, `ROLLBACK TO cr_apply`); rollbackErr != nil {
@@ -457,6 +453,20 @@ func (s *Store) applyCRTx(ctx context.Context, tx *sql.Tx, id int64, action stri
 		return ChangeRequest{}, err
 	}
 	return cr, nil
+}
+
+func (s *Store) applyChangeTx(ctx context.Context, tx *sql.Tx, env string, change Change) error {
+	switch change.Op {
+	case "set_state":
+		if change.Payload == nil {
+			return fmt.Errorf("missing state payload")
+		}
+		return s.PutStateTx(WithCRBypass(ctx), tx, env, change.Flag, *change.Payload)
+	case "clear_state":
+		return s.ClearStateTx(WithCRBypass(ctx), tx, env, change.Flag)
+	default:
+		return fmt.Errorf("unsupported operation %q", change.Op)
+	}
 }
 
 func (s *Store) persistCROutcome(ctx context.Context, tx *sql.Tx, cr ChangeRequest, eventType string, scheduled bool) error {
@@ -504,6 +514,7 @@ func (s *Store) InitCR(scheduler CRScheduler, now func() time.Time) {
 		s.crNow = now
 	}
 	if scheduler != nil {
+		scheduler.SetWriteLock(&s.wmu)
 		scheduler.Handle("cr.apply", s.runCR)
 	}
 }

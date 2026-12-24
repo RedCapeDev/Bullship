@@ -437,6 +437,9 @@ func (s *Store) PutFlag(ctx context.Context, d FlagDef) error {
 	if old, ok := s.defs[d.Key]; ok && old.Project != d.Project {
 		for env, m := range s.state {
 			if st, ok := m[d.Key]; ok {
+				if st.Enabled && (s.crProtected(old.Project, env) || s.crProtected(d.Project, env)) {
+					return fmt.Errorf("%w: change request required to move %s, which is enabled in %s", ErrConflict, d.Key, env)
+				}
 				if err := s.validateRuleSegments(d.Project, st.Rules); err != nil {
 					return fmt.Errorf("%w: %s in %s", err, d.Key, env)
 				}

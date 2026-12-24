@@ -152,6 +152,7 @@
       await load()
     } catch (e) {
       actionError = errMsg(e)
+      await load()
     } finally {
       actionPending = false
     }

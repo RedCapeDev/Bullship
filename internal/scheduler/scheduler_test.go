@@ -298,3 +298,32 @@ func TestSchedulerNextWakeAndStartWakesOnSchedule(t *testing.T) {
 		t.Fatal("scheduler did not wake for a newly scheduled job")
 	}
 }
+
+func TestSchedulerHoldsWriteLockThroughAfterCommit(t *testing.T) {
+	s, db, clock := newSchedForTest(t)
+	var lock sync.Mutex
+	s.SetWriteLock(&lock)
+	var inHandler, inCallback bool
+	s.Handle("k", func(_ context.Context, tx *sql.Tx, _ string) error {
+		if inHandler = !lock.TryLock(); !inHandler {
+			lock.Unlock()
+		}
+		s.AfterCommit(tx, func() {
+			if inCallback = !lock.TryLock(); !inCallback {
+				lock.Unlock()
+			}
+		})
+		return nil
+	})
+	schedule(t, s, db, clock, "k", "ref", clock.Now())
+	if err := s.runDue(context.Background(), clock.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if !inHandler || !inCallback {
+		t.Fatalf("write lock held in handler=%v, in callback=%v, want both", inHandler, inCallback)
+	}
+	if !lock.TryLock() {
+		t.Fatal("write lock not released")
+	}
+	lock.Unlock()
+}
