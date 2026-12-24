@@ -80,7 +80,7 @@ func (a *App) requireRootAdmin() func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return requireAuthenticated(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			p, _ := auth.PrincipalFrom(r.Context())
-			if p.Kind == "user" && p.RootRole != "admin" {
+			if !isAdmin(p) {
 				reply(w, nil, fmt.Errorf("%w: admin required", auth.ErrForbidden))
 				return
 			}
