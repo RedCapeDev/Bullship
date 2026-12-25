@@ -16,13 +16,14 @@ const MAX_VALUE = 1e12
 const MAX_BATCH_AGE_MS = 30 * 60_000
 const DROP_REPORT_MS = 60_000
 
-function batchId(): string {
-  return Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join('')
+export function randomId(bytes: number): string {
+  return Array.from(crypto.getRandomValues(new Uint8Array(bytes)), (b) => b.toString(16).padStart(2, '0')).join('')
 }
 
 export class ExperimentReporter {
   readonly #url: string
   readonly #key: string
+  readonly #identity: Record<string, string>
   readonly #onError?: (error: Error) => void
   readonly #timer: ReturnType<typeof setInterval>
   readonly #abort = new AbortController()
@@ -36,9 +37,10 @@ export class ExperimentReporter {
   #dropReported = -Infinity
   #closing: Promise<void> | null = null
 
-  constructor(url: string, key: string, onError?: (error: Error) => void) {
+  constructor(url: string, key: string, identity: Record<string, string>, onError?: (error: Error) => void) {
     this.#url = url
     this.#key = key
+    this.#identity = identity
     this.#onError = onError
     this.#timer = setInterval(() => void this.#flush(), INTERVAL_MS)
   }
@@ -126,7 +128,7 @@ export class ExperimentReporter {
     const exposures = this.#exposures.splice(0, BATCH)
     const values = this.#values.splice(0, BATCH - exposures.length)
     if (exposures.length + values.length === 0) return null
-    return { created: Date.now(), body: JSON.stringify({ id: batchId(), exposures, values }) }
+    return { created: Date.now(), body: JSON.stringify({ id: randomId(16), exposures, values }) }
   }
 
   async #post(body: string): Promise<{ permanent: boolean; cause: Error } | null> {
@@ -140,7 +142,7 @@ export class ExperimentReporter {
         method: 'POST',
         signal: request.signal,
         redirect: 'error',
-        headers: { Authorization: `Bearer ${this.#key}`, 'Content-Type': 'application/json' },
+        headers: { ...this.#identity, Authorization: `Bearer ${this.#key}`, 'Content-Type': 'application/json' },
         body,
       })
       await res.body?.cancel()

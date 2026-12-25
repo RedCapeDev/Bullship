@@ -130,3 +130,55 @@ test('discarding a new user clears the password and restores the viewer role', a
     await expect(page.getByLabel('Root role')).toHaveValue('viewer')
   }
 })
+
+test('an action set is checked with a payload and shows that it is broken', async ({ page, server }) => {
+  await server.api('PUT', '/api/flags/checkout', { project: 'default' })
+  await server.api('PUT', '/api/environments/production/flags/checkout', { enabled: true, default: true, rules: [] })
+  const account = await server.api('POST', '/api/service-accounts', { name: 'bot', root_role: 'admin' })
+  const { token } = await server.api('PUT', '/api/signal-endpoints/alerts', {})
+  await server.api('POST', '/api/signals/alerts', { status: 'resolved' }, token)
+  await server.api('PUT', '/api/action-sets/stop', {
+    endpoint: 'alerts', enabled: true, service_account_id: account.id,
+    filters: [{ attr: 'status', op: 'eq', value: 'firing' }],
+    actions: [{ type: 'disable_flag', project: 'default', env: 'production', flag: 'checkout' }],
+  })
+  await signIn(page)
+  await open(page, 'Signals')
+  await page.getByRole('button', { name: 'Check stop' }).click()
+  const payload = page.getByLabel('Payload', { exact: true })
+  await expect(payload).toHaveValue(/resolved/)
+  await page.getByRole('button', { name: 'Check payload' }).click()
+  await expect(page.getByRole('status')).toContainText('This payload does not match')
+  await payload.fill('[1]')
+  await expect(page.getByText('This payload does not match')).toHaveCount(0)
+  await page.getByRole('button', { name: 'Check payload' }).click()
+  await expect(page.getByText('The payload must be a JSON object')).toBeVisible()
+  await payload.fill('{"status":"firing"}')
+  await page.getByRole('button', { name: 'Check payload' }).click()
+  await expect(page.getByRole('status')).toContainText('This payload matches.')
+  expect((await server.api('GET', '/api/flags'))[0].environments.production.enabled).toBe(true)
+
+  await server.api('DELETE', '/api/flags/checkout')
+  await page.getByRole('button', { name: 'Refresh' }).click()
+  await expect(row(page, 'stop')).toContainText('Broken')
+  await expect(row(page, 'stop')).toContainText('default/production/checkout: not found')
+})
+
+test('a viewer changes their own password', async ({ page, server }) => {
+  const user = { email: 'viewer@example.com', password: 'first password' }
+  await server.api('POST', '/api/users', { ...user, name: 'Vera', root_role: 'viewer' })
+  await signIn(page, user)
+  await page.getByRole('button', { name: 'Your account, Vera' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Change password' })
+  await dialog.getByLabel('Current password').fill('wrong password')
+  await dialog.getByLabel('New password').fill('second password')
+  await dialog.getByRole('button', { name: 'Change password' }).click()
+  await expect(dialog.getByRole('alert')).toContainText('the current password is wrong')
+  await dialog.getByLabel('Current password').fill(user.password)
+  await dialog.getByRole('button', { name: 'Change password' }).click()
+  await expect(dialog).toBeHidden()
+  await page.reload()
+  await expect(page.getByRole('button', { name: 'Your account, Vera' })).toBeVisible()
+  await page.getByRole('button', { name: 'Sign out' }).click()
+  await signIn(page, { ...user, password: 'second password' })
+})

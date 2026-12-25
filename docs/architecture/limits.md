@@ -16,7 +16,7 @@ Each row is a limit that the code has on purpose or for now. Add a row in the sa
 | One goroutine and one channel per stream | Fits thousands of open streams | Raise `BULLSHIP_MAX_STREAMS` with the memory limit |
 | Each change makes every open stream of the environment evaluate all its flags again | With 1000 streams and 2000 flags on 4 cores, a change reached every client in under 0.4 seconds, but 100 changes in a row took 23 seconds | Send bulk changes at a quiet time |
 | One stream cap for all callers | One client key can use all streams. Pipeline run streams count too | Limit connections at the proxy |
-| Only password sign-in has a rate limit, per email and client address | Signals and all other routes accept any rate. A flood of sign-ins from many addresses makes other password sign-ins wait. Tokens and OIDC are not affected | Set a rate limit at the proxy |
+| Only password checks have a rate limit, per email and client address | Signals and all other routes accept any rate. A flood of sign-ins from many addresses makes other password sign-ins wait. Tokens and OIDC are not affected | Set a rate limit at the proxy |
 | The automatic Go memory limit reads cgroup v2 only | No limit is set on a cgroup v1 node | Set `GOMEMLIMIT` |
 | The file lock needs a Unix system | There is no Windows build | Use the container image |
 | Metrics are counters and gauges | No latency histograms | Measure latency at the proxy |
@@ -46,6 +46,7 @@ Each row is a limit that the code has on purpose or for now. Add a row in the sa
 |---|---|---|
 | `audit.read` is global | Its holder sees events of private projects | Grant it only to people who may see everything |
 | A caller with `user.manage` can create a second account with their own rights | With `state.write` and `changerequest.approve` they can approve their own change request from it | Do not put these three permissions together. The [audit log](../guides/audit.md) shows new users |
+| A scheduled change request does not check its author again | It applies also when the author lost `state.write` or was deleted before the time | Cancel open scheduled requests on the Change requests page |
 
 ## Insights
 
@@ -66,7 +67,7 @@ Each row is a limit that the code has on purpose or for now. Add a row in the sa
 | Each request reads SQLite, also a rejected one | A flood of signals slows writes |
 | A key with a dot can have the same path as a nested value | Which one a filter sees is not defined |
 | Action runs are deleted only with their action set | The table grows. The API returns the newest 100 |
-| Deleting a service account, flag, environment or project does not check action sets | The next run fails and records why |
+| Deleting a service account, flag, environment or project does not check action sets | The Signals page marks the set as broken. The next run fails and records why |
 
 ## Release plans
 
@@ -113,5 +114,6 @@ Each row is a limit that the code has on purpose or for now. Add a row in the sa
 | Step images are pinned by tag, not by digest | A changed tag changes the step | Use a `container` block with a digest |
 | The `build` block uses rootless BuildKit under the `RuntimeDefault` seccomp profile | It can fail on clusters that enforce seccomp or AppArmor | Relax the policy for those Jobs outside Bullship |
 | Step logs are a text column with 1,048,576 characters | The start of a longer log is lost | Send logs to a log store |
+| Only the newest 100 runs of each pipeline keep their step logs | Older runs keep their steps, outputs, status and errors | Send logs to a log store |
 | A run stream reads the whole run again on each change | Many viewers of one run cost disk reads | |
 | Server blocks run again after a restart | An `http` block can send its request twice | Make the receiver idempotent |

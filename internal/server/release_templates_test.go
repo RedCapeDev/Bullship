@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http/httptest"
 	"slices"
@@ -121,7 +122,12 @@ func pendingRefs(t *testing.T, app *App) []string {
 func fireAdvance(t *testing.T, app *App, ref string) {
 	t.Helper()
 	ctx := context.Background()
-	mustNil(t, app.withTx(ctx, func(tx *sql.Tx) error { return app.releaseAdvanceJob(ctx, tx, ref) }))
+	mustNil(t, app.withTx(ctx, func(tx *sql.Tx) error {
+		if err := app.releaseAdvanceJob(ctx, tx, ref); !errors.Is(err, store.ErrOutcomeStored) {
+			return err
+		}
+		return nil
+	}))
 }
 
 func livePercent(t *testing.T, app *App) float64 {

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from 'svelte'
+  import { onMount, untrack } from 'svelte'
   import {
     crAction,
     getCRSettings,
@@ -11,6 +11,7 @@
     me,
     putCRSettings,
     type ChangeRequest,
+    type Change,
     type CRSettings,
     type Env,
     type Project,
@@ -18,6 +19,9 @@
   } from '../api'
   import { db, errMsg, notify, ui } from '../store.svelte'
   import Spinner from '../Spinner.svelte'
+  import JsonDiff from '../components/JsonDiff.svelte'
+  import { stateContent } from '../lib/diff'
+  import { localInput } from '../lib/time'
 
   type SettingRow = CRSettings & { error: string; saving: boolean; loaded: boolean }
 
@@ -27,7 +31,7 @@
   let requests = $state<ChangeRequest[]>([])
   let settings = $state<Record<string, SettingRow>>({})
   let stateFilter = $state('')
-  let selectedID = $state<number | null>(null)
+  const selectedID = $derived(Number(ui.cr))
   let currentUserID = $state(0)
   let loading = $state(true)
   let error = $state('')
@@ -39,14 +43,24 @@
   const selected = $derived(requests.find((cr) => cr.id === selectedID) ?? null)
   const terminal = (state: ChangeRequest['state']) =>
     ['applied', 'rejected', 'cancelled', 'conflict', 'failed'].includes(state)
+  const clearedState = { enabled: false, default: false, rules: [] }
+  const targetState = (change: Change) => (change.op === 'clear_state' ? clearedState : change.payload)
+  const liveState = (cr: ChangeRequest, change: Change) =>
+    db.flags.find((flag) => flag.key === change.flag && flag.project === cr.project)?.environments[cr.env]
   const isForbidden = (e: unknown) =>
     typeof e === 'object' && e !== null && 'status' in e && e.status === 403
 
   onMount(() => {
-    const now = new Date(Date.now() + 60_000)
-    now.setMinutes(now.getMinutes() - now.getTimezoneOffset())
-    scheduleAt = now.toISOString().slice(0, 16)
+    scheduleAt = localInput(new Date(Date.now() + 60_000))
     void load()
+  })
+
+  $effect(() => {
+    ui.cr
+    untrack(() => {
+      actionError = ''
+      if (ui.cr && !selected && !loading) void load()
+    })
   })
 
   async function load() {
@@ -98,12 +112,6 @@
         ),
       )
       settings = Object.fromEntries(rows)
-      const requestedID = Number(ui.cr)
-      if (Number.isSafeInteger(requestedID) && nextRequests.some((cr) => cr.id === requestedID)) {
-        selectedID = requestedID
-      } else if (selectedID !== null && !nextRequests.some((cr) => cr.id === selectedID)) {
-        selectedID = null
-      }
     } catch (e) {
       error = errMsg(e)
     } finally {
@@ -168,7 +176,7 @@
   <header class="head">
     <div>
       <h1>Change requests</h1>
-      <p>Review and apply changes to protected environments</p>
+      <p>Review, apply and schedule flag changes</p>
     </div>
     <button class="secondary" type="button" onclick={() => load()} disabled={loading} aria-busy={loading}>
       {#if loading}<Spinner />{/if}Refresh
@@ -255,11 +263,11 @@
               {#each requests as cr (cr.id)}
                 {@const policy = settings[settingKey(cr.project, cr.env)]}
                 <tr class:selected-row={selectedID === cr.id}>
-                  <td><button class="request-link" type="button" aria-current={selectedID === cr.id ? 'true' : undefined} onclick={() => { selectedID = cr.id; ui.cr = String(cr.id); actionError = '' }}>{cr.title}<small>#{cr.id}</small></button></td>
+                  <td><button class="request-link" type="button" aria-current={selectedID === cr.id ? 'true' : undefined} onclick={() => (ui.cr = String(cr.id))}>{cr.title}<small>#{cr.id}</small></button></td>
                   <td>{cr.project} / {cr.env}</td>
                   <td><span class="state-badge {cr.state}">{cr.state.replace('_', ' ')}</span></td>
                   <td>{authorName(cr.author_id)}</td>
-                  <td>{cr.approvals.length} / {policy?.required_approvals ?? 1}</td>
+                  <td>{cr.scheduled_at && !cr.approvals.length && !policy?.enabled ? 'Not required' : `${cr.approvals.length} / ${policy?.required_approvals ?? 1}`}</td>
                 </tr>
               {:else}
                 <tr><td class="empty-cell" colspan="5">No change requests match this filter.</td></tr>
@@ -276,11 +284,25 @@
             </div>
             <p class="dim">Created by {authorName(selected.author_id)} · {new Date(selected.created_at).toLocaleString()}</p>
             {#if selected.scheduled_at}<p class="dim">Scheduled for {new Date(selected.scheduled_at).toLocaleString()}</p>{/if}
-            <h3>Changes</h3>
+            {#if selected.state === 'scheduled' && !selected.approvals.length && settings[settingKey(selected.project, selected.env)]?.enabled}
+              <p class="error" role="alert">{selected.env} requires approval now, so this request will fail at its time. Cancel it and create a request that can be approved.</p>
+            {/if}
+            <h3>{terminal(selected.state) ? 'Requested state' : 'Changes to the live state'}</h3>
             {#each selected.changes as change (change.flag)}
+              {@const live = liveState(selected, change)}
               <article class="change">
                 <div><b class="mono">{change.flag}</b><span class="pill">{change.op.replace('_', ' ')}</span></div>
-                {#if change.payload}<pre>{JSON.stringify(change.payload, null, 2)}</pre>{/if}
+                {#if terminal(selected.state) || !live}
+                  {#if !terminal(selected.state)}
+                    <p class="error" role="alert">{change.flag} is no longer in {selected.project}. This request cannot be applied.</p>
+                  {/if}
+                  {#if change.payload}<pre>{JSON.stringify(change.payload, null, 2)}</pre>{/if}
+                {:else}
+                  {#if live.version !== change.base_version}
+                    <p class="error" role="alert">{change.flag} changed after this request was written (version {change.base_version}, now {live.version}). Applying the request will end in a conflict.</p>
+                  {/if}
+                  <JsonDiff before={stateContent(live)} after={stateContent(targetState(change))} />
+                {/if}
               </article>
             {/each}
             {#if selected.error}<p class="error" role="alert">{selected.error}</p>{/if}
@@ -305,6 +327,8 @@
               {/if}
             </div>
           </section>
+        {:else if ui.cr && !error}
+          <div class="empty detail-empty" role="alert"><b>Change request {ui.cr} is not in this list</b>It may not match the filter, or be in a project you cannot see.</div>
         {:else}
           <div class="empty detail-empty"><b>Select a request</b>Choose a row to inspect its changes and available actions.</div>
         {/if}

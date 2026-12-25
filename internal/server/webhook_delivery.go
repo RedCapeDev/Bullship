@@ -183,6 +183,8 @@ type webhookEvent struct {
 
 var webhookDetailTypes = []string{"flag.", "state.", "env.", "project.", "segment.", "cr.", "release_template.", "release.", "experiment."}
 
+var webhookOutcomeTypes = []string{"action.run", "run.finished"}
+
 func noEmail(s string) string {
 	if strings.Contains(s, "@") {
 		return ""
@@ -191,7 +193,21 @@ func noEmail(s string) string {
 }
 
 func (e webhookEvent) hasDetails() bool {
-	return slices.ContainsFunc(webhookDetailTypes, func(prefix string) bool { return strings.HasPrefix(e.Type, prefix) })
+	return slices.Contains(webhookOutcomeTypes, e.Type) ||
+		slices.ContainsFunc(webhookDetailTypes, func(prefix string) bool { return strings.HasPrefix(e.Type, prefix) })
+}
+
+func (e webhookEvent) outcome() string {
+	if !slices.Contains(webhookOutcomeTypes, e.Type) {
+		return ""
+	}
+	var data struct {
+		Status string `json:"status"`
+	}
+	if err := json.Unmarshal(e.Data, &data); err != nil {
+		return ""
+	}
+	return data.Status
 }
 
 func placeholders(values []string, args []any) (string, []any) {
@@ -281,7 +297,13 @@ func (d *webhookDispatcher) skipAhead(h *webhookRow, newest int64) error {
 	return err
 }
 
-func (d *webhookDispatcher) deliver(key string) error {
+func (d *webhookDispatcher) deliver(key string) (err error) {
+	var sent, accepted bool
+	defer func() {
+		if (sent || err != nil) && d.ctx.Err() == nil {
+			d.app.ops.countWork(workWebhook, accepted && err == nil)
+		}
+	}()
 	h, err := scanWebhook(d.app.db.QueryRowContext(d.ctx, `SELECT `+webhookColumns+` FROM webhooks WHERE key=?`, key))
 	if errors.Is(err, sql.ErrNoRows) || (err == nil && !h.Enabled) {
 		return nil
@@ -315,6 +337,7 @@ func (d *webhookDispatcher) deliver(key string) error {
 	if err != nil {
 		return err
 	}
+	sent, accepted = true, failure == ""
 	if failure == "" {
 		ctx := context.WithoutCancel(d.ctx)
 		return d.app.withTx(ctx, func(tx *sql.Tx) error {
@@ -383,6 +406,9 @@ func slackLine(e webhookEvent) string {
 	parts := []string{e.At.Format("2006-01-02 15:04:05"), e.Type}
 	if e.Target != "" {
 		parts = append(parts, e.Target)
+	}
+	if outcome := e.outcome(); outcome != "" {
+		parts = append(parts, outcome)
 	}
 	if e.Actor.Name != "" {
 		parts = append(parts, "by "+e.Actor.Name)

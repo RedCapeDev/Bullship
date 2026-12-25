@@ -24,6 +24,10 @@ Built for Kubernetes. Runs from a Helm chart. Stores everything in one SQLite fi
 
 </div>
 
+<p align="center">
+  <img src="docs/assets/screenshots/rollout.gif" alt="Opening the flag new-checkout, raising its rollout from 25 to 50 percent, checking the difference and saving it in production" width="100%">
+</p>
+
 ---
 
 ## Why Bullship
@@ -52,6 +56,33 @@ flowchart LR
   MEM -- "SSE stream" --> TS["TypeScript SDK<br>evaluated flags per user"]
 ```
 
+## A look inside
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <a href="docs/assets/screenshots/experiment.png"><img src="docs/assets/screenshots/experiment.png" alt="Experiment page with two variants of a pay button and the result Better"></a>
+      <br><b>Experiments</b><br>Compare variants on your own metrics and see the interval, not only the winner. <a href="docs/guides/experiments.md">Guide</a>
+    </td>
+    <td width="50%" valign="top">
+      <a href="docs/assets/screenshots/pipeline.png"><img src="docs/assets/screenshots/pipeline.png" alt="Finished pipeline run on a canvas, with the log of the test step"></a>
+      <br><b>Pipelines</b><br>Test, deploy, ask for approval, turn on a flag and check a metric in one run. <a href="docs/guides/pipelines.md">Guide</a>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <a href="docs/assets/screenshots/change-request.png"><img src="docs/assets/screenshots/change-request.png" alt="Change request in review with the old and new value of each changed field"></a>
+      <br><b>Change requests</b><br>Protect an environment and review each change before it goes live. <a href="docs/guides/change-requests.md">Guide</a>
+    </td>
+    <td width="50%" valign="top">
+      <a href="docs/assets/screenshots/dashboard.png"><img src="docs/assets/screenshots/dashboard.png" alt="Dashboard with run status, the latest release and CPU and memory charts"></a>
+      <br><b>Monitoring</b><br>See runs, releases and the CPU and memory of your pods in one place. <a href="docs/guides/monitoring.md">Guide</a>
+    </td>
+  </tr>
+</table>
+
+The screenshots show sample data.
+
 ## Install on Kubernetes
 
 ```bash
@@ -59,7 +90,7 @@ kubectl create secret generic bullship-admin --from-literal=admin-token=$(openss
 ```
 
 ```bash
-helm install bullship oci://ghcr.io/redcapedev/charts/bullship --version 0.4.0 --set auth.existingSecret=bullship-admin
+helm install bullship oci://ghcr.io/redcapedev/charts/bullship --version 0.5.0 --set auth.existingSecret=bullship-admin
 ```
 
 The output tells you how to open the UI and get the admin token. The
@@ -76,7 +107,7 @@ openssl rand -hex 32 > admin-token
 docker run --rm -p 127.0.0.1:8080:8080 -v bullship-data:/data \
   -v "$PWD/admin-token:/run/secrets/admin-token:ro" \
   -e BULLSHIP_ADMIN_TOKEN_FILE=/run/secrets/admin-token \
-  ghcr.io/redcapedev/bullship:0.4.0
+  ghcr.io/redcapedev/bullship:0.5.0
 ```
 
 Open http://localhost:8080 and sign in with the token in `admin-token`.

@@ -358,3 +358,63 @@ func TestChildRun(t *testing.T) {
 		t.Fatalf("got %+v %v %v", got, ok, err)
 	}
 }
+
+func TestPurgeLogsKeepsTheNewestRunsOfEachPipeline(t *testing.T) {
+	ctx := context.Background()
+	r := newRepo(t)
+	addRun := func(pipeline string, status string) string {
+		t.Helper()
+		run, err := r.CreateRun(ctx, Run{PipelineID: pipeline, Version: 1}, tester)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, node := range []string{"build", "test"} {
+			if err := r.PutStep(ctx, Step{RunID: run.ID, NodeID: node, Status: "succeeded", Log: "hello", Output: map[string]string{"tag": "v1"}}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := r.PutStep(ctx, Step{RunID: run.ID, NodeID: "quiet", Status: "skipped"}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := r.db.ExecContext(ctx, `UPDATE runs SET status = ? WHERE id = ?`, status, run.ID); err != nil {
+			t.Fatal(err)
+		}
+		return run.ID
+	}
+	other := addRun("other", "succeeded")
+	waiting := addRun("busy", "waiting")
+	var old []string
+	for range 120 {
+		old = append(old, addRun("busy", "failed"))
+	}
+	for range 100 {
+		addRun("busy", "succeeded")
+	}
+	for range 2 {
+		if err := r.PurgeLogs(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	oldestKept := ""
+	if err := r.db.QueryRowContext(ctx, `SELECT id FROM runs WHERE pipeline_id = 'busy' ORDER BY created_at DESC LIMIT 1 OFFSET 99`).Scan(&oldestKept); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{other: "hello", waiting: "hello", oldestKept: "hello"}
+	for _, id := range old {
+		want[id] = removedLog
+	}
+	for id, text := range want {
+		for _, node := range []string{"build", "test"} {
+			if log, err := r.StepLog(ctx, id, node); err != nil || log != text {
+				t.Fatalf("run %s step %s: log %q, want %q, err %v", id, node, log, text, err)
+			}
+		}
+		if log, err := r.StepLog(ctx, id, "quiet"); err != nil || log != "" {
+			t.Fatalf("run %s: empty log became %q, err %v", id, log, err)
+		}
+	}
+	run, err := r.GetRun(ctx, old[0])
+	if err != nil || len(run.Steps) != 3 || run.Steps[0].Output["tag"] != "v1" {
+		t.Fatalf("old run = %+v, err %v", run, err)
+	}
+}

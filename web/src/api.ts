@@ -190,7 +190,10 @@ export type ActionSet = {
   cooldown_seconds: number
   enabled: boolean
   last_fired_at: string | null
+  problems: ActionProblem[]
 }
+export type ActionProblem = { action: Action; error: string }
+export type ActionSetCheck = { matches: boolean; filters: (Condition & { matches: boolean })[]; problems: ActionProblem[] }
 export type ActionRun = {
   id: number
   action_set: string
@@ -489,6 +492,8 @@ export const revokeKey = async (id: string) => {
 export const login = (email: string, password: string) =>
   call<{ id: number; email: string; name: string; root_role: string }>('POST', '/api/auth/login', { email, password })
 export const authMethods = () => call<{ oidc: boolean }>('GET', '/api/auth/methods')
+export const changePassword = (current_password: string, new_password: string) =>
+  call<{ ok: boolean }>('POST', '/api/auth/password', { current_password, new_password })
 export const logout = () => call<{ ok: boolean }>('POST', '/api/auth/logout')
 export const me = () => call<{ id: string; name: string; root_role: string }>('GET', '/api/auth/me')
 
@@ -509,6 +514,7 @@ export const createCR = (body: {
   env: string
   title: string
   changes: Array<Omit<Change, 'base_version'>>
+  scheduled_at?: string
 }) =>
   call<ChangeRequest>('POST', '/api/change-requests', body)
 export const updateCR = (id: number, body: { title: string; changes: Change[] }) =>
@@ -568,11 +574,12 @@ export const signalEndpoints = {
 }
 export const actionSets = {
   list: () => call<ActionSet[]>('GET', '/api/action-sets'),
-  put: (set: Omit<ActionSet, 'last_fired_at'>) => call<ActionSet>('PUT', asp(set.key), set),
+  put: (set: Omit<ActionSet, 'last_fired_at' | 'problems'>) => call<ActionSet>('PUT', asp(set.key), set),
   del: async (key: string) => {
     await call('DELETE', asp(key))
   },
   runs: (key: string) => call<ActionRun[]>('GET', `${asp(key)}/runs`),
+  check: (key: string, payload: unknown) => call<ActionSetCheck>('POST', `${asp(key)}/check`, { payload }),
 }
 
 const exp = (key: string) => `/api/experiments/${encodeURIComponent(key)}`

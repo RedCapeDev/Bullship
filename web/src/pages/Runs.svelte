@@ -16,6 +16,7 @@
   let pipes = $state<Pipeline[]>([])
   let filter = $state('')
   let open = $state<Run | null>(null)
+  let openError = $state('')
   let graph = $state<Graph | null>(null)
   let node = $state('')
   let log = $state('')
@@ -65,6 +66,7 @@
   $effect(() => {
     const id = ui.run
     open = null
+    openError = ''
     graph = null
     node = ''
     if (!id) return
@@ -90,7 +92,7 @@
         graph = g
         stop = streamRun(id, (x) => !dead && (open = x), () => poll())
       } catch (e) {
-        notify(errMsg(e), 'err')
+        if (!dead) openError = errMsg(e)
       }
     })()
     return () => {
@@ -173,13 +175,16 @@
     </div>
   </div>
 {:else}
-  <div class="page run-page" in:rise aria-busy={!(open && graph)}>
+  <div class="page run-page" in:rise aria-busy={!openError && !(open && graph)}>
     <header class="head">
       <div>
         <button class="link" type="button" onclick={() => (ui.run = '')}><ArrowLeft size={14} />Runs</button>
         {#if open}
           <h1>{name(open.pipeline_id)}</h1>
           <p>v{open.version}, {open.actor}, <span class="pill st {open.status}">{open.status}</span>{open.error ? `, ${open.error}` : ''}</p>
+        {:else if openError}
+          <h1>Run {ui.run}</h1>
+          <p class="error" role="alert">{openError}</p>
         {:else}
           <h1><Skeleton h="22px" w="200px" /></h1>
           <p><Skeleton w="160px" label="" /></p>
@@ -238,7 +243,7 @@
           {/if}
         </div>
       </div>
-    {:else}
+    {:else if !openError}
       <div class="view-skel"><Skeleton h="100%" label="" /></div>
     {/if}
   </div>

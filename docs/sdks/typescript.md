@@ -9,7 +9,7 @@ The TypeScript SDK `@bullship/sdk` receives the flag values that the server eval
 
 ## Install the TypeScript SDK
 
-The package `@bullship/sdk` (version 0.4.0) is not published by the repository's workflows. Build it from a source checkout and install the directory:
+The package `@bullship/sdk` (version 0.5.0) is not published by the repository's workflows. Build it from a source checkout and install the directory:
 
 ```bash
 cd bullship/sdk/js
@@ -43,6 +43,8 @@ await flags.close()
 ```
 
 A browser application needs its origin in `BULLSHIP_CORS_ORIGINS` on the server, unless it has the same origin as the server. Use a client key in a browser.
+
+In Node, [Insights](../guides/insights.md) shows `bullship-js` with its version. Each client keeps its instance ID across reconnects. In a browser, Insights shows the browser user agent and has no instance ID.
 
 ## TypeScript SDK options
 

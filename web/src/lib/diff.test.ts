@@ -36,3 +36,12 @@ test('type change is one row', () => assert.deepStrictEqual(
   diffJSON({ a: { b: 1 } }, { a: 5 }),
   [{ path: 'a', kind: 'changed', before: { b: 1 }, after: 5 }],
 ))
+
+test('empty containers are not hidden', () => {
+  assert.deepStrictEqual(diffJSON({ rules: [] }, { rules: [{ conditions: [], value: {} }] }), [
+    { path: 'rules[0].conditions', kind: 'added', after: [] },
+    { path: 'rules[0].value', kind: 'added', after: {} },
+  ])
+  assert.deepStrictEqual(diffJSON({ a: null }, { a: [] }), [{ path: 'a', kind: 'added', after: [] }])
+  assert.deepStrictEqual(diffJSON({ a: {} }, { a: null }), [{ path: 'a', kind: 'removed', before: {} }])
+})

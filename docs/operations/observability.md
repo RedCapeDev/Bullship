@@ -35,8 +35,27 @@ curl http://localhost:9090/metrics
 | `bullship_stream_clients` | gauge | Open streams now. |
 | `bullship_stream_clients_max` | gauge | The stream cap. `0` means no cap. |
 | `bullship_http_requests_total` | counter, label `code` | Finished requests by status code, without probes. |
+| `bullship_background_runs_total` | counter, labels `work`, `result` | Work outside a request, by result `ok` or `failed`. |
 
 Alert when `bullship_stream_clients` comes near `bullship_stream_clients_max`.
+
+### Background work
+
+Nobody waits for the answer of this work, so alert on its failures. Webhooks wait up to 15 minutes between attempts, so use a longer window:
+
+```promql
+increase(bullship_background_runs_total{result="failed"}[30m]) > 0
+```
+
+| `work` | Counts | `failed` means |
+|---|---|---|
+| `action_set` | Runs of [action sets](../guides/signals.md) | At least one action failed, or the database had an error |
+| `cr.apply` | [Scheduled change requests](../guides/change-requests.md) at their time | The request ended in `conflict` or `failed`, so the flags did not change, or it had an internal error |
+| `release.advance` | Timed steps of [release plans](../guides/release-templates.md) | The step was refused and the plan is paused, or it had an internal error |
+| `webhook` | Delivery attempts of [webhooks](../guides/webhooks.md), without tests | The receiver did not accept the events, or there was an internal error. Bullship tries again until it [disables the webhook](../guides/webhooks.md#delivery-and-retries). The counter then stays the same |
+| `audit.purge`, `experiments.purge`, `insights.flush`, `insights.rollup`, `logs.purge` | Regular tasks | The task had an error. It runs again at its next time |
+
+The counters start at 0 with the server. The log and the [audit events](../guides/audit.md) name the action set, request, plan or webhook.
 
 ## Logs
 
@@ -70,6 +89,7 @@ A successful request that is not a `GET`, on an admin route, writes one more lin
 |---|---|
 | Wrong or revoked key in an application | request lines with status 401 or 403 |
 | Stream cap reached | request lines with status 503; `bullship_stream_clients` |
+| Scheduled change, action set or webhook delivery failed | `bullship_background_runs_total{result="failed"}` |
 | Server fault | lines at level `error`; `bullship_http_requests_total{code="500"}` |
 | Pipeline Kubernetes access missing | warning `kubernetes unavailable` at start |
 | Prometheus or Kubernetes not answering the Monitoring page | warning `monitor backend failed` |

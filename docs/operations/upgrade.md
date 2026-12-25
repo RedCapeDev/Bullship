@@ -18,6 +18,7 @@ helm upgrade bullship oci://ghcr.io/redcapedev/charts/bullship --version NEW_VER
 - There is one pod, so the server is down while it restarts. Applications that use an SDK keep the last flags they received.
 - Pipeline runs that are active continue after the restart. See [runs and restarts](../guides/pipelines.md#restarts-and-unfinished-runs).
 - The server deletes audit and login events older than `audit_retention_days` (default 365) at start and then daily. The first start after an upgrade from `0.1.0` or `0.1.1` already removes older events. Back up first if you need them. See [audit](../guides/audit.md).
+- From `0.5.0` on, the server keeps the step logs of the newest 100 runs of each pipeline. The first start after an upgrade from an older version removes the older logs. See [step logs](../guides/pipelines.md#step-logs-and-outputs).
 
 Do not change `nameOverride`, `fullnameOverride` or the `persistence` values in an upgrade. See the [Helm chart](../reference/helm-chart.md).
 

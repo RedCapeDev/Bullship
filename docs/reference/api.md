@@ -137,6 +137,7 @@ Every response except `/livez`, `/readyz` and the metrics listener has these hea
 | `POST /api/auth/setup` | Setup token | [Access control](../guides/access-control.md) |
 | `POST /api/auth/login` | None | [Access control](../guides/access-control.md) |
 | `POST /api/auth/logout` | None | [Access control](../guides/access-control.md) |
+| `POST /api/auth/password` | A signed-in user | [Access control](../guides/access-control.md#change-your-own-password) |
 | `GET /api/auth/me` | Any credential | [Access control](../guides/access-control.md) |
 | `GET /api/auth/methods` | None | [Access control](../guides/access-control.md) |
 | `GET /api/auth/oidc/start` | None | [Access control](../guides/access-control.md) |
@@ -222,7 +223,7 @@ Every response except `/livez`, `/readyz` and the metrics listener has these hea
 | `PUT /api/change-requests/{id}` | The author | [Change requests](../guides/change-requests.md) |
 | `POST /api/change-requests/{id}/{action}` | Depends on the action | [Change requests](../guides/change-requests.md) |
 
-The actions are `submit` (author), `approve` (a user with `changerequest.approve` who is not the author), `reject` (`changerequest.approve`), `cancel` (author or `changerequest.approve`), `apply` and `schedule` (`state.write`).
+The actions are `submit` (author), `approve` (a user with `changerequest.approve` who is not the author), `reject` (`changerequest.approve`), `cancel` (author or `changerequest.approve`, see [who can do what](../guides/change-requests.md#who-can-do-what)), `apply` and `schedule` (`state.write`).
 
 ### Release templates and release plans
 
@@ -272,6 +273,7 @@ The actions are `advance`, `pause`, `resume` and `rollback`.
 | `GET /api/signal-endpoints/{key}/signals` | Admin | [Signals](../guides/signals.md) |
 | `GET /api/action-sets` | Admin | [Signals](../guides/signals.md) |
 | `PUT /api/action-sets/{key}` | Admin | [Signals](../guides/signals.md) |
+| `POST /api/action-sets/{key}/check` | Admin | [Signals](../guides/signals.md#check-an-action-set) |
 | `DELETE /api/action-sets/{key}` | Admin | [Signals](../guides/signals.md) |
 | `GET /api/action-sets/{key}/runs` | Admin | [Signals](../guides/signals.md) |
 

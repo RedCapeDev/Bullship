@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"crypto/rand"
+	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -42,9 +43,7 @@ func (a *App) identityRoutes(mux *http.ServeMux) {
 		}
 		token, user, err := a.authz.Login(r.Context(), body.Email, body.Password, clientIP(r, a.cfg.TrustedProxies), r.UserAgent())
 		if err != nil {
-			if throttled := new(auth.ThrottledError); errors.As(err, &throttled) {
-				w.Header().Set("Retry-After", strconv.Itoa(int(throttled.RetryAfter/time.Second)+1))
-			}
+			setRetryAfter(w, err)
 			reply(w, nil, err)
 			return
 		}
@@ -68,6 +67,32 @@ func (a *App) identityRoutes(mux *http.ServeMux) {
 	}))
 
 	admin := a.require()
+	mux.Handle("POST /api/auth/password", admin(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		p, _ := auth.PrincipalFrom(r.Context())
+		if p.Kind != "user" {
+			reply(w, nil, fmt.Errorf("%w: sign in as a user to change your password", auth.ErrForbidden))
+			return
+		}
+		var body struct {
+			CurrentPassword string `json:"current_password"`
+			NewPassword     string `json:"new_password"`
+		}
+		if err := decode(w, r, &body); err != nil {
+			reply(w, nil, err)
+			return
+		}
+		token, err := a.authz.ChangePassword(r.Context(), p.UserID, body.CurrentPassword, body.NewPassword, clientIP(r, a.cfg.TrustedProxies), r.UserAgent())
+		if err != nil {
+			setRetryAfter(w, err)
+			reply(w, nil, err)
+			return
+		}
+		if isAdmin(p) {
+			a.store.Broker.Kick()
+		}
+		setSessionCookie(w, r, token)
+		reply(w, map[string]bool{"ok": true}, nil)
+	})))
 	mux.Handle("GET /api/settings", admin(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		reply(w, a.authz.Settings(), nil)
 	})))
@@ -197,10 +222,14 @@ func (a *App) identityRoutes(mux *http.ServeMux) {
 			reply(w, nil, fmt.Errorf("%w: service account id", store.ErrInvalid))
 			return
 		}
-		err = a.authz.DeleteServiceAccount(r.Context(), id)
+		var revoked auth.RevokedKeys
+		err = a.authz.DeleteServiceAccount(r.Context(), id, func(tx *sql.Tx) (err error) {
+			revoked, err = a.auth.RevokeServiceAccountKeysTx(r.Context(), tx, id)
+			return err
+		})
 		if err == nil {
+			a.auth.Forget(revoked)
 			a.store.Broker.Kick()
-			err = a.auth.RevokeServiceAccountKeys(r.Context(), id)
 		}
 		reply(w, map[string]bool{"ok": true}, err)
 	})))
@@ -241,6 +270,12 @@ func (a *App) identityRoutes(mux *http.ServeMux) {
 	}))
 	mux.Handle("GET /api/auth/oidc/start", http.HandlerFunc(a.oidcStart))
 	mux.Handle("GET /api/auth/oidc/callback", http.HandlerFunc(a.oidcCallback))
+}
+
+func setRetryAfter(w http.ResponseWriter, err error) {
+	if throttled := new(auth.ThrottledError); errors.As(err, &throttled) {
+		w.Header().Set("Retry-After", strconv.Itoa(int(throttled.RetryAfter/time.Second)+1))
+	}
 }
 
 func overHTTPS(r *http.Request) bool {

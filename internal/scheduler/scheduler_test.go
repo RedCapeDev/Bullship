@@ -4,8 +4,10 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -159,6 +161,62 @@ func TestSchedulerSuccessCommitsAtomically(t *testing.T) {
 	}
 	if state, _ := jobState(t, db, id); state != "done" {
 		t.Fatalf("state = %q", state)
+	}
+}
+
+func TestSchedulerReportsRuns(t *testing.T) {
+	s, db, clock := newSchedForTest(t)
+	var runs []string
+	s.OnRun(func(name string, err error) { runs = append(runs, fmt.Sprintf("%s %v", name, err == nil)) })
+	insert := func(outcome error) Handler {
+		return func(ctx context.Context, tx *sql.Tx, ref string) error {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO scratch VALUES(?)`, ref); err != nil {
+				return err
+			}
+			return outcome
+		}
+	}
+	s.Handle("fine", insert(nil))
+	s.Handle("broken", insert(errors.New("broken")))
+	s.Handle("stored", insert(fmt.Errorf("%w: conflict", store.ErrOutcomeStored)))
+	want := map[string]string{"fine": "done", "broken": "failed", "stored": "done", "ghost": "failed"}
+	ids := map[string]int64{}
+	for _, kind := range []string{"fine", "broken", "stored", "ghost"} {
+		ids[kind] = schedule(t, s, db, clock, kind, kind, clock.Now())
+	}
+	s.tick(context.Background())
+	s.Every("task", time.Minute, func(context.Context) error { return errors.New("broken") })
+	s.tick(context.Background())
+	if !slices.Equal(runs, []string{"fine true", "broken false", "stored false", "ghost false", "task false"}) {
+		t.Errorf("runs = %q", runs)
+	}
+	for kind, id := range ids {
+		if state, _ := jobState(t, db, id); state != want[kind] {
+			t.Errorf("%s job is %s, want %s", kind, state, want[kind])
+		}
+	}
+	var kept string
+	if err := db.QueryRow(`SELECT group_concat(v) FROM (SELECT v FROM scratch ORDER BY v)`).Scan(&kept); err != nil || kept != "fine,stored" {
+		t.Errorf("committed %q %v", kept, err)
+	}
+}
+
+func TestSchedulerReportsJobThatCannotBeStored(t *testing.T) {
+	s, db, clock := newSchedForTest(t)
+	failed := 0
+	s.OnRun(func(_ string, err error) {
+		if err != nil {
+			failed++
+		}
+	})
+	if _, err := db.Exec(`CREATE TRIGGER full BEFORE UPDATE ON jobs BEGIN SELECT RAISE(ABORT,'disk full'); END`); err != nil {
+		t.Fatal(err)
+	}
+	s.Handle("k", func(context.Context, *sql.Tx, string) error { return nil })
+	schedule(t, s, db, clock, "k", "x", clock.Now())
+	s.tick(context.Background())
+	if failed != 1 {
+		t.Fatalf("reported %d failed runs, want 1", failed)
 	}
 }
 

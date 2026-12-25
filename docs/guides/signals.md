@@ -60,7 +60,7 @@ curl -X PUT "$BULLSHIP_URL/api/action-sets/disable-checkout" \
 ```
 
 ```json
-{"key":"disable-checkout","name":"Disable checkout","endpoint":"alertmanager","filters":[{"attr":"status","op":"eq","value":"firing"},{"attr":"commonLabels.severity","op":"eq","value":"critical"}],"actions":[{"type":"disable_flag","project":"default","env":"production","flag":"new-checkout"}],"service_account_id":1,"cooldown_seconds":300,"enabled":true,"last_fired_at":null}
+{"key":"disable-checkout","name":"Disable checkout","endpoint":"alertmanager","filters":[{"attr":"status","op":"eq","value":"firing"},{"attr":"commonLabels.severity","op":"eq","value":"critical"}],"actions":[{"type":"disable_flag","project":"default","env":"production","flag":"new-checkout"}],"service_account_id":1,"cooldown_seconds":300,"enabled":true,"last_fired_at":null,"problems":[]}
 ```
 
 `PUT` creates or replaces the action set.
@@ -71,11 +71,36 @@ curl -X PUT "$BULLSHIP_URL/api/action-sets/disable-checkout" \
 | `endpoint` | string | yes | | An existing signal endpoint |
 | `filters` | array | no | `[]` | All must match. Empty matches every signal |
 | `actions` | array | yes | | At least one. Each needs `type`, `project`, `env`, `flag` |
-| `service_account_id` | number | yes | | Must have `state.write` for every action |
+| `service_account_id` | number | yes | | Must have `state.write` for every action when the set is enabled |
 | `cooldown_seconds` | number | no | `0` | 0 to 31536000 (365 days). 0 means no cooldown |
-| `enabled` | boolean | no | `false` | A disabled action set does not run |
+| `enabled` | boolean | no | `false` | A disabled action set does not run. It can be saved without a valid service account |
 
-`type` is `enable_flag` or `disable_flag`. Each invalid field, and a service account without permission, returns 400.
+`type` is `enable_flag` or `disable_flag`. Each invalid field returns 400. So does a service account without permission when the set is enabled.
+
+## Check an action set
+
+An action set can break later, for example when somebody deletes the flag or takes the role from the service account. `problems` in the answer and in `GET /api/action-sets` lists each action that would fail now, and the Signals page marks such a set as "Broken" while it is enabled.
+
+Send a payload to see whether the filters match it. This runs nothing, changes no flag and does not start the cooldown. "Check" on the Signals page fills in the newest payload of the endpoint.
+
+```bash
+curl -X POST "$BULLSHIP_URL/api/action-sets/disable-checkout/check" \
+  -H "Authorization: Bearer $TOKEN" \
+  -d '{"payload":{"status":"firing","commonLabels":{"severity":"warning"}}}'
+```
+
+```json
+{
+  "matches": false,
+  "filters": [
+    {"attr": "status", "op": "eq", "value": "firing", "matches": true},
+    {"attr": "commonLabels.severity", "op": "eq", "value": "critical", "matches": false}
+  ],
+  "problems": []
+}
+```
+
+`filters` tells for each filter whether it matches. The answer is 400 without a payload object and 404 for an unknown key.
 
 ## Filters
 
@@ -144,7 +169,7 @@ curl "$BULLSHIP_URL/api/action-sets/disable-checkout/runs" -H "Authorization: Be
 [{"id":1,"action_set":"disable-checkout","at":"2026-12-24T19:27:38.216Z","signal_id":1,"status":"ok","results":[{"action":{"type":"disable_flag","project":"default","env":"production","flag":"new-checkout"},"changed":true}]}]
 ```
 
-A failed action has an `error` string in its result. The response holds the newest 100 runs.
+A failed action has an `error` string in its result. Bullship keeps the newest 100 runs of each action set. The [audit log](audit.md) has the older ones.
 
 ## Rotate the token
 
@@ -174,8 +199,9 @@ curl -X POST "$BULLSHIP_URL/api/signal-endpoints/alertmanager/rotate" \
 | `POST /api/signal-endpoints/{key}/rotate` | Admin | [Rotate the token](#rotate-the-token) |
 | `DELETE /api/signal-endpoints/{key}` | Admin | Delete an endpoint |
 | `GET /api/signal-endpoints/{key}/signals` | Admin | Newest 100 signals (`id`, `received_at`, `payload`) |
-| `GET /api/action-sets` | Admin | List action sets |
+| `GET /api/action-sets` | Admin | List action sets and their `problems` |
 | `PUT /api/action-sets/{key}` | Admin | Create or replace an action set |
+| `POST /api/action-sets/{key}/check` | Admin | [Check an action set](#check-an-action-set) |
 | `DELETE /api/action-sets/{key}` | Admin | Delete an action set |
 | `GET /api/action-sets/{key}/runs` | Admin | Newest 100 runs |
 

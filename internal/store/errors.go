@@ -12,6 +12,7 @@ var (
 	ErrNotFound           = errors.New("not found")
 	ErrConflict           = errors.New("conflict")
 	ErrPreconditionFailed = errors.New("precondition failed")
+	ErrOutcomeStored      = errors.New("the outcome is stored")
 )
 
 var keyRE = regexp.MustCompile("^[a-z0-9._-]{1,64}$")

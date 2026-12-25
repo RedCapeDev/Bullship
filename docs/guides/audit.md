@@ -54,6 +54,7 @@ Bullship records configuration changes as audit events in the SQLite database. A
 
 - Change request events (`cr.*`) have `project` and `env` but no `flag`. A `flag` filter does not find them.
 - Pipeline events have no `project`, `env`, `flag`, `ip` or `before`. Their `target` is a pipeline id, run id or flag key. See [pipelines](pipelines.md).
+- Deleting an environment or a service account records `apikey.revoked` for each active key it revokes, with the same actor.
 - Sign-ins are not audit events. See the sign-in history in [access control](access-control.md).
 
 ## Filter the audit log

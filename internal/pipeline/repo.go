@@ -14,7 +14,12 @@ import (
 	"github.com/redcapedev/bullship/internal/store"
 )
 
-const maxLog = 1 << 20
+const (
+	maxLog       = 1 << 20
+	runsWithLogs = 100
+	purgeBatch   = 100
+	removedLog   = "Log removed. Only the newest 100 runs of a pipeline keep their logs."
+)
 
 type Actor struct {
 	Type string `json:"type"`
@@ -445,6 +450,23 @@ func (r *Repo) AppendLog(ctx context.Context, runID, nodeID, text string) error 
 		return notFound("step", runID+"/"+nodeID)
 	}
 	return nil
+}
+
+func (r *Repo) PurgeLogs(ctx context.Context) error {
+	for {
+		res, err := r.db.ExecContext(ctx, `UPDATE run_steps SET log = ?1 WHERE rowid IN (
+			SELECT s.rowid FROM run_steps s JOIN (
+				SELECT id, status, ROW_NUMBER() OVER (PARTITION BY pipeline_id ORDER BY created_at DESC, rowid DESC) AS place FROM runs
+			) old ON old.id = s.run_id
+			WHERE old.place > ?2 AND old.status IN ('succeeded','failed','cancelled') AND s.log NOT IN ('', ?1) LIMIT ?3)`,
+			removedLog, runsWithLogs, purgeBatch)
+		if err != nil {
+			return err
+		}
+		if n, err := res.RowsAffected(); err != nil || n < purgeBatch {
+			return err
+		}
+	}
 }
 
 func (r *Repo) StepLog(ctx context.Context, runID, nodeID string) (string, error) {

@@ -83,6 +83,7 @@ A stream subscribes to the broker before it reads its first snapshot, so a chang
 | Task | Interval | Effect |
 |---|---|---|
 | `audit.purge` | 24 hours, and at start | Deletes audit and login events past the retention |
+| `logs.purge` | 24 hours, and at start | Removes the step logs of finished pipeline runs beyond the newest 100 of each pipeline |
 | `insights.flush` | 1 minute | Writes evaluation counts to SQLite |
 | `insights.rollup` | 1 hour | Moves hourly counts older than 30 days to daily rows, deletes days older than 400 days |
 | `experiments.purge` | 10 minutes | Deletes expired experiment rows |

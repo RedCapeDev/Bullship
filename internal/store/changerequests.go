@@ -280,9 +280,6 @@ func setBaseVersions(ctx context.Context, tx *sql.Tx, env string, changes []Chan
 }
 
 func (s *Store) CreateChangeRequest(ctx context.Context, tx *sql.Tx, cr ChangeRequest) (ChangeRequest, error) {
-	if !s.CRRequired(cr.Project, cr.Env) {
-		return ChangeRequest{}, fmt.Errorf("%w: environment does not require change requests", ErrConflict)
-	}
 	if err := setBaseVersions(ctx, tx, cr.Env, cr.Changes); err != nil {
 		return ChangeRequest{}, err
 	}
@@ -301,7 +298,28 @@ func (s *Store) CreateChangeRequest(ctx context.Context, tx *sql.Tx, cr ChangeRe
 	if err := recordEvent(ctx, tx, Event{Type: "cr.created", Project: created.Project, Env: created.Env, Data: data}); err != nil {
 		return ChangeRequest{}, err
 	}
-	return created, nil
+	if created.ScheduledAt == nil {
+		return created, nil
+	}
+	created.State = "scheduled"
+	if created.JobID, err = s.scheduleCR(ctx, tx, created.ID, *created.ScheduledAt); err != nil {
+		return ChangeRequest{}, err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE change_requests SET state=?,scheduled_at=?,job_id=? WHERE id=?`,
+		created.State, created.ScheduledAt.UTC().Format(time.RFC3339Nano), created.JobID, created.ID); err != nil {
+		return ChangeRequest{}, err
+	}
+	return created, recordEvent(ctx, tx, Event{Type: "cr.scheduled", Project: created.Project, Env: created.Env, Data: data})
+}
+
+func (s *Store) scheduleCR(ctx context.Context, tx *sql.Tx, id int64, at time.Time) (int64, error) {
+	if !at.After(s.crNow()) {
+		return 0, fmt.Errorf("%w: scheduled_at must be in the future", ErrInvalid)
+	}
+	if s.sched == nil {
+		return 0, fmt.Errorf("change request scheduler is not configured")
+	}
+	return s.sched.Schedule(ctx, tx, "cr.apply", strconv.FormatInt(id, 10), at)
 }
 
 func (s *Store) UpdateChangeRequest(ctx context.Context, id int64, title string, changes []Change) (ChangeRequest, error) {
@@ -427,18 +445,13 @@ func (s *Store) CRAction(ctx context.Context, id int64, action string, in CRInpu
 		var jobID int64
 		var scheduledAt *time.Time
 		if action == "schedule" {
-			at := in.ScheduledAt
-			if at == nil || !at.After(s.crNow()) {
-				return fmt.Errorf("%w: scheduled_at must be in the future", ErrInvalid)
+			if in.ScheduledAt == nil {
+				return fmt.Errorf("%w: scheduled_at is required", ErrInvalid)
 			}
-			if s.sched == nil {
-				return fmt.Errorf("change request scheduler is not configured")
-			}
-			jobID, err = s.sched.Schedule(ctx, tx, "cr.apply", fmt.Sprintf("%d", id), *at)
-			if err != nil {
+			if jobID, err = s.scheduleCR(ctx, tx, id, *in.ScheduledAt); err != nil {
 				return err
 			}
-			scheduledAt = at
+			scheduledAt = in.ScheduledAt
 		}
 		if cr.State == "scheduled" && (action == "cancel" || action == "reject") {
 			if s.sched == nil || cr.JobID == 0 {
@@ -520,14 +533,19 @@ func (s *Store) applyCRTx(ctx context.Context, tx *sql.Tx, id int64, action stri
 		return cr, s.persistCROutcome(ctx, tx, cr, "cr.failed", true)
 	}
 	for _, change := range cr.Changes {
-		var current int64
-		err := tx.QueryRowContext(ctx, `SELECT version FROM flag_env WHERE flag_key=? AND env_key=?`, change.Flag, cr.Env).Scan(&current)
+		var current, created int64
+		err := tx.QueryRowContext(ctx, `SELECT coalesce(e.version,0), f.created_at FROM flags f
+			LEFT JOIN flag_env e ON e.flag_key=f.key AND e.env_key=? WHERE f.key=?`, cr.Env, change.Flag).Scan(&current, &created)
 		if err != nil && err != sql.ErrNoRows {
 			return ChangeRequest{}, err
 		}
-		if current != change.BaseVersion {
+		recreated := created > cr.UpdatedAt.Unix()
+		if recreated || current != change.BaseVersion {
 			cr.State = "conflict"
 			cr.Error = fmt.Sprintf("version moved: %s (%d -> %d)", change.Flag, change.BaseVersion, current)
+			if recreated {
+				cr.Error = "flag was deleted and created again: " + change.Flag
+			}
 			cr.UpdatedAt = s.crNow().UTC()
 			if err := s.persistCROutcome(ctx, tx, cr, "cr.conflict", action == "run"); err != nil {
 				return ChangeRequest{}, err
@@ -542,7 +560,7 @@ func (s *Store) applyCRTx(ctx context.Context, tx *sql.Tx, id int64, action stri
 	}
 	if segment != "" {
 		cr.State = "conflict"
-		cr.Error = fmt.Sprintf("segment changed after review: %s", segment)
+		cr.Error = fmt.Sprintf("segment changed after the request was written: %s", segment)
 		cr.UpdatedAt = s.crNow().UTC()
 		return cr, s.persistCROutcome(ctx, tx, cr, "cr.conflict", action == "run")
 	}
@@ -634,7 +652,10 @@ func (s *Store) runCR(ctx context.Context, tx *sql.Tx, ref string) error {
 	if cr.State != "scheduled" {
 		return nil
 	}
-	_, err = s.applyCRTx(ctx, tx, id, "run")
+	cr, err = s.applyCRTx(ctx, tx, id, "run")
+	if err == nil && cr.State != "applied" {
+		return fmt.Errorf("%w: change request %d ended in %s: %s", ErrOutcomeStored, id, cr.State, cr.Error)
+	}
 	return err
 }
 

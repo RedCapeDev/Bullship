@@ -2,11 +2,14 @@ package auth
 
 import (
 	"context"
+	"errors"
 	"net/http/httptest"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/redcapedev/bullship/internal/database"
+	"github.com/redcapedev/bullship/internal/store"
 )
 
 func TestAdminCredentialRequired(t *testing.T) {
@@ -92,5 +95,35 @@ func TestLastUsedFlushed(t *testing.T) {
 	keys2 := auth2.Keys()
 	if len(keys2) != 1 || keys2[0].LastUsedAt == nil {
 		t.Fatalf("%+v", keys2)
+	}
+}
+
+func TestAKeyDoesNotOutliveAnOwnerDeletedMeanwhile(t *testing.T) {
+	z := newTestAuthz(t)
+	ctx := context.Background()
+	a, err := New(z.db, "envtok", z)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	account, err := z.CreateServiceAccount(ctx, "bot", "admin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := z.db.Exec(`DELETE FROM service_accounts`); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := a.CreateKey(ctx, "late", KeyAdmin, "", nil, account.ID); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("key of a deleted service account: %v", err)
+	}
+	if _, _, err := a.CreateKey(ctx, "late", KeyServer, "gone", nil); !errors.Is(err, store.ErrInvalid) {
+		t.Errorf("key of a deleted environment: %v", err)
+	}
+
+	created := APIKey{ID: "k1", Name: "k", Type: KeyServer, Env: "production"}
+	a.Forget(RevokedKeys{keys: []*keyEntry{{APIKey: created, hash: "h1"}}, at: time.Now()})
+	a.remember(&keyEntry{APIKey: created, hash: "h1"})
+	if a.byHash["h1"] != nil || a.byID["k1"].RevokedAt == nil {
+		t.Error("a key that was revoked before it reached memory is active")
 	}
 }

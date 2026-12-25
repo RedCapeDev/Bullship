@@ -2,7 +2,7 @@
   import FlaskConical from '@lucide/svelte/icons/flask-conical'
   import Plus from '@lucide/svelte/icons/plus'
   import Search from '@lucide/svelte/icons/search'
-  import { onMount } from 'svelte'
+  import { onMount, tick, untrack } from 'svelte'
   import { deleteFlag, experiments, getCRSettings, listFlags, putFlag, putState, sparklines, type Env, type Experiment, type FlagDetails, type FlagView, type State } from '../api'
   import { db, errMsg, go, hasStatus, jsonInput, notify, onInProduction, refresh, run, slug, ui, focus } from '../store.svelte'
   import RowDelete from '../RowDelete.svelte'
@@ -17,6 +17,7 @@
   import ReleasePanel from '../components/ReleasePanel.svelte'
   import StateHistory from '../components/StateHistory.svelte'
   import JsonDiff from '../components/JsonDiff.svelte'
+  import { stateContent } from '../lib/diff'
   import CodeReferences from '../components/CodeReferences.svelte'
   import FlagFields, { purposes } from '../components/FlagFields.svelte'
 
@@ -44,6 +45,7 @@
   let pending: { flag: FlagView; env: Env; on: boolean } | null = $state(null)
   let dialog: HTMLDialogElement | undefined = $state()
   let detail = $state<FlagView | null>(null)
+  let detailPanel: HTMLElement | undefined = $state()
   let showTimeline = $state(false)
   let showVersions = $state(false)
   let draftSource = $state('')
@@ -56,7 +58,7 @@
   let checking = $state(false)
   let review = $state<{ flag: FlagView; env: string; draft: State } | null>(null)
   let reviewDialog: HTMLDialogElement | undefined = $state()
-  let crIntent: { project: string; env: string; flag: string; payload: State } | null = $state(null)
+  let crIntent: { project: string; env: string; flag: string; payload: State; scheduleFrom?: State } | null = $state(null)
 
   const visible = $derived(
     db.flags.filter(
@@ -133,7 +135,7 @@
 
   async function remove(flag: FlagView) {
     const deleted = await run(() => deleteFlag(flag.key), `${flag.key} deleted`, 'off')
-    if (deleted && detail?.key === flag.key) detail = null
+    if (deleted && ui.flag === flag.key) ui.flag = ''
   }
 
   function toggle(flag: FlagView, env: Env) {
@@ -144,12 +146,25 @@
 
   function openDetail(flag: FlagView) {
     detail = flag
+    ui.flag = flag.key
     editing = null
     showTimeline = false
     showVersions = false
     detailEnv = db.envs[0]?.key ?? ''
     selectDetailEnv(detailEnv)
   }
+
+  $effect(() => {
+    const key = ui.flag
+    const flag = db.loaded ? db.flags.find((f) => f.key === key) : undefined
+    untrack(() => {
+      if (detail?.key === key) return
+      detail = null
+      if (!flag) return
+      openDetail(flag)
+      tick().then(() => detailPanel?.scrollIntoView())
+    })
+  })
 
   function selectDetailEnv(env: string) {
     detailEnv = env
@@ -168,7 +183,6 @@
     draftSource = source
   }
 
-  const content = (state?: State) => state && { enabled: state.enabled, default: state.default, rules: state.rules }
 
   async function reloadDetail() {
     await refresh()
@@ -201,6 +215,25 @@
     const draft = $state.snapshot(detailState)
     if (needsReview) review = { flag, env, draft }
     else await writeState(flag, env, draft)
+  }
+
+  async function scheduleDetail() {
+    if (!detail || !detailState || checking || !rulesForm?.reportValidity()) return
+    detailError = ''
+    detailStale = false
+    const flag = detail
+    const env = detailEnv
+    checking = true
+    try {
+      const { enabled } = await getCRSettings(flag.project, env)
+      if (detail !== flag || detailEnv !== env || !rulesForm?.reportValidity()) return
+      if (enabled) detailError = `${env} requires approval. Save the rules to create a change request, and schedule it on the Change requests page after the approval.`
+      else crIntent = { project: flag.project, env, flag: flag.key, payload: $state.snapshot(detailState), scheduleFrom: flag.environments[env] }
+    } catch (e) {
+      if (detail === flag && detailEnv === env) detailError = errMsg(e)
+    } finally {
+      checking = false
+    }
   }
 
   async function writeState(flag: FlagView, env: string, draft: State) {
@@ -363,7 +396,7 @@
   </div>
 
   {#if detail && detailState}
-    <section class="panel detail">
+    <section class="panel detail" bind:this={detailPanel}>
       <div class="panel-head">
         <div class="name">
           <b class="mono">{detail.key}</b><small>{detail.description || 'No description'}</small>
@@ -371,7 +404,7 @@
         </div>
         <div class="tools">
           <button class="secondary" type="button" aria-expanded={!!editing} onclick={() => (editing = editing || !detail ? null : { opened: detailsOf(detail), fields: detailsOf(detail) })}>Edit details</button>
-          <button class="secondary" type="button" onclick={() => detail = null}>Close</button>
+          <button class="secondary" type="button" onclick={() => (ui.flag = '')}>Close</button>
         </div>
       </div>
       {#if editing}
@@ -401,7 +434,7 @@
             <p>Loaded from {draftSource}. Nothing has changed in {detailEnv} yet. Save the rules to apply this:</p>
             <button class="secondary" type="button" onclick={() => selectDetailEnv(detailEnv)}>Discard</button>
           </div>
-          <JsonDiff before={content(detail.environments[detailEnv])} after={content(detailState)} />
+          <JsonDiff before={stateContent(detail.environments[detailEnv])} after={stateContent(detailState)} />
         </div>
       {/if}
       {#if detailError}<p class="error" role="alert">{detailError}</p>{/if}
@@ -435,7 +468,10 @@
             </select>
           {/if}
         </div>
-        <button class="primary" type="button" disabled={checking} aria-busy={checking} onclick={saveDetail}>{#if checking}<Spinner />{/if}Save rules</button>
+        <div class="tools">
+          <button class="secondary" type="button" disabled={checking} onclick={scheduleDetail}>Schedule</button>
+          <button class="primary" type="button" disabled={checking} aria-busy={checking} onclick={saveDetail}>{#if checking}<Spinner />{/if}Save rules</button>
+        </div>
       </div>
       {#if showVersions}
         <StateHistory env={detailEnv} flag={detail.key} current={detail.environments[detailEnv]?.version ?? 0} onload={loadDraft} />
@@ -446,6 +482,8 @@
       <CodeReferences flag={detail.key} />
       {#if showTimeline && detail}<Timeline flag={detail.key} />{/if}
     </section>
+  {:else if ui.flag && db.loaded && !db.failed}
+    <p class="error" role="alert">Flag {ui.flag} was not found. It may be deleted or in a project you cannot see.</p>
   {/if}
 </div>
 
@@ -468,7 +506,7 @@
     {@const { flag, env, draft } = review}
     <b id="review-title">Save {flag.key} in {env}?</b>
     <p>This applies at once in a production environment.</p>
-    <section><JsonDiff before={content(flag.environments[env])} after={content(draft)} /></section>
+    <section><JsonDiff before={stateContent(flag.environments[env])} after={stateContent(draft)} /></section>
     <footer>
       <button class="secondary" type="button" onclick={() => (review = null)}>Cancel</button>
       <button class="primary" type="button" onclick={() => writeState(flag, env, draft)}>Save in {env}</button>
@@ -482,6 +520,7 @@
     env={crIntent.env}
     flag={crIntent.flag}
     payload={crIntent.payload}
+    scheduleFrom={crIntent.scheduleFrom}
     onclose={() => (crIntent = null)}
   />
 {/if}

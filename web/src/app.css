@@ -204,6 +204,7 @@ nav button[aria-current='page'] small { background: var(--ink-20); color: var(--
   display: inline-flex; align-items: center; gap: 6px; height: 32px;
   background: transparent; border: 0; color: var(--muted); font-size: 12px; padding: 0 10px; border-radius: 999px;
 }
+.user .account { flex: 1; min-width: 0; margin-left: -6px; padding: 0 6px; text-align: left; }
 .user button:hover { background: var(--hover); color: var(--text); }
 
 main { flex: 1; min-width: 0; }

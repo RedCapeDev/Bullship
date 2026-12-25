@@ -50,7 +50,7 @@ client.close()
 
 ## Python SDK
 
-The package `bullship-sdk` 0.4.0 (import name `bullship`) needs Python 3.10 and only the standard library. Install it from a checkout:
+The package `bullship-sdk` 0.5.0 (import name `bullship`) needs Python 3.10 and only the standard library. Install it from a checkout:
 
 ```bash
 pip install /path/to/bullship/sdk/python
@@ -79,12 +79,17 @@ All constructor arguments are keyword arguments.
 | `key` | `str` | required | API key |
 | `env` | `str` | required | environment key |
 | `context` | `dict` or None | `{}` | context |
+| `cache_file` | `str` | None | path for the last flag values, for example `/var/lib/myapp/flags.cache` |
 | `reconnect_max` | `float`, seconds | 30.0 | longest reconnect wait; at least 0.01 |
 | `idle_timeout` | `float`, seconds | 50.0 | socket timeout for a silent stream; at least 0.1 |
 | `experiments` | `bool` | False | reports [experiment events](#experiments-in-the-remote-evaluation-sdks) |
 | `on_error` | callable taking the exception, or None | None | called from a thread of the client for retryable errors. An exception from it is logged with the logger `bullship` |
 
 The constructor raises `ValueError` for invalid arguments.
+
+Set `cache_file` to start during an outage. Use a private, writable directory and one file per client. The file contains plain flag values and an authentication tag. The URL, environment, key and context must match. The client stores no experiment assignments.
+
+After the first failed connection or 3 seconds without values, a matching file makes the client ready. A live snapshot replaces the stored values. A 401 or 403 prevents fallback and clears values loaded from disk. The client writes at most once per second and flushes pending values on close. File errors go to `on_error`. Remove the file when stale values are no longer safe.
 
 | Method | Behaviour |
 |---|---|
@@ -97,7 +102,7 @@ The client is thread safe. The worker is a daemon thread. The reconnect wait is 
 
 ## Java SDK
 
-The artifact `io.bullship:bullship-sdk:0.4.0` needs Java 11 and depends on `jackson-databind`. Install it into your local Maven repository:
+The artifact `io.bullship:bullship-sdk:0.5.0` needs Java 11 and depends on `jackson-databind`. Install it into your local Maven repository:
 
 ```bash
 mvn --file /path/to/bullship/sdk/java/pom.xml install
@@ -107,7 +112,7 @@ mvn --file /path/to/bullship/sdk/java/pom.xml install
 <dependency>
   <groupId>io.bullship</groupId>
   <artifactId>bullship-sdk</artifactId>
-  <version>0.4.0</version>
+  <version>0.5.0</version>
 </dependency>
 ```
 
@@ -155,7 +160,7 @@ The client is thread safe and uses daemon threads. The connect timeout is 10 s. 
 
 ## .NET SDK
 
-The project `Bullship.Sdk` 0.4.0 targets `net8.0` and has no package dependencies. Reference it from a checkout:
+The project `Bullship.Sdk` 0.5.0 targets `net8.0` and has no package dependencies. Reference it from a checkout:
 
 ```bash
 dotnet add YourApp.csproj reference /path/to/bullship/sdk/dotnet/Bullship.Sdk/Bullship.Sdk.csproj
@@ -198,7 +203,7 @@ Reads are thread safe.
 
 ## Rust SDK
 
-The crate `bullship-sdk` 0.4.0 (library `bullship_sdk`) is asynchronous and needs a Tokio runtime. Use it as a path dependency:
+The crate `bullship-sdk` 0.5.0 (library `bullship_sdk`) is asynchronous and needs a Tokio runtime. Use it as a path dependency:
 
 ```toml
 [dependencies]
@@ -303,7 +308,7 @@ The PHP client has no `ready` method. The first `onChange` call is the readiness
 
 ## Ruby SDK
 
-The gem `bullship-sdk` 0.4.0 needs Ruby 3.1 and the `base64` library. Add it from a checkout. Ruby 3.4 and later need `base64` in your Gemfile.
+The gem `bullship-sdk` 0.5.0 needs Ruby 3.1 and the `base64` library. Add it from a checkout. Ruby 3.4 and later need `base64` in your Gemfile.
 
 ```ruby
 gem "bullship-sdk", path: "../bullship/sdk/ruby", require: "bullship"

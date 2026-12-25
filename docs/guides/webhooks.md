@@ -36,7 +36,7 @@ A new webhook sends only events that happen after it was created.
 
 ## Webhook filters
 
-An event is sent when it passes both filters. `GET /api/webhook-events` lists the types that `events` accepts: the [audit event types](audit.md#event-types) without `webhook.*`. With `projects` set, events that belong to no project are not sent. This includes user, API key and pipeline events.
+An event is sent when it passes both filters. `GET /api/webhook-events` lists the types that `events` accepts: the [audit event types](audit.md#event-types) without `webhook.*`. With `projects` set, events that belong to no project are not sent. This includes user, API key, pipeline and `action.run` events.
 
 ## Send a test event
 
@@ -63,8 +63,15 @@ The fields have the meaning of the [audit event fields](audit.md#audit-event-fie
 
 - IP addresses and user agents.
 - An actor id, actor name or target that contains `@`, so e-mail addresses there are sent empty.
-- `before` and `data` of any type outside flag, state, environment, project, segment, change request, release template, release and experiment events. So pipeline definitions and params are never sent. The pipeline events `release.promoted` and `flag.set_by_pipeline` do carry `data`, such as the environment and the run id.
+- `before` and `data` of any type outside flag, state, environment, project, segment, change request, release template, release and experiment events, except for the two types below. So pipeline definitions and params are never sent. The pipeline events `release.promoted` and `flag.set_by_pipeline` do carry `data`, such as the environment and the run id.
 - `webhook.*` events.
+
+Two more types carry `data`, so that a receiver can tell a failure:
+
+| Type | `data` |
+|---|---|
+| `action.run` | `status` (`ok` or `failed`), `set`, `signal` and `results`. Each result names the project, environment and flag, and the error |
+| `run.finished` | `status` of the [pipeline](pipelines.md) run |
 
 `before` and `data` hold stored objects, including targeting values and descriptions. Those can contain user data.
 
@@ -123,7 +130,7 @@ The webhook object shows `last_delivery_at`, `last_error`, `failing_since`, `nex
 
 ## Slack format
 
-Set `format` to `slack` and use an incoming webhook URL of Slack. The body is `{"text": "..."}` with one line for each event: time in UTC, type, target and actor name. A line is cut at 200 characters. A message has at most 20 lines and then says how many events more there were. Slack messages hold no `before` or `data`.
+Set `format` to `slack` and use an incoming webhook URL of Slack. The body is `{"text": "..."}` with one line for each event: time in UTC, type, target, `status` for `action.run` and `run.finished`, and actor name. A line is cut at 200 characters. A message has at most 20 lines and then says how many events more there were. Slack messages hold no `before` or `data`.
 
 ## Addresses that a webhook can reach
 

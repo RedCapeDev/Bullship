@@ -76,7 +76,7 @@
       <button class="primary" type="submit" disabled={busy} aria-busy={busy}>{#if busy}<Spinner />{/if}<LogIn size={16} />Sign in</button>
     </div>
     {#if oidc}
-      <a class="secondary sso" href="/api/auth/oidc/start">Sign in with single sign-on</a>
+      <a class="secondary sso" href="/api/auth/oidc/start" onclick={() => sessionStorage.setItem('link', location.hash)}>Sign in with single sign-on</a>
     {/if}
   </form>
 </div>

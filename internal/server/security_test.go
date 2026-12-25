@@ -123,7 +123,7 @@ var rootAdminRoutes = []string{
 	"GET /api/releases",
 	"GET /api/monitor/status", "GET /api/monitor/pods", "GET /api/monitor/series", "GET /api/monitor/summary",
 	"GET /api/signal-endpoints", "PUT /api/signal-endpoints/x", "DELETE /api/signal-endpoints/x", "GET /api/signal-endpoints/x/signals",
-	"GET /api/action-sets", "PUT /api/action-sets/x", "DELETE /api/action-sets/x", "GET /api/action-sets/x/runs",
+	"GET /api/action-sets", "PUT /api/action-sets/x", "DELETE /api/action-sets/x", "GET /api/action-sets/x/runs", "POST /api/action-sets/x/check",
 	"PUT /api/release-templates/x", "DELETE /api/release-templates/x",
 	"GET /api/webhooks", "GET /api/webhook-events", "PUT /api/webhooks/x", "DELETE /api/webhooks/x", "POST /api/webhooks/x/test",
 }
@@ -135,6 +135,7 @@ func TestEveryAPIRouteRequiresAuth(t *testing.T) {
 	server := mkKey(t, srv, `{"name":"s","type":"server","env":"production"}`)
 	client := mkKey(t, srv, `{"name":"c","type":"client","env":"production"}`)
 	adminRoutes := []string{
+		"POST /api/auth/password",
 		"GET /api/flags", "PUT /api/flags/x", "DELETE /api/flags/x",
 		"GET /api/environments", "PUT /api/environments/x", "DELETE /api/environments/x",
 		"PUT /api/environments/production/flags/x", "POST /api/environments/production/explain/x", "GET /api/environments/production/flags/x/history",
