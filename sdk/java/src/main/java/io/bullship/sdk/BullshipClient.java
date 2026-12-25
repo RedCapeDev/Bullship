@@ -35,7 +35,7 @@ import java.util.logging.Logger;
 
 /** Threaded SSE client for Bullship's remote-evaluation stream. */
 public final class BullshipClient implements AutoCloseable {
-    private static final String VERSION = "0.3.0";
+    private static final String VERSION = "0.4.0";
     private static final int MAX_EVENT_BYTES = 16 << 20;
     private static final ObjectMapper JSON =
             new ObjectMapper().enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);

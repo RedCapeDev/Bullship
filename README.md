@@ -59,7 +59,7 @@ kubectl create secret generic bullship-admin --from-literal=admin-token=$(openss
 ```
 
 ```bash
-helm install bullship oci://ghcr.io/redcapedev/charts/bullship --version 0.3.0 --set auth.existingSecret=bullship-admin
+helm install bullship oci://ghcr.io/redcapedev/charts/bullship --version 0.4.0 --set auth.existingSecret=bullship-admin
 ```
 
 The output tells you how to open the UI and get the admin token. The
@@ -76,7 +76,7 @@ openssl rand -hex 32 > admin-token
 docker run --rm -p 127.0.0.1:8080:8080 -v bullship-data:/data \
   -v "$PWD/admin-token:/run/secrets/admin-token:ro" \
   -e BULLSHIP_ADMIN_TOKEN_FILE=/run/secrets/admin-token \
-  ghcr.io/redcapedev/bullship:0.3.0
+  ghcr.io/redcapedev/bullship:0.4.0
 ```
 
 Open http://localhost:8080 and sign in with the token in `admin-token`.
