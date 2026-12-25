@@ -252,3 +252,19 @@ test('single sign-on returns to the link', async ({ page }) => {
   await page.getByRole('link', { name: 'Provider' }).click()
   await expect(page).toHaveURL(/#\/change-requests\/12$/)
 })
+
+test('night mode is saved and applies on the sign-in page and in the app', async ({ page }) => {
+  await page.emulateMedia({ colorScheme: 'light' })
+  await page.goto('/')
+  const night = page.getByRole('switch', { name: 'Night mode' })
+  await expect(night).not.toBeChecked()
+
+  await night.press('Space')
+  await expect(night).toBeChecked()
+  await page.reload()
+  await expect(night).toBeChecked()
+
+  await signIn(page)
+  await expect(night).toBeChecked()
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
+})

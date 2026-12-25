@@ -183,55 +183,26 @@
     display: contents;
   }
   .sub {
-    font-size: 12px;
+    font-size: var(--text-xs);
     color: var(--label);
-  }
-  .check {
-    flex-direction: row;
-    align-items: center;
-    justify-content: space-between;
   }
   .pair {
     display: flex;
     gap: 6px;
   }
   .pair input,
-  .pair select {
-    min-width: 0;
-    flex: 1;
-  }
   .add {
     align-self: flex-start;
-  }
-  textarea {
-    padding: 10px 14px;
-    border-radius: var(--r-field);
-    border: 1px solid var(--input-line);
-    background: var(--field);
-    color: var(--strong);
-    font-size: 12.5px;
-    resize: vertical;
-    outline: none;
   }
   .pair select {
     height: 36px;
     padding-left: 12px;
-    font-size: 12.5px;
-  }
-  .pair input {
-    height: 36px;
-    padding: 0 10px;
-    border-radius: 10px;
-    border: 1px solid var(--input-line);
-    background: var(--field);
-    color: var(--strong);
-    font: inherit;
-    font-size: 12.5px;
-  }
-  .check input {
-    accent-color: var(--accent);
+    font-size: var(--text-sm);
   }
   p {
     margin: 0;
+  }
+  textarea {
+    resize: vertical;
   }
 </style>

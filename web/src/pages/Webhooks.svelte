@@ -259,14 +259,9 @@
 
 <style>
   .actions { display: flex; gap: 8px; }
-  .fields .check { flex-direction: row; align-items: center; align-self: end; height: 42px; }
-  .fields .check input { height: auto; }
-  fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
-  legend { font-size: 12.5px; font-weight: 600; margin-bottom: 8px; }
   legend small { font-weight: 400; color: var(--faint); }
-  .choices { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 6px 12px; max-height: 190px; overflow: auto; font-size: 12.5px; color: var(--soft); }
+  .choices { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 6px 12px; max-height: 190px; overflow: auto; font-size: var(--text-sm); color: var(--soft); }
   .choices label { display: flex; flex-direction: row; align-items: center; gap: 7px; }
-  .choices input { width: auto; height: auto; }
   .tr .cell span { overflow-wrap: anywhere; }
   .pill.failed { background: var(--danger-wash-strong); color: var(--danger-text-soft); }
 </style>

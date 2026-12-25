@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### New
+
+- **Night mode:** a switch next to the logo and on the sign-in page changes between the day and the night colours. The browser remembers the choice. Before you use the switch, the UI follows the setting of your system.
+
+### Changed
+
+- **New look of the web UI:** forms, tables and buttons share one set of sizes, colours and states. Orange marks the main action and what is on, blue marks the field in focus.
+
 ## 0.5.0
 
 Bullship 0.5.0 lets you schedule a flag change without an approval, shows what an open change request would change, gives every page and object in the UI its own link, and tells you when work in the background fails.

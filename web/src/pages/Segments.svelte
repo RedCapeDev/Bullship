@@ -201,7 +201,7 @@
   fieldset { display: contents; }
   .stale { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
   .stale p { margin: 0; }
-  ul { margin: 0 0 16px; padding-left: 18px; font-size: 13.5px; line-height: 1.7; color: var(--soft); }
+  ul { margin: 0 0 16px; padding-left: 18px; font-size: var(--text-md); line-height: 1.7; color: var(--soft); }
   li { overflow-wrap: anywhere; }
   .hidden-use { margin: 14px 0 0; }
 </style>

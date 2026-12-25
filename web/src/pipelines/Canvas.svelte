@@ -214,7 +214,7 @@
     border: 1px solid var(--line-strong);
     box-shadow: var(--shadow-sm);
     font-family: var(--mono);
-    font-size: 11px;
+    font-size: var(--text-xs);
     line-height: 1.3;
     white-space: nowrap;
   }
@@ -225,7 +225,7 @@
 
   .canvas :global(.svelte-flow__controls) {
     margin: 14px;
-    border-radius: 14px;
+    border-radius: var(--r-card);
     overflow: hidden;
     border: 1px solid var(--line-strong);
   }
@@ -242,7 +242,7 @@
   }
   .canvas :global(.svelte-flow__attribution) {
     padding: 2px 8px;
-    font-size: 10px;
+    font-size: var(--text-xs);
   }
   .canvas :global(.svelte-flow__attribution a) {
     color: var(--faint);
@@ -293,12 +293,12 @@
     --state: transparent;
     width: 256px;
     padding: 12px 14px 13px;
-    border-radius: 18px;
+    border-radius: var(--r-card);
     background: var(--panel);
     border: 1px solid var(--line-strong);
     box-shadow: var(--shadow);
     color: var(--text);
-    font-size: 12px;
+    font-size: var(--text-xs);
     display: flex;
     flex-direction: column;
     gap: 8px;
@@ -340,7 +340,7 @@
     gap: 1px;
   }
   .canvas :global(.block-title b) {
-    font-size: 13px;
+    font-size: var(--text-sm);
     font-weight: 600;
     color: var(--strong);
     overflow: hidden;
@@ -348,7 +348,7 @@
     white-space: nowrap;
   }
   .canvas :global(.block-title small) {
-    font-size: 10.5px;
+    font-size: var(--text-xs);
     color: var(--faint);
     overflow: hidden;
     text-overflow: ellipsis;
@@ -356,7 +356,7 @@
   }
   .canvas :global(.block-sum),
   .canvas :global(.block-note) {
-    font-size: 11.5px;
+    font-size: var(--text-xs);
     color: var(--muted);
     overflow: hidden;
     text-overflow: ellipsis;
@@ -364,7 +364,7 @@
   }
   .canvas :global(.block-sum) {
     padding: 6px 10px;
-    border-radius: 10px;
+    border-radius: var(--r-field);
     background: var(--field);
     color: var(--soft);
   }
@@ -392,7 +392,7 @@
     border-radius: 999px;
     background: color-mix(in srgb, var(--state) 14%, transparent);
     color: var(--state);
-    font-size: 11px;
+    font-size: var(--text-xs);
     font-weight: 500;
     transition: background-color var(--dur) var(--ease-out), color var(--dur) var(--ease-out);
   }

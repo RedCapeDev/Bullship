@@ -595,17 +595,15 @@
 
 <style>
   .problem, .cell .problem { color: var(--danger-text-soft); overflow-wrap: anywhere; white-space: normal; }
-  .payload textarea { padding: 12px; border: 1px solid var(--input-line); border-radius: var(--r-field); background: var(--field); color: var(--text); font-size: 12px; resize: vertical; }
-  .payload { display: grid; gap: 6px; color: var(--label); font-size: 12px; }
+  .payload { display: grid; gap: 6px; color: var(--label); font-size: var(--text-xs); }
   .overlap { display: grid; gap: 6px; margin-bottom: 16px; }
-  .fields .check { flex-direction: row; align-items: center; align-self: end; height: 42px; }
-  .fields .check input { height: auto; }
   .end { align-self: end; }
   .scroll { overflow-x: auto; }
-  summary { cursor: pointer; font-size: 12.5px; color: var(--soft); }
-  pre { max-height: 320px; overflow: auto; font-size: 12px; color: var(--soft); }
-  table { width: 100%; border-collapse: collapse; text-align: left; font-size: 12.5px; }
-  th { padding: 10px 9px; color: var(--faint); font-size: 10.5px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; }
+  summary { cursor: pointer; font-size: var(--text-sm); color: var(--soft); }
+  pre { max-height: 320px; overflow: auto; font-size: var(--text-xs); color: var(--soft); }
+  table { width: 100%; border-collapse: collapse; text-align: left; font-size: var(--text-sm); }
+  th { padding: 10px 9px; color: var(--faint); font-size: var(--text-xs); font-weight: 600; }
   td { padding: 10px 9px; color: var(--soft); border-top: 1px solid var(--line-soft); vertical-align: top; overflow-wrap: anywhere; }
   .pill.failed { background: var(--danger-wash-strong); color: var(--danger-text-soft); }
+  .payload textarea { resize: vertical; }
 </style>

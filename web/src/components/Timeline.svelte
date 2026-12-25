@@ -95,12 +95,12 @@
   .timeline { margin-top: 16px; }
   .timeline h3 { margin: 0 0 10px; }
   .timeline ol { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
-  .timeline li { border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+  .timeline li { border: 1px solid var(--line); border-radius: var(--r-field); overflow: hidden; }
   .timeline li > button { display: flex; width: 100%; justify-content: space-between; gap: 12px; padding: 10px; border: 0; background: var(--surface); color: var(--text); text-align: left; }
   .timeline li > button:hover { background: var(--hover); }
   .type { font-family: var(--mono); }
   time { color: var(--muted); }
   .details { padding: 10px; background: var(--panel); }
-  .details p { margin: 0 0 8px; color: var(--muted); font-size: 12px; }
+  .details p { margin: 0 0 8px; color: var(--muted); font-size: var(--text-xs); }
   @media (max-width: 640px) { .timeline li > button { flex-direction: column; } }
 </style>

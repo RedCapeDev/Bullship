@@ -393,10 +393,8 @@
     gap: 7px;
     margin: 14px 0 4px;
     padding: 0 10px;
-    font-size: 10.5px;
+    font-size: var(--text-xs);
     font-weight: 600;
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
     color: var(--faint);
   }
   .palette h2 :global(svg) {
@@ -409,7 +407,7 @@
     height: 32px;
     text-align: left;
     color: var(--soft);
-    font-size: 12.5px;
+    font-size: var(--text-sm);
   }
   .palette .sm:hover:not(:disabled) {
     background: var(--hover);

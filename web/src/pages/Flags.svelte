@@ -536,8 +536,7 @@
   .edit fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
   .edit .tools { justify-content: flex-end; }
   .enabled { align-self: flex-start; display: flex; align-items: center; gap: 8px; }
-  .enabled input { accent-color: var(--accent); }
-  .draft { display: grid; gap: 10px; padding: 14px; border: 1px solid var(--steel-line); border-radius: 14px; font-size: 13px; }
+  .draft { display: grid; gap: 10px; padding: 14px; border: 1px solid var(--steel-line); border-radius: var(--r-card); font-size: var(--text-sm); }
   .tools { display: flex; flex-wrap: wrap; gap: 8px; }
   .experiment { align-self: flex-start; max-width: 100%; margin-top: 3px; border: 1px solid var(--steel-line); background: var(--steel-wash); }
   .experiment span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

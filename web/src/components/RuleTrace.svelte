@@ -103,23 +103,23 @@
   }
   .rule.matched { border-color: var(--on); }
   .rule-head { display: flex; align-items: center; justify-content: space-between; gap: 8px 12px; flex-wrap: wrap; }
-  .rule-head b { font-family: var(--font-heading); font-size: 14px; color: var(--strong); }
-  .status { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; font-weight: 600; color: var(--muted); }
+  .rule-head b { font-family: var(--font-heading); font-size: var(--text-md); color: var(--strong); }
+  .status { display: inline-flex; align-items: center; gap: 6px; font-size: var(--text-sm); font-weight: 600; color: var(--muted); }
   .matched .status { color: var(--on); }
   .conditions .status, .rollout .status { color: var(--danger); }
   ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
   .cond { padding: 10px 12px; border-radius: var(--r-field); background: var(--surface); border: 1px solid var(--line); min-width: 0; }
   .cond.first { border-color: var(--accent); box-shadow: inset 3px 0 0 var(--accent); }
   .cond-line { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; }
-  .verdict { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; font-weight: 600; }
+  .verdict { display: inline-flex; align-items: center; gap: 4px; font-size: var(--text-xs); font-weight: 600; }
   .verdict.pass { color: var(--on); }
   .verdict.fail { color: var(--danger); }
-  code { font-family: var(--mono); font-size: 12.5px; color: var(--strong); overflow-wrap: anywhere; min-width: 0; }
+  code { font-family: var(--mono); font-size: var(--text-sm); color: var(--strong); overflow-wrap: anywhere; min-width: 0; }
   .op { color: var(--soft); }
-  dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 12px; margin: 8px 0 0; font-size: 12.5px; }
+  dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 12px; margin: 8px 0 0; font-size: var(--text-sm); }
   dt { color: var(--label); }
   dd { margin: 0; min-width: 0; max-height: 96px; overflow: auto; color: var(--soft); overflow-wrap: anywhere; }
-  .note { margin: 0; font-size: 12.5px; color: var(--soft); overflow-wrap: anywhere; }
+  .note { margin: 0; font-size: var(--text-sm); color: var(--soft); overflow-wrap: anywhere; }
   .note b { font-weight: 600; }
   .warn { color: var(--warn); }
 </style>
