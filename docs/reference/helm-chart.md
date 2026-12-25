@@ -72,7 +72,7 @@ kubectl rollout restart statefulset/bullship
 | `corsOrigins` | list of strings | `[]` | Sets `BULLSHIP_CORS_ORIGINS`. |
 | `streams.max` | integer, 0 or more | `1000` | Sets `BULLSHIP_MAX_STREAMS`. `0` means no cap. |
 
-A stream costs about 40 KiB of memory, and about 190 KiB with the largest request the server accepts. A client key is public, so keep `streams.max` times 190 KiB under the memory limit.
+A stream costs about 40 KiB of memory, and about 190 KiB with the largest request the server accepts. A `/stream` client adds the size of its own flag values. Clients of `/config/stream` with the same projects share one copy of the config. A client key is public, so keep `streams.max` times 190 KiB under the memory limit.
 
 ## Persistence values
 

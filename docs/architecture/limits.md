@@ -14,6 +14,7 @@ Each row is a limit that the code has on purpose or for now. Add a row in the sa
 | One pod, one writer | Nobody can change flags while the pod restarts. SDKs keep their flags | Gate readiness on the SDK, see [SDKs](../sdks/index.md). Use [Litestream](../operations/backup-restore.md) for continuous backup |
 | All flags are in memory | Fits thousands of flags. More need more memory | Raise the memory limit |
 | One goroutine and one channel per stream | Fits thousands of open streams | Raise `BULLSHIP_MAX_STREAMS` with the memory limit |
+| Each change makes every open stream of the environment evaluate all its flags again | With 1000 streams and 2000 flags on 4 cores, a change reached every client in under 0.4 seconds, but 100 changes in a row took 23 seconds | Send bulk changes at a quiet time |
 | One stream cap for all callers | One client key can use all streams. Pipeline run streams count too | Limit connections at the proxy |
 | No rate limits | Sign-in, signals and all other routes accept any rate | Set a rate limit at the proxy |
 | The automatic Go memory limit reads cgroup v2 only | No limit is set on a cgroup v1 node | Set `GOMEMLIMIT` |

@@ -5,7 +5,9 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/redcapedev/bullship/eval"
@@ -21,7 +23,7 @@ const (
 
 // serveSSE is the shared SSE loop: subscribe before the first snapshot, send the
 // snapshot (complete events), then send again on every change (deduplicated) and heartbeat.
-func serveSSE(w http.ResponseWriter, r *http.Request, st *store.Store, heartbeat time.Duration, env string, snapshot func() ([]byte, bool)) {
+func serveSSE(w http.ResponseWriter, r *http.Request, st *store.Store, heartbeat time.Duration, env string, snapshot func() ([]sseEvent, bool)) {
 	if _, ok := st.Config(env, nil); !ok {
 		http.Error(w, "environment not found: "+env, http.StatusNotFound)
 		return
@@ -39,12 +41,20 @@ func serveSSE(w http.ResponseWriter, r *http.Request, st *store.Store, heartbeat
 	// the connection may be reused for another request.
 	rc := http.NewResponseController(w)
 	defer rc.SetWriteDeadline(time.Time{})
-	send := func(format string, a ...any) bool {
+	send := func(events ...sseEvent) bool {
 		rc.SetWriteDeadline(time.Now().Add(streamWriteTimeout))
-		_, err := fmt.Fprintf(w, format, a...)
+		for _, e := range events {
+			if e.writeTo(w) != nil {
+				return false
+			}
+		}
+		return rc.Flush() == nil
+	}
+	ping := func() bool {
+		rc.SetWriteDeadline(time.Now().Add(streamWriteTimeout))
+		_, err := io.WriteString(w, ": ping\n\n")
 		return err == nil && rc.Flush() == nil
 	}
-	write := func(events []byte) bool { return send("%s", events) }
 
 	data, ok := snapshot()
 	if !ok {
@@ -55,7 +65,7 @@ func serveSSE(w http.ResponseWriter, r *http.Request, st *store.Store, heartbeat
 	h.Set("Content-Type", "text/event-stream")
 	h.Set("Cache-Control", "no-cache")
 	h.Set("X-Accel-Buffering", "no")
-	if !write(data) {
+	if !send(data...) {
 		return
 	}
 	lastSent := data
@@ -71,25 +81,38 @@ func serveSSE(w http.ResponseWriter, r *http.Request, st *store.Store, heartbeat
 				return
 			}
 			data, ok := snapshot()
-			if !ok || bytes.Equal(data, lastSent) {
+			if !ok || slices.EqualFunc(data, lastSent, sseEvent.equal) {
 				continue
 			}
-			if !write(data) {
+			if !send(data...) {
 				return
 			}
 			lastSent = data
 		case <-tick.C:
 			sdkCallFrom(r.Context()).touch()
-			if !send(": ping\n\n") {
+			if !ping() {
 				return
 			}
 		}
 	}
 }
 
-func appendEvent(out []byte, event string, v any) ([]byte, bool) {
-	data, err := json.Marshal(v)
-	return fmt.Appendf(out, "event: %s\ndata: %s\n\n", event, data), err == nil
+type sseEvent struct {
+	name string
+	data []byte
+}
+
+func (e sseEvent) equal(o sseEvent) bool { return e.name == o.name && bytes.Equal(e.data, o.data) }
+
+func (e sseEvent) writeTo(w io.Writer) error {
+	if _, err := io.WriteString(w, "event: "+e.name+"\ndata: "); err != nil {
+		return err
+	}
+	if _, err := w.Write(e.data); err != nil {
+		return err
+	}
+	_, err := io.WriteString(w, "\n\n")
+	return err
 }
 
 type streamAssignment struct {
@@ -144,22 +167,25 @@ func (a *App) streamHandler(heartbeat time.Duration) http.HandlerFunc {
 		call := sdkCallFrom(r.Context())
 		principal, _ := auth.PrincipalFrom(r.Context())
 		experiments := r.Header.Get("Bullship-Experiments") == "1" && principal.KeyType == auth.KeyServer
-		snapshot := func() ([]byte, bool) {
+		snapshot := func() ([]sseEvent, bool) {
 			cfg, ok := a.store.Config(env, a.sdkProjects(r))
 			if !ok {
 				return nil, false
 			}
-			var out []byte
+			var out []sseEvent
 			if experiments {
-				if out, ok = appendEvent(out, "experiments", assignments(cfg, ctx)); !ok {
+				data, err := json.Marshal(assignments(cfg, ctx))
+				if err != nil {
 					return nil, false
 				}
+				out = append(out, sseEvent{"experiments", data})
 			}
-			if out, ok = appendEvent(out, "flags", cfg.EvaluateAll(ctx)); !ok {
+			data, err := json.Marshal(cfg.EvaluateAll(ctx))
+			if err != nil {
 				return nil, false
 			}
 			call.countStream(env, cfg)
-			return out, true
+			return append(out, sseEvent{"flags", data}), true
 		}
 		serveSSE(w, r, a.store, heartbeat, env, snapshot)
 	}
@@ -170,12 +196,9 @@ func (a *App) streamHandler(heartbeat time.Duration) http.HandlerFunc {
 func (a *App) configStreamHandler(heartbeat time.Duration) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		env := r.PathValue("env")
-		snapshot := func() ([]byte, bool) {
-			cfg, ok := a.store.Config(env, a.sdkProjects(r))
-			if !ok {
-				return nil, false
-			}
-			return appendEvent(nil, "config", cfg)
+		snapshot := func() ([]sseEvent, bool) {
+			data, err := a.store.ConfigJSON(env, a.sdkProjects(r))
+			return []sseEvent{{"config", data}}, err == nil
 		}
 		serveSSE(w, r, a.store, heartbeat, env, snapshot)
 	}
