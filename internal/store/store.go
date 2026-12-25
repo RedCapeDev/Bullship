@@ -764,6 +764,15 @@ func (s *Store) PutState(ctx context.Context, env, key string, st State) error {
 	})
 }
 
+func (s *Store) PutStateAt(ctx context.Context, env, key string, version int64, st State) error {
+	return s.WithTx(ctx, func(tx *sql.Tx) error {
+		if current, ok := s.StateOf(env, key); ok && current.Version != version {
+			return fmt.Errorf("%w: %s in %s has version %d, not %d", ErrPreconditionFailed, key, env, current.Version, version)
+		}
+		return s.PutStateTx(ctx, tx, env, key, st)
+	})
+}
+
 func (s *Store) PutStateTx(ctx context.Context, tx *sql.Tx, env, key string, st State) error {
 	for _, k := range []string{env, key} {
 		if !ValidKey(k) {

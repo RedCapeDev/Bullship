@@ -56,6 +56,7 @@ Keys of flags, environments, projects, segments, roles, groups, signal endpoints
 | 404 | Unknown object or route, a method that the path does not have, or a private project that the caller cannot see |
 | 405 | A method other than `POST` on `/mcp` |
 | 409 | Conflicts with the current state |
+| 412 | The `If-Match` version of a [flag state write](../guides/flags.md#replace-a-flag-state) is not the current one |
 | 413 | A body over 1 MiB on `/mcp` |
 | 500 | Internal error. The details are in the server log |
 | 502 | A monitoring backend is unavailable |
@@ -71,7 +72,7 @@ An error is plain text, not JSON: a category, a colon and a detail. [OFREP route
 conflict: built-in role viewer
 ```
 
-The categories are `invalid` (400), `unauthorized` (401), `forbidden` (403), `not found` (404) and `conflict` (409). A 500 body is `internal error`. A request that matches no route gets `404 page not found`. Stream and monitoring errors such as `too many open streams` have no category.
+The categories are `invalid` (400), `unauthorized` (401), `forbidden` (403), `not found` (404), `conflict` (409) and `precondition failed` (412). A 500 body is `internal error`. A request that matches no route gets `404 page not found`. Stream and monitoring errors such as `too many open streams` have no category.
 
 ## Limits and timeouts
 

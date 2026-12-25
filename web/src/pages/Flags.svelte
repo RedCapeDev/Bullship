@@ -4,7 +4,7 @@
   import Search from '@lucide/svelte/icons/search'
   import { onMount } from 'svelte'
   import { deleteFlag, experiments, listFlags, putFlag, putState, sparklines, type Env, type Experiment, type FlagView, type State } from '../api'
-  import { db, errMsg, go, notify, PROD, refresh, run, slug, ui, focus } from '../store.svelte'
+  import { db, errMsg, go, hasStatus, notify, PROD, refresh, run, slug, ui, focus } from '../store.svelte'
   import RowDelete from '../RowDelete.svelte'
   import Skeleton from '../Skeleton.svelte'
   import Spinner from '../Spinner.svelte'
@@ -44,6 +44,7 @@
   let detailEnv = $state('')
   let detailState = $state<State | null>(null)
   let detailError = $state('')
+  let detailStale = $state(false)
   let crIntent: { project: string; env: string; flag: string; payload: State } | null = $state(null)
 
   const visible = $derived(
@@ -103,6 +104,7 @@
   function selectDetailEnv(env: string) {
     detailEnv = env
     detailError = ''
+    detailStale = false
     if (!detail) return
     const state = detail.environments[env]
     detailState = state
@@ -110,7 +112,7 @@
       : { enabled: false, default: false, rules: [] }
   }
 
-  async function releaseChanged() {
+  async function reloadDetail() {
     await refresh()
     detail = db.flags.find((f) => f.key === detail?.key) ?? null
     selectDetailEnv(detailEnv)
@@ -119,6 +121,7 @@
   async function saveDetail() {
     if (!detail || !detailState) return
     detailError = ''
+    detailStale = false
     try {
       detailState = await putState(detailEnv, detail.key, detailState)
       detail.environments[detailEnv] = detailState
@@ -129,7 +132,8 @@
         crIntent = { project: detail.project, env: detailEnv, flag: detail.key, payload: structuredClone(detailState) }
         return
       }
-      detailError = errMsg(e)
+      if (hasStatus(e, 412)) detailStale = true
+      else detailError = errMsg(e)
     }
   }
 
@@ -138,27 +142,39 @@
       errMsg(error).includes('change request required')
   }
 
-  // The spread uses state fetched right before the PUT, so default and rules set through the API are kept.
-  // ponytail: still a read-modify-write window between the fetch and the PUT; closing it needs a server-side partial update.
+  const turnOffAttempts = 5
+
   async function apply(flag: FlagView, env: Env, on: boolean) {
     pending = null
+    const seen = flag.environments[env.key]?.version
     try {
-      const current = (await listFlags()).find((f) => f.key === flag.key)?.environments[env.key]
-      if (!current) throw new Error(`${flag.key} no longer exists in ${env.name}`)
-      const payload = { ...current, enabled: on }
-      try {
-        flag.environments[env.key] = await putState(env.key, flag.key, payload)
-      } catch (e) {
-        if (isCRRequired(e)) {
-          crIntent = { project: flag.project, env: env.key, flag: flag.key, payload }
-          return
+      for (let attempt = 1; ; attempt++) {
+        const current = (await listFlags()).find((f) => f.key === flag.key)?.environments[env.key]
+        if (!current) throw new Error(`${flag.key} no longer exists in ${env.name}`)
+        if (on && current.version !== seen) return await changedSinceSeen(flag, env)
+        const payload = { ...current, enabled: on }
+        try {
+          flag.environments[env.key] = await putState(env.key, flag.key, payload)
+          break
+        } catch (e) {
+          if (isCRRequired(e)) {
+            crIntent = { project: flag.project, env: env.key, flag: flag.key, payload }
+            return
+          }
+          if (!hasStatus(e, 412)) throw e
+          if (on) return await changedSinceSeen(flag, env)
+          if (attempt === turnOffAttempts) throw e
         }
-        throw e
       }
       notify(`${flag.key} turned ${on ? 'on' : 'off'} in ${env.name}`, on ? 'on' : 'off')
     } catch (e) {
       notify(errMsg(e), 'err')
     }
+  }
+
+  async function changedSinceSeen(flag: FlagView, env: Env) {
+    await refresh()
+    notify(`${flag.key} changed in ${env.name}. Check it, then turn it on again.`, 'err')
   }
 </script>
 
@@ -277,6 +293,12 @@
       }} /></label>
       <RuleEditor bind:rules={detailState.rules} segments={db.segments} project={detail.project} />
       {#if detailError}<p class="error" role="alert">{detailError}</p>{/if}
+      {#if detailStale}
+        <div class="stale" role="alert">
+          <p class="error">{detail.key} changed in {detailEnv} after you opened it. Nothing was saved. Load the current state, then make your change again.</p>
+          <button class="secondary" type="button" onclick={reloadDetail}>Load current state</button>
+        </div>
+      {/if}
       <div class="panel-foot">
         <button class="secondary" type="button" aria-expanded={showTimeline} onclick={() => showTimeline = !showTimeline}>
           {showTimeline ? 'Hide timeline' : 'View timeline'}
@@ -284,7 +306,7 @@
         <button class="primary" type="button" onclick={saveDetail}>Save rules</button>
       </div>
       {#key `${detail.key}/${detailEnv}`}
-        <ReleasePanel env={detailEnv} flag={detail.key} onchange={releaseChanged} />
+        <ReleasePanel env={detailEnv} flag={detail.key} onchange={reloadDetail} />
       {/key}
       <CodeReferences flag={detail.key} />
       {#if showTimeline && detail}<Timeline flag={detail.key} />{/if}
@@ -317,6 +339,8 @@
 {/if}
 
 <style>
+  .stale { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
+  .stale p { margin: 0; }
   .experiment { align-self: flex-start; max-width: 100%; margin-top: 3px; border: 1px solid var(--steel-line); background: var(--steel-wash); }
   .experiment span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .experiment:hover { border-color: var(--steel); color: var(--strong); }

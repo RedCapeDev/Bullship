@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/redcapedev/bullship/eval"
@@ -61,6 +63,11 @@ func (a *App) envRoutes(mux *http.ServeMux) {
 				return
 			}
 		}
+		version, check, err := ifMatchVersion(r)
+		if err != nil {
+			reply(w, nil, err)
+			return
+		}
 		var st *store.State
 		if err := decode(w, r, &st); err != nil {
 			reply(w, nil, err)
@@ -70,7 +77,12 @@ func (a *App) envRoutes(mux *http.ServeMux) {
 			reply(w, nil, fmt.Errorf("%w: a JSON body is required; an empty PUT would reset the flag", store.ErrInvalid))
 			return
 		}
-		if err := a.store.PutState(r.Context(), env, key, *st); err != nil {
+		if check {
+			err = a.store.PutStateAt(r.Context(), env, key, version, *st)
+		} else {
+			err = a.store.PutState(r.Context(), env, key, *st)
+		}
+		if err != nil {
 			reply(w, nil, err)
 			return
 		}
@@ -138,6 +150,21 @@ func (a *App) envRoutes(mux *http.ServeMux) {
 		}
 		reply(w, cfg, nil)
 	}))))
+}
+
+var stateTagRE = regexp.MustCompile(`^"([0-9]{1,18})"$`)
+
+func ifMatchVersion(r *http.Request) (version int64, set bool, err error) {
+	values := r.Header.Values("If-Match")
+	if len(values) == 0 {
+		return 0, false, nil
+	}
+	tag := stateTagRE.FindStringSubmatch(values[0])
+	if len(values) > 1 || tag == nil {
+		return 0, false, fmt.Errorf("%w: If-Match must be one flag state version in double quotes", store.ErrInvalid)
+	}
+	version, err = strconv.ParseInt(tag[1], 10, 64)
+	return version, true, err
 }
 
 const maxExplainedActual = 1024

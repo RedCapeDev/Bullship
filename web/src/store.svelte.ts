@@ -35,7 +35,7 @@ export function notify(msg: string, tone: typeof toast.tone = 'on') {
   timer = setTimeout(() => (toast.msg = ''), 2600)
 }
 
-function hasStatus(error: unknown, status: number): boolean {
+export function hasStatus(error: unknown, status: number): boolean {
   return typeof error === 'object' && error !== null && 'status' in error && error.status === status
 }
 

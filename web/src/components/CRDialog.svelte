@@ -42,7 +42,7 @@
         project,
         env,
         title: title.trim(),
-        changes: [{ op: 'set_state', flag, payload }],
+        changes: [{ op: 'set_state', flag, payload, expected_version: payload.version ?? 0 }],
       })
       createdID = cr.id
       await crAction(cr.id, 'submit')

@@ -59,6 +59,8 @@ A segment edit changes every rule that uses the segment, at once. The API refuse
 | Environments | Manage environments |
 | Playground | [Explain a value](#test-a-context-in-the-playground) for a context |
 
+The page writes a flag state only when nobody changed it since you opened it. If someone did, you load the current state and make your change again. Turning a flag off always works on the newest state.
+
 A toggle in the `production` environment asks for confirmation. When the environment requires approval, the Flags page offers to create a change request instead.
 
 The editors of rules and segments offer all [condition operators](../reference/evaluation.md#condition-operators). Version and regex operators take the value as plain text.
@@ -150,7 +152,16 @@ The response is `{"ok":true}`. Returns 404 for an unknown flag. Returns 409 when
 | `default` | any JSON | No | `false` | |
 | `rules` | array | No | `[]` | See [rule fields](../reference/evaluation.md#rule-fields) |
 
-The server ignores a `version` in the body and does not compare it. The last write wins.
+The server ignores a `version` in the body. To write only when nobody changed the state since you read it, send the version that you read in the `If-Match` header, in double quotes. Without the header the last write wins.
+
+```sh
+curl -X PUT "$BULLSHIP_URL/api/environments/production/flags/new-checkout" \
+  -H "Authorization: Bearer $TOKEN" \
+  -H 'If-Match: "3"' \
+  -d '{"enabled":true,"default":false}'
+```
+
+When the current version is another one, the server writes nothing and returns 412, for example `precondition failed: new-checkout in production has version 4, not 3`. Any other form of the header, also `*`, returns 400.
 
 Returns 400 for an empty or `null` body, an invalid rollout or variant list, an invalid [version or regex value](../reference/evaluation.md#validation-on-save), or an unknown segment. Returns 404 for an unknown flag or environment. Returns 409 when the environment requires change requests, or when a running experiment locks the rules.
 
