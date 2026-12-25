@@ -40,6 +40,18 @@
     }
   }
 
+  function closeCreate() {
+    creating = false
+    createForm = { ...empty }
+    createError = ''
+  }
+
+  function closePanel() {
+    openId = 0
+    password = ''
+    panelError = ''
+  }
+
   async function create(ev: SubmitEvent) {
     ev.preventDefault()
     createError = ''
@@ -47,8 +59,7 @@
     try {
       const made = await createUser({ ...createForm, name: createForm.name.trim() })
       notify(`${made.email} created`)
-      creating = false
-      createForm = { ...empty }
+      closeCreate()
       await load()
     } catch (e) {
       createError = errMsg(e)
@@ -98,7 +109,7 @@
     try {
       await deleteUser(target.id)
       notify(`${target.email} deleted`, 'off')
-      if (openId === target.id) openId = 0
+      if (openId === target.id) closePanel()
     } catch (e) {
       notify(errMsg(e), 'err')
     }
@@ -112,7 +123,7 @@
       <h1>Users</h1>
       <p>People who sign in with a password or SSO</p>
     </div>
-    <button class="primary new" type="button" onclick={() => { creating = !creating; createError = '' }}><Plus size={16} strokeWidth={2.2} />New user</button>
+    <button class="primary new" type="button" disabled={busy === 'create'} onclick={() => creating ? closeCreate() : (creating = true)}><Plus size={16} strokeWidth={2.2} />New user</button>
   </header>
 
   {#if error}
@@ -131,7 +142,7 @@
       <div class="panel-foot">
         <span class="error" role="alert">{createError}</span>
         <div>
-          <button class="secondary" type="button" onclick={() => (creating = false)}>Cancel</button>
+          <button class="secondary" type="button" disabled={busy === 'create'} onclick={closeCreate}>Cancel</button>
           <button class="primary" type="submit" disabled={!!busy} aria-busy={busy === 'create'}>{#if busy === 'create'}<Spinner />{/if}Create</button>
         </div>
       </div>
@@ -150,7 +161,7 @@
             <div><span class="pill">{u.root_role}</span></div>
             <span class="dim">{u.disabled ? 'Disabled' : 'Enabled'}</span>
             <div class="row-end">
-              <button class="sm" type="button" aria-label="Manage {u.email}" aria-expanded={openId === u.id} onclick={() => (openId === u.id ? (openId = 0) : manage(u))}>Manage</button>
+              <button class="sm" type="button" disabled={!!busy} aria-label="Manage {u.email}" aria-expanded={openId === u.id} onclick={() => (openId === u.id ? closePanel() : manage(u))}>Manage</button>
               <RowDelete onconfirm={() => remove(u)} />
             </div>
           </div>
@@ -165,7 +176,7 @@
     <section class="panel" aria-labelledby="user-title">
       <div class="panel-head">
         <b id="user-title">{user.email}</b>
-        <button class="sm" type="button" onclick={() => (openId = 0)}>Close</button>
+        <button class="sm" type="button" disabled={!!busy} onclick={closePanel}>Close</button>
       </div>
       <span class="error" role="alert">{panelError}</span>
 
@@ -177,7 +188,7 @@
 
       <div class="panel-head"><b>Password</b><small>A new password signs the user out everywhere</small></div>
       <form class="fields" onsubmit={(ev) => savePassword(ev, user)}>
-        <label>New password<input type="password" autocomplete="new-password" required minlength="8" bind:value={password} /></label>
+        <label>New password<input type="password" autocomplete="new-password" required minlength="8" disabled={busy === 'password'} bind:value={password} /></label>
         <button class="secondary end" type="submit" disabled={!!busy} aria-busy={busy === 'password'}>{#if busy === 'password'}<Spinner />{/if}Change password</button>
       </form>
 

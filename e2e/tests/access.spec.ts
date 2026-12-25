@@ -78,7 +78,21 @@ test('an admin creates a user, changes the password and disables the account', a
 
   await page.getByRole('button', { name: `Manage ${user.email}` }).click()
   await page.getByLabel('New password').fill('second password')
+  let release!: () => void
+  const pending = new Promise<void>((resolve) => { release = resolve })
+  await page.route('**/api/users/*', async (route) => {
+    await pending
+    await route.continue()
+  }, { times: 1 })
+  const saving = page.waitForRequest((req) => req.method() === 'PUT' && req.url().includes('/api/users/'))
   await page.getByRole('button', { name: 'Change password' }).click()
+  await saving
+  try {
+    await expect(page.getByRole('button', { name: `Manage ${admin.email}` })).toBeDisabled()
+    await expect(page.getByLabel('New password')).toBeDisabled()
+  } finally {
+    release()
+  }
   await expect(page.getByRole('status')).toContainText('Password of dev@example.com changed')
   await other.reload()
   await expect(other.getByRole('button', { name: 'Sign in' })).toBeVisible()
@@ -96,4 +110,23 @@ test('an admin creates a user, changes the password and disables the account', a
   await row(page, user.email).getByRole('button', { name: 'Delete' }).click()
   await row(page, user.email).getByRole('button', { name: 'Delete' }).click()
   await expect(row(page, user.email)).toHaveCount(0)
+})
+
+test('discarding a new user clears the password and restores the viewer role', async ({ page }) => {
+  await signIn(page)
+  await open(page, 'Users')
+  const add = page.getByRole('button', { name: 'New user' })
+  await add.click()
+  for (const dismiss of ['Cancel', 'New user']) {
+    await page.getByLabel('Email').fill('discard@example.com')
+    await page.getByLabel('Name', { exact: true }).fill('Discard')
+    await page.getByLabel('Password').fill('discarded password')
+    await page.getByLabel('Root role').selectOption('admin')
+    await page.getByRole('button', { name: dismiss, exact: true }).click()
+    await add.click()
+    await expect(page.getByLabel('Email')).toHaveValue('')
+    await expect(page.getByLabel('Name', { exact: true })).toHaveValue('')
+    await expect(page.getByLabel('Password')).toHaveValue('')
+    await expect(page.getByLabel('Root role')).toHaveValue('viewer')
+  }
 })
