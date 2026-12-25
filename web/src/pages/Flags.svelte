@@ -3,8 +3,8 @@
   import Plus from '@lucide/svelte/icons/plus'
   import Search from '@lucide/svelte/icons/search'
   import { onMount } from 'svelte'
-  import { deleteFlag, experiments, listFlags, putFlag, putState, sparklines, type Env, type Experiment, type FlagDetails, type FlagView, type State } from '../api'
-  import { db, errMsg, go, hasStatus, jsonInput, notify, PROD, refresh, run, slug, ui, focus } from '../store.svelte'
+  import { deleteFlag, experiments, getCRSettings, listFlags, putFlag, putState, sparklines, type Env, type Experiment, type FlagDetails, type FlagView, type State } from '../api'
+  import { db, errMsg, go, hasStatus, jsonInput, notify, onInProduction, refresh, run, slug, ui, focus } from '../store.svelte'
   import RowDelete from '../RowDelete.svelte'
   import Skeleton from '../Skeleton.svelte'
   import Spinner from '../Spinner.svelte'
@@ -53,6 +53,9 @@
   let detailError = $state('')
   let detailStale = $state(false)
   let rulesForm: HTMLFormElement | undefined = $state()
+  let checking = $state(false)
+  let review = $state<{ flag: FlagView; env: string; draft: State } | null>(null)
+  let reviewDialog: HTMLDialogElement | undefined = $state()
   let crIntent: { project: string; env: string; flag: string; payload: State } | null = $state(null)
 
   const visible = $derived(
@@ -67,8 +70,8 @@
       ? [detail.owner && `Owner: ${detail.owner}`, detail.purpose && purposes[detail.purpose], detail.remove_by && `Remove by ${detail.remove_by}`].filter(Boolean).join(', ')
       : '',
   )
-  const hasProd = $derived(db.envs.some((e) => e.key === PROD))
-  const prodOn = $derived(db.flags.filter((f) => f.environments[PROD]?.enabled).length)
+  const hasProd = $derived(db.envs.some((e) => e.production))
+  const prodOn = $derived(db.flags.filter(onInProduction).length)
   const cols = $derived(`minmax(0,2.4fr) minmax(0,1fr) repeat(${Math.max(1, db.envs.length)}, minmax(${db.envs.length > 1 ? '110px' : '130px'},0.8fr)) 90px 120px`)
   // Each environment column needs room; below this width the table scrolls instead of squeezing the flag column.
   const minWidth = $derived(Math.max(810, 610 + db.envs.length * 126))
@@ -76,6 +79,11 @@
   $effect(() => {
     if (pending) dialog?.showModal()
     else dialog?.close()
+  })
+
+  $effect(() => {
+    if (review) reviewDialog?.showModal()
+    else reviewDialog?.close()
   })
 
   function toggleCreate() {
@@ -130,7 +138,7 @@
 
   function toggle(flag: FlagView, env: Env) {
     const on = !flag.environments[env.key]?.enabled
-    if (env.key === PROD) pending = { flag, env, on }
+    if (env.production) pending = { flag, env, on }
     else apply(flag, env, on)
   }
 
@@ -169,12 +177,34 @@
   }
 
   async function saveDetail() {
-    if (!detail || !detailState || !rulesForm?.reportValidity()) return
+    if (!detail || !detailState || checking || !rulesForm?.reportValidity()) return
     detailError = ''
     detailStale = false
     const flag = detail
     const env = detailEnv
+    const stillOpen = () => detail === flag && detailEnv === env
+    let needsReview = false
+    if (db.envs.find((e) => e.key === env)?.production) {
+      checking = true
+      try {
+        needsReview = !(await getCRSettings(flag.project, env)).enabled
+      } catch (e) {
+        if (stillOpen()) detailError = errMsg(e)
+        else notify(`${flag.key} was not saved in ${env}: ${errMsg(e)}`, 'err')
+        return
+      } finally {
+        checking = false
+      }
+      if (!stillOpen()) return notify(`${flag.key} was not saved in ${env}`, 'err')
+      if (!rulesForm?.reportValidity()) return
+    }
     const draft = $state.snapshot(detailState)
+    if (needsReview) review = { flag, env, draft }
+    else await writeState(flag, env, draft)
+  }
+
+  async function writeState(flag: FlagView, env: string, draft: State) {
+    review = null
     const stillOpen = () => detail === flag && detailEnv === env
     try {
       const saved = await putState(env, flag.key, draft)
@@ -405,7 +435,7 @@
             </select>
           {/if}
         </div>
-        <button class="primary" type="button" onclick={saveDetail}>Save rules</button>
+        <button class="primary" type="button" disabled={checking} aria-busy={checking} onclick={saveDetail}>{#if checking}<Spinner />{/if}Save rules</button>
       </div>
       {#if showVersions}
         <StateHistory env={detailEnv} flag={detail.key} current={detail.environments[detailEnv]?.version ?? 0} onload={loadDraft} />
@@ -433,6 +463,19 @@
   {/if}
 </dialog>
 
+<dialog class="review" bind:this={reviewDialog} aria-labelledby="review-title" onclose={() => (review = null)}>
+  {#if review}
+    {@const { flag, env, draft } = review}
+    <b id="review-title">Save {flag.key} in {env}?</b>
+    <p>This applies at once in a production environment.</p>
+    <section><JsonDiff before={content(flag.environments[env])} after={content(draft)} /></section>
+    <footer>
+      <button class="secondary" type="button" onclick={() => (review = null)}>Cancel</button>
+      <button class="primary" type="button" onclick={() => writeState(flag, env, draft)}>Save in {env}</button>
+    </footer>
+  {/if}
+</dialog>
+
 {#if crIntent}
   <CRDialog
     project={crIntent.project}
@@ -455,6 +498,10 @@
   .edit .tools { justify-content: flex-end; }
   .enabled { align-self: flex-start; display: flex; align-items: center; gap: 8px; }
   .enabled input { accent-color: var(--accent); }
+  .review { max-width: 760px; max-height: 85vh; }
+  .review[open] { display: flex; flex-direction: column; }
+  .review section { min-height: 0; overflow: auto; }
+  .review footer { display: flex; justify-content: flex-end; gap: 8px; margin-top: 18px; }
   .draft { display: grid; gap: 10px; padding: 14px; border: 1px solid var(--steel-line); border-radius: 14px; font-size: 13px; }
   .tools { display: flex; flex-wrap: wrap; gap: 8px; }
   .experiment { align-self: flex-start; max-width: 100%; margin-top: 3px; border: 1px solid var(--steel-line); background: var(--steel-wash); }

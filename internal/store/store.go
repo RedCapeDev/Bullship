@@ -2,6 +2,7 @@ package store
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -36,8 +37,9 @@ type FlagDetailsPatch struct {
 }
 
 type Env struct {
-	Key  string `json:"key"`
-	Name string `json:"name"`
+	Key        string `json:"key"`
+	Name       string `json:"name"`
+	Production bool   `json:"production"`
 }
 
 // State is a flag's configuration in one environment.
@@ -215,14 +217,14 @@ func New(db *sql.DB) (*Store, error) {
 		return nil, err
 	}
 
-	erows, err := db.Query(`SELECT key, name FROM environments`)
+	erows, err := db.Query(`SELECT key, name, production FROM environments`)
 	if err != nil {
 		return nil, err
 	}
 	defer erows.Close()
 	for erows.Next() {
 		var e Env
-		if err := erows.Scan(&e.Key, &e.Name); err != nil {
+		if err := erows.Scan(&e.Key, &e.Name, &e.Production); err != nil {
 			return nil, err
 		}
 		s.envs[e.Key] = e
@@ -734,16 +736,18 @@ func (s *Store) DeleteFlagTx(ctx context.Context, tx *sql.Tx, key string) error 
 	return nil
 }
 
-// PutEnv creates an environment or renames it; its state is untouched. Empty Name means the key.
-func (s *Store) PutEnv(ctx context.Context, e Env) error {
+func (s *Store) PutEnv(ctx context.Context, key, name string, production *bool) (Env, error) {
+	e := Env{Key: key}
 	if !ValidKey(e.Key) {
-		return fmt.Errorf("%w: environment key %q", ErrInvalid, e.Key)
-	}
-	if e.Name == "" {
-		e.Name = e.Key
+		return e, fmt.Errorf("%w: environment key %q", ErrInvalid, e.Key)
 	}
 	s.wmu.Lock()
 	defer s.wmu.Unlock()
+	e.Name = cmp.Or(name, s.envs[key].Name, key)
+	e.Production = s.envs[key].Production
+	if production != nil {
+		e.Production = *production
+	}
 	err := s.tx(ctx, func(tx *sql.Tx) error {
 		var count int
 		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM environments WHERE key=?`, e.Key).Scan(&count); err != nil {
@@ -752,8 +756,8 @@ func (s *Store) PutEnv(ctx context.Context, e Env) error {
 		var before json.RawMessage
 		if count > 0 {
 			var old Env
-			if err := tx.QueryRowContext(ctx, `SELECT key,name FROM environments WHERE key=?`, e.Key).
-				Scan(&old.Key, &old.Name); err != nil {
+			if err := tx.QueryRowContext(ctx, `SELECT key,name,production FROM environments WHERE key=?`, e.Key).
+				Scan(&old.Key, &old.Name, &old.Production); err != nil {
 				return err
 			}
 			encoded, err := json.Marshal(old)
@@ -762,8 +766,8 @@ func (s *Store) PutEnv(ctx context.Context, e Env) error {
 			}
 			before = encoded
 		}
-		_, err := tx.ExecContext(ctx, `INSERT INTO environments(key,name) VALUES(?,?)
-			ON CONFLICT(key) DO UPDATE SET name=excluded.name`, e.Key, e.Name)
+		_, err := tx.ExecContext(ctx, `INSERT INTO environments(key,name,production) VALUES(?,?,?)
+			ON CONFLICT(key) DO UPDATE SET name=excluded.name, production=excluded.production`, e.Key, e.Name, e.Production)
 		if err != nil {
 			return err
 		}
@@ -778,7 +782,7 @@ func (s *Store) PutEnv(ctx context.Context, e Env) error {
 		return recordEvent(ctx, tx, Event{Type: typ, Env: e.Key, Before: before, Data: data})
 	})
 	if err != nil {
-		return err
+		return e, err
 	}
 	s.mu.Lock()
 	s.envs[e.Key] = e
@@ -787,7 +791,7 @@ func (s *Store) PutEnv(ctx context.Context, e Env) error {
 	}
 	s.rebuild(e.Key)
 	s.mu.Unlock()
-	return nil
+	return e, nil
 }
 
 // DeleteEnv removes an environment and its state; the last environment cannot be deleted.
@@ -817,8 +821,8 @@ func (s *Store) DeleteEnv(ctx context.Context, key string) error {
 			return err
 		}
 		var before Env
-		if err := tx.QueryRowContext(ctx, `SELECT key,name FROM environments WHERE key=?`, key).
-			Scan(&before.Key, &before.Name); err != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT key,name,production FROM environments WHERE key=?`, key).
+			Scan(&before.Key, &before.Name, &before.Production); err != nil {
 			return err
 		}
 		beforeJSON, err := json.Marshal(before)

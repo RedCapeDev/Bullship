@@ -27,6 +27,8 @@ Keys of flags, environments, projects and segments match `^[a-z0-9._-]{1,64}$`.
 
 An environment holds its own state for every flag. A new database has the environment `production`. At least one environment always exists. A new environment starts with every flag disabled.
 
+An environment can have a production mark. In a marked environment the Flags page asks before a toggle, and shows the differences before it saves rules. Release actions do not ask. `production` has the mark in a new database and after an update from a version without marks. Several environments can have it. The mark prevents mistakes in the UI only. It does not limit the API or who may change a flag. For that, use [access control](access-control.md) and [change requests](change-requests.md).
+
 Deleting an environment also deletes its flag states, ends its [release plans](release-templates.md), removes its stopped and draft [experiments](experiments.md) and revokes the API keys bound to it. Static keys are not revoked. Deleting an environment returns 409 when:
 
 - It is the last environment.
@@ -63,7 +65,7 @@ A segment edit changes every rule that uses the segment, at once. The API refuse
 
 The page writes a flag state only when nobody changed it since you opened it. If someone did, you load the current state and make your change again. Turning a flag off always works on the newest state.
 
-A toggle in the `production` environment asks for confirmation. When the environment requires approval, the Flags page offers to create a change request instead.
+In an environment with a [production mark](#environments), a toggle asks for confirmation and "Save rules" shows the differences first. When the environment requires approval, the Flags page offers to create a change request instead.
 
 The editors of rules and segments offer all [condition operators](../reference/evaluation.md#condition-operators). Version and regex operators take the value as plain text.
 
@@ -86,7 +88,7 @@ Open a flag on the Flags page and choose an environment. "View versions" lists t
 | `PUT /api/environments/{env}/flags/{key}` | `state.write` | Replace a flag state |
 | `GET /api/environments/{env}/flags/{key}/history` | See the project | [List earlier versions of a flag state](#list-earlier-versions-of-a-flag-state) |
 | `GET /api/environments` | Signed in user or admin key | List environments |
-| `PUT /api/environments/{env}` | `env.manage` | Create or rename an environment |
+| `PUT /api/environments/{env}` | `env.manage` | [Create or change an environment](#create-or-change-an-environment) |
 | `DELETE /api/environments/{env}` | `env.manage` | Delete an environment |
 | `GET /api/projects` | Signed in user or admin key | List the projects you can see |
 | `PUT /api/projects/{project}` | `project.manage` | Create or update a project |
@@ -154,6 +156,15 @@ curl "$BULLSHIP_URL/api/flags?project=shop" -H "Authorization: Bearer $TOKEN"
 ```
 
 Returns 404 when the `project` query names a project that does not exist or that you cannot see.
+
+### Create or change an environment
+
+| Field | Type | Required | Default | Notes |
+|---|---|---|---|---|
+| `name` | string | No | Stays as it is, the key for a new environment | |
+| `production` | boolean | No | Stays as it is, `false` for a new environment | The [production mark](#environments) |
+
+The response is the environment, for example `{"key":"live","name":"Live","production":true}`.
 
 ### Delete a flag
 

@@ -81,6 +81,7 @@ Migrations are the ordered list `migrations` in `internal/database/migrate.go`. 
 - A step on `develop` or `main` is never edited or moved. A schema change is a new step at the end.
 - Step 17 creates the code reference tables and step 18 creates `webhooks`.
 - Step 19 adds `owner`, `purpose` and `remove_by` to `flags`.
+- Step 20 adds `production` to `environments` and sets it for the key `production`.
 
 A new database gets the environment `production`, the project `default` and the root roles `admin`, `editor` and `viewer`.
 

@@ -42,7 +42,7 @@ export type CRSettings = { project: string; env: string; enabled: boolean; requi
 export type FlagDetails = { description: string; owner: string; purpose: '' | 'release' | 'experiment' | 'operational' | 'permission'; remove_by: string }
 export type FlagView = FlagDetails & { key: string; project: string; environments: Record<string, State> }
 export type Project = { key: string; name: string; description: string; visibility: 'open' | 'protected' | 'private' }
-export type Env = { key: string; name: string }
+export type Env = { key: string; name: string; production: boolean }
 export type Segment = { key: string; name: string; description: string; project: string; conditions: Condition[] }
 export type SegmentUse = { flag: string; env: string; rule: number }
 
@@ -407,8 +407,8 @@ export const deleteFlag = async (key: string) => {
 }
 
 export const listEnvs = () => call<Env[]>('GET', '/api/environments')
-export const putEnv = async (key: string, name: string) => {
-  await call('PUT', `/api/environments/${encodeURIComponent(key)}`, { name })
+export const putEnv = async ({ key, ...body }: Partial<Env> & { key: string }) => {
+  await call('PUT', `/api/environments/${encodeURIComponent(key)}`, body)
 }
 export const deleteEnv = async (key: string) => {
   await call('DELETE', `/api/environments/${encodeURIComponent(key)}`)
