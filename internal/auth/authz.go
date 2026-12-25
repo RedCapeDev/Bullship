@@ -683,7 +683,7 @@ func (z *Authz) ServiceAccount(id int64) (ServiceAccount, bool) {
 	return *s, true
 }
 
-func (z *Authz) DeleteServiceAccount(ctx context.Context, id int64) error {
+func (z *Authz) DeleteServiceAccount(ctx context.Context, id int64, inTx ...func(*sql.Tx) error) error {
 	z.mu.Lock()
 	defer z.mu.Unlock()
 	account, ok := z.serviceAccounts[id]
@@ -700,6 +700,11 @@ func (z *Authz) DeleteServiceAccount(ctx context.Context, id int64) error {
 		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM assignments WHERE principal_type='service_account' AND principal_id=?`, fmt.Sprintf("%d", id)); err != nil {
 			return err
+		}
+		for _, fn := range inTx {
+			if err := fn(tx); err != nil {
+				return err
+			}
 		}
 		return audit.Record(ctx, tx, audit.Event{Type: "service_account.deleted", Target: account.Name, Before: before})
 	}); err != nil {

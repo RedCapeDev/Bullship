@@ -2,11 +2,16 @@ package server
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"net/netip"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -105,6 +110,95 @@ func TestAuditCredentialEventsNeverContainSecrets(t *testing.T) {
 	}
 	if strings.Contains(strings.ToLower(string(revoked[0].Data)), "hash") || strings.Contains(string(revoked[0].Data), created.Token) {
 		t.Fatalf("revocation event contains a secret: %s", revoked[0].Data)
+	}
+}
+
+func TestDeletingAKeyOwnerRevokesItsKeysInTheSameWrite(t *testing.T) {
+	for _, tt := range []struct {
+		name, create, keys, body, owner, event string
+	}{
+		{"environment", "/api/environments/staging", "/api/api-keys", `{"name":"%s","type":"server","env":"staging"}`, "/api/environments/staging", "env.deleted"},
+		{"service account", "", "/api/service-accounts/1/keys", `{"name":"%s"}`, "/api/service-accounts/1", "service_account.deleted"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			app, srv := newTestApp(t)
+			if tt.create != "" {
+				put(t, srv, tt.create, `{}`)
+			} else if code, out := do(t, srv, "POST", "/api/service-accounts", `{"name":"bot","root_role":"admin"}`); code != 200 {
+				t.Fatalf("service account: %d %s", code, out)
+			}
+			var tokens, ids []string
+			for _, name := range []string{"one", "two", "gone"} {
+				code, out := do(t, srv, "POST", tt.keys, fmt.Sprintf(tt.body, name))
+				var created struct {
+					Key   auth.APIKey `json:"key"`
+					Token string      `json:"token"`
+				}
+				if err := json.Unmarshal([]byte(out), &created); code != 200 || err != nil {
+					t.Fatalf("key: %d %s", code, out)
+				}
+				tokens, ids = append(tokens, created.Token), append(ids, created.Key.ID)
+			}
+			other := mkKey(t, srv, `{"name":"other","type":"server","env":"production"}`)
+			if code, _ := do(t, srv, "DELETE", "/api/api-keys/"+ids[2], ""); code != 200 {
+				t.Fatalf("revoke: %d", code)
+			}
+			works := func(token string) bool {
+				r := httptest.NewRequest("GET", "/", nil)
+				r.Header.Set("Authorization", "Bearer "+token)
+				_, err := app.auth.Authenticate(r)
+				return err == nil
+			}
+
+			if _, err := app.db.Exec(`CREATE TRIGGER block BEFORE INSERT ON events WHEN NEW.type = 'apikey.revoked' BEGIN SELECT RAISE(ABORT, 'disk full'); END`); err != nil {
+				t.Fatal(err)
+			}
+			if code, _ := do(t, srv, "DELETE", tt.owner, ""); code != 500 {
+				t.Fatalf("delete without the events: %d, want 500", code)
+			}
+			if !works(tokens[0]) || !works(tokens[1]) {
+				t.Fatal("a delete that was rolled back revoked the keys")
+			}
+			if _, err := app.db.Exec(`DROP TRIGGER block`); err != nil {
+				t.Fatal(err)
+			}
+
+			if code, out := do(t, srv, "DELETE", tt.owner, ""); code != 200 {
+				t.Fatalf("delete: %d %s", code, out)
+			}
+			if works(tokens[0]) || works(tokens[1]) || !works(other) {
+				t.Fatal("the delete must revoke the keys of the owner and no others")
+			}
+			events, err := app.store.Events(store.EventQuery{Limit: 3})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got []string
+			for _, e := range events {
+				got = append(got, e.Type+" "+e.Target)
+				if e.ActorID != "env-token" {
+					t.Errorf("%s has the actor %q", e.Type, e.ActorID)
+				}
+				for _, token := range tokens {
+					hash := sha256.Sum256([]byte(token))
+					if text := string(e.Before) + string(e.Data); strings.Contains(text, token) || strings.Contains(text, hex.EncodeToString(hash[:])) {
+						t.Errorf("%s contains a secret: %s", e.Type, text)
+					}
+				}
+			}
+			if !strings.HasPrefix(got[0], tt.event) {
+				t.Errorf("last event = %q, want %s", got[0], tt.event)
+			}
+			revoked := got[1:]
+			slices.Sort(revoked)
+			if !slices.Equal(revoked, []string{"apikey.revoked one", "apikey.revoked two"}) {
+				t.Errorf("events = %v", got)
+			}
+			all, err := app.store.Events(store.EventQuery{Type: "apikey.revoked"})
+			if err != nil || len(all) != 3 {
+				t.Errorf("revocations = %d, %v, want one per key", len(all), err)
+			}
+		})
 	}
 }
 

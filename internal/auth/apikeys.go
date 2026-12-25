@@ -85,11 +85,36 @@ func New(db *sql.DB, adminToken string, authzs ...*Authz) (*Auth, error) {
 	if adminToken != "" {
 		a.adminHash = sha256.Sum256([]byte(adminToken))
 	}
-	rows, err := db.Query(`SELECT id, name, type, env, projects, prefix, hash, created_at, last_used_at, revoked_at, service_account_id FROM api_keys`)
+	rows, err := db.Query(selectKeys)
 	if err != nil {
 		return nil, err
 	}
+	keys, err := scanKeys(rows)
+	if err != nil {
+		return nil, err
+	}
+	for _, e := range keys {
+		a.byID[e.ID] = e
+		if e.RevokedAt == nil {
+			a.byHash[e.hash] = e
+		}
+	}
+
+	// No generated token: it would have to be printed, and pod logs are not a secret store.
+	if adminToken == "" && !a.hasActiveAdmin() {
+		return nil, errors.New("no admin credential: set BULLSHIP_ADMIN_TOKEN_FILE or BULLSHIP_ADMIN_TOKEN (generate one with: openssl rand -hex 32)")
+	}
+
+	a.ticker = time.NewTicker(60 * time.Second)
+	go a.flushLoop()
+	return a, nil
+}
+
+const selectKeys = `SELECT id, name, type, env, projects, prefix, hash, created_at, last_used_at, revoked_at, service_account_id FROM api_keys`
+
+func scanKeys(rows *sql.Rows) ([]*keyEntry, error) {
 	defer rows.Close()
+	var out []*keyEntry
 	for rows.Next() {
 		var k APIKey
 		var projects, hash string
@@ -114,23 +139,9 @@ func New(db *sql.DB, adminToken string, authzs ...*Authz) (*Auth, error) {
 		if lastUsed.Valid {
 			e.lastUsed.Store(lastUsed.Int64)
 		}
-		a.byID[k.ID] = e
-		if k.RevokedAt == nil {
-			a.byHash[hash] = e
-		}
+		out = append(out, e)
 	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-
-	// No generated token: it would have to be printed, and pod logs are not a secret store.
-	if adminToken == "" && !a.hasActiveAdmin() {
-		return nil, errors.New("no admin credential: set BULLSHIP_ADMIN_TOKEN_FILE or BULLSHIP_ADMIN_TOKEN (generate one with: openssl rand -hex 32)")
-	}
-
-	a.ticker = time.NewTicker(60 * time.Second)
-	go a.flushLoop()
-	return a, nil
+	return out, rows.Err()
 }
 
 // LoadStatic adds the keys that spec (BULLSHIP_KEYS) lists, one key per line:
@@ -346,13 +357,6 @@ func (a *Auth) CreateKey(ctx context.Context, name string, t KeyType, env string
 		if !store.ValidKey(env) {
 			return zero, "", fmt.Errorf("%w: env key %q", store.ErrInvalid, env)
 		}
-		var n int
-		if err := a.db.QueryRowContext(ctx, `SELECT count(*) FROM environments WHERE key=?`, env).Scan(&n); err != nil {
-			return zero, "", err
-		}
-		if n == 0 {
-			return zero, "", fmt.Errorf("%w: environment %s", store.ErrInvalid, env)
-		}
 	}
 	if len(projects) == 0 {
 		projects = []string{"*"}
@@ -407,6 +411,24 @@ func (a *Auth) CreateKey(ctx context.Context, name string, t KeyType, env string
 		return zero, "", err
 	}
 	err = audit.WithTx(ctx, a.db, func(tx *sql.Tx) error {
+		if t != KeyAdmin {
+			var n int
+			if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM environments WHERE key=?`, env).Scan(&n); err != nil {
+				return err
+			}
+			if n == 0 {
+				return fmt.Errorf("%w: environment %s", store.ErrInvalid, env)
+			}
+		}
+		if serviceAccountID != 0 {
+			var n int
+			if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM service_accounts WHERE id=?`, serviceAccountID).Scan(&n); err != nil {
+				return err
+			}
+			if n == 0 {
+				return fmt.Errorf("%w: service account %d", store.ErrNotFound, serviceAccountID)
+			}
+		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO api_keys(id,name,type,env,projects,prefix,hash,created_at,service_account_id) VALUES(?,?,?,?,?,?,?,?,?)`,
 			id, name, string(t), env, string(projectsJSON), prefix, hashStr, now.Unix(), serviceAccountID); err != nil {
 			return err
@@ -417,12 +439,18 @@ func (a *Auth) CreateKey(ctx context.Context, name string, t KeyType, env string
 		return zero, "", err
 	}
 
-	e := &keyEntry{APIKey: k, hash: hashStr}
-	a.mu.Lock()
-	a.byID[id] = e
-	a.byHash[hashStr] = e
-	a.mu.Unlock()
+	a.remember(&keyEntry{APIKey: k, hash: hashStr})
 	return k, token, nil
+}
+
+func (a *Auth) remember(e *keyEntry) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if _, revokedFirst := a.byID[e.ID]; revokedFirst {
+		return
+	}
+	a.byID[e.ID] = e
+	a.byHash[e.hash] = e
 }
 
 // RevokeKey marks a key as revoked. Idempotent when already revoked; store.ErrNotFound for unknown id.
@@ -434,90 +462,91 @@ func (a *Auth) RevokeKey(ctx context.Context, id string) error {
 		return fmt.Errorf("%w: %s is a static key; remove it from BULLSHIP_KEYS (staticKeys in the chart) and restart", store.ErrInvalid, e.Name)
 	}
 	now := time.Now()
-	var changed bool
 	if err := audit.WithTx(ctx, a.db, func(tx *sql.Tx) error {
 		res, err := tx.ExecContext(ctx, `UPDATE api_keys SET revoked_at=? WHERE id=? AND revoked_at IS NULL`, now.Unix(), id)
 		if err != nil {
 			return err
 		}
-		n, err := res.RowsAffected()
-		if err != nil {
+		if n, err := res.RowsAffected(); err != nil || n == 0 {
 			return err
-		}
-		changed = n != 0
-		if !changed {
-			return nil
 		}
 		if !ok {
 			return fmt.Errorf("%w: key %s", store.ErrNotFound, id)
 		}
-		before, err := json.Marshal(e.APIKey)
-		if err != nil {
-			return err
-		}
-		revoked := e.APIKey
-		revoked.RevokedAt = &now
-		data, err := json.Marshal(revoked)
-		if err != nil {
-			return err
-		}
-		return audit.Record(ctx, tx, audit.Event{Type: "apikey.revoked", Env: e.Env, Target: e.Name, Before: before, Data: data})
+		return recordRevoked(ctx, tx, e.APIKey, now)
 	}); err != nil {
 		return err
 	}
-	a.mu.Lock()
-	e, ok = a.byID[id]
-	if ok && e.RevokedAt == nil {
-		t := now
-		e.RevokedAt = &t
-		delete(a.byHash, e.hash)
-	}
-	a.mu.Unlock()
-	if !changed && !ok {
+	if !ok {
 		return fmt.Errorf("%w: key %s", store.ErrNotFound, id)
 	}
+	a.Forget(RevokedKeys{keys: []*keyEntry{e}, at: now})
 	return nil
 }
 
-// RevokeEnv revokes every database key that is bound to env. Static keys stay:
-// they have no row to revoke, and the start log warns about a static key whose
-// environment does not exist.
-func (a *Auth) RevokeServiceAccountKeys(ctx context.Context, id int64) error {
-	now := time.Now().Unix()
-	if _, err := a.db.ExecContext(ctx, `UPDATE api_keys SET revoked_at=? WHERE service_account_id=? AND revoked_at IS NULL`, now, id); err != nil {
-		return err
-	}
-	a.mu.Lock()
-	for _, e := range a.byHash {
-		if e.ServiceAccountID == id && e.RevokedAt == nil {
-			t := time.Unix(now, 0)
-			e.RevokedAt = &t
-		}
-	}
-	for hash, e := range a.byHash {
-		if e.ServiceAccountID == id {
-			delete(a.byHash, hash)
-		}
-	}
-	a.mu.Unlock()
-	return nil
+type RevokedKeys struct {
+	keys []*keyEntry
+	at   time.Time
 }
 
-func (a *Auth) RevokeEnv(ctx context.Context, env string) error {
-	now := time.Now().Unix()
-	if _, err := a.db.ExecContext(ctx, `UPDATE api_keys SET revoked_at=? WHERE env=? AND revoked_at IS NULL`, now, env); err != nil {
+func (a *Auth) RevokeServiceAccountKeysTx(ctx context.Context, tx *sql.Tx, id int64) (RevokedKeys, error) {
+	return revokeKeysTx(ctx, tx, `service_account_id=?`, id)
+}
+
+func (a *Auth) RevokeEnvTx(ctx context.Context, tx *sql.Tx, env string) (RevokedKeys, error) {
+	return revokeKeysTx(ctx, tx, `env=?`, env)
+}
+
+func revokeKeysTx(ctx context.Context, tx *sql.Tx, where string, arg any) (RevokedKeys, error) {
+	revoked := RevokedKeys{at: time.Now()}
+	rows, err := tx.QueryContext(ctx, selectKeys+` WHERE revoked_at IS NULL AND `+where+` ORDER BY created_at, id`, arg)
+	if err != nil {
+		return RevokedKeys{}, err
+	}
+	keys, err := scanKeys(rows)
+	if err != nil {
+		return RevokedKeys{}, err
+	}
+	for _, e := range keys {
+		if _, err := tx.ExecContext(ctx, `UPDATE api_keys SET revoked_at=? WHERE id=?`, revoked.at.Unix(), e.ID); err != nil {
+			return RevokedKeys{}, err
+		}
+		if err := recordRevoked(ctx, tx, e.APIKey, revoked.at); err != nil {
+			return RevokedKeys{}, err
+		}
+	}
+	revoked.keys = keys
+	return revoked, nil
+}
+
+func recordRevoked(ctx context.Context, tx *sql.Tx, key APIKey, at time.Time) error {
+	before, err := json.Marshal(key)
+	if err != nil {
 		return err
 	}
-	t := time.Unix(now, 0)
+	key.RevokedAt = &at
+	data, err := json.Marshal(key)
+	if err != nil {
+		return err
+	}
+	return audit.Record(ctx, tx, audit.Event{Type: "apikey.revoked", Env: key.Env, Target: key.Name, Before: before, Data: data})
+}
+
+func (a *Auth) Forget(revoked RevokedKeys) {
 	a.mu.Lock()
-	for _, e := range a.byID {
-		if e.Env == env && !e.Static && e.RevokedAt == nil {
-			e.RevokedAt = &t
+	defer a.mu.Unlock()
+	for _, key := range revoked.keys {
+		e, ok := a.byID[key.ID]
+		if !ok {
+			e = key
+			a.byID[key.ID] = e
+		}
+		if e.RevokedAt == nil {
+			at := revoked.at
+			e.RevokedAt = &at
 			delete(a.byHash, e.hash)
 		}
 	}
-	a.mu.Unlock()
-	return nil
 }
 
 // Keys returns every API key, revoked included, newest first.

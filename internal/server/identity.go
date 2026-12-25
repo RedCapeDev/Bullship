@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"crypto/rand"
+	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -197,10 +198,14 @@ func (a *App) identityRoutes(mux *http.ServeMux) {
 			reply(w, nil, fmt.Errorf("%w: service account id", store.ErrInvalid))
 			return
 		}
-		err = a.authz.DeleteServiceAccount(r.Context(), id)
+		var revoked auth.RevokedKeys
+		err = a.authz.DeleteServiceAccount(r.Context(), id, func(tx *sql.Tx) (err error) {
+			revoked, err = a.auth.RevokeServiceAccountKeysTx(r.Context(), tx, id)
+			return err
+		})
 		if err == nil {
+			a.auth.Forget(revoked)
 			a.store.Broker.Kick()
-			err = a.auth.RevokeServiceAccountKeys(r.Context(), id)
 		}
 		reply(w, map[string]bool{"ok": true}, err)
 	})))
