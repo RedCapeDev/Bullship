@@ -302,6 +302,44 @@ func TestRunLifecycle(t *testing.T) {
 	}
 }
 
+func TestFinishRunStoresStatusAndEventTogether(t *testing.T) {
+	ctx := context.Background()
+	r := newRepo(t)
+	run, err := r.CreateRun(ctx, Run{PipelineID: "p", Version: 1, Actor: "tester"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	finish := func(status string) error {
+		return r.FinishRun(ctx, run.ID, status, "", Actor{Name: "tester"}, "run.finished", map[string]any{"status": status})
+	}
+	check := func(status string, events int) {
+		t.Helper()
+		got, err := r.GetRun(ctx, run.ID)
+		if err != nil || string(got.Status) != status {
+			t.Fatalf("status %q, want %q, %v", got.Status, status, err)
+		}
+		if evs, err := r.Events(ctx, "run.finished", run.ID, 0); err != nil || len(evs) != events {
+			t.Fatalf("events %+v, want %d, %v", evs, events, err)
+		}
+	}
+	if _, err := r.db.Exec(`CREATE TRIGGER no_events BEFORE INSERT ON events BEGIN SELECT RAISE(ABORT, 'disk full'); END`); err != nil {
+		t.Fatal(err)
+	}
+	if err := finish("succeeded"); err == nil {
+		t.Fatal("the run ended although its event was not stored")
+	}
+	check("pending", 0)
+	if _, err := r.db.Exec(`DROP TRIGGER no_events`); err != nil {
+		t.Fatal(err)
+	}
+	for _, status := range []string{"succeeded", "failed"} {
+		if err := finish(status); err != nil {
+			t.Fatal(err)
+		}
+		check("succeeded", 1)
+	}
+}
+
 func TestChildRun(t *testing.T) {
 	ctx := context.Background()
 	r := newRepo(t)
