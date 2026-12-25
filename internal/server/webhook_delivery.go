@@ -183,6 +183,8 @@ type webhookEvent struct {
 
 var webhookDetailTypes = []string{"flag.", "state.", "env.", "project.", "segment.", "cr.", "release_template.", "release.", "experiment."}
 
+var webhookOutcomeTypes = []string{"action.run", "run.finished"}
+
 func noEmail(s string) string {
 	if strings.Contains(s, "@") {
 		return ""
@@ -191,7 +193,21 @@ func noEmail(s string) string {
 }
 
 func (e webhookEvent) hasDetails() bool {
-	return slices.ContainsFunc(webhookDetailTypes, func(prefix string) bool { return strings.HasPrefix(e.Type, prefix) })
+	return slices.Contains(webhookOutcomeTypes, e.Type) ||
+		slices.ContainsFunc(webhookDetailTypes, func(prefix string) bool { return strings.HasPrefix(e.Type, prefix) })
+}
+
+func (e webhookEvent) outcome() string {
+	if !slices.Contains(webhookOutcomeTypes, e.Type) {
+		return ""
+	}
+	var data struct {
+		Status string `json:"status"`
+	}
+	if err := json.Unmarshal(e.Data, &data); err != nil {
+		return ""
+	}
+	return data.Status
 }
 
 func placeholders(values []string, args []any) (string, []any) {
@@ -390,6 +406,9 @@ func slackLine(e webhookEvent) string {
 	parts := []string{e.At.Format("2006-01-02 15:04:05"), e.Type}
 	if e.Target != "" {
 		parts = append(parts, e.Target)
+	}
+	if outcome := e.outcome(); outcome != "" {
+		parts = append(parts, outcome)
 	}
 	if e.Actor.Name != "" {
 		parts = append(parts, "by "+e.Actor.Name)

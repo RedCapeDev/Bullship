@@ -707,10 +707,34 @@ func TestWebhookIdleDoesNotWrite(t *testing.T) {
 	}
 }
 
+func TestWebhookSaysThatARunFailed(t *testing.T) {
+	a, srv := newTestApp(t)
+	tok := mkEndpoint(t, srv, "alertmanager")
+	sa := seedKillSwitch(t, a, srv, "admin")
+	put(t, srv, "/api/action-sets/s", actionSetBody(sa, 0))
+	rec, slack := newReceiver(t), newReceiver(t)
+	createHook(t, srv, "h", `{"url":"`+rec.URL+`","events":["action.run"]}`)
+	createHook(t, srv, "slack", `{"url":"`+slack.URL+`","format":"slack","events":["action.run"]}`)
+	for i, want := range []string{"ok", "failed"} {
+		doAs(t, srv, tok, "POST", "/api/signals/alertmanager", alertJSON(t))
+		waitFor(t, "run "+want, func() bool { return len(rec.requests()) == i+1 && len(slack.requests()) == i+1 })
+		var data struct {
+			Status string `json:"status"`
+		}
+		mustNil(t, json.Unmarshal(rec.events(t)[i].Data, &data))
+		if text := string(slack.requests()[i].body); data.Status != want || !strings.Contains(text, "action.run s "+want) {
+			t.Errorf("want %s, got data %q and Slack %s", want, data.Status, text)
+		}
+		if code, _ := do(t, srv, "DELETE", "/api/flags/kill-switch", ""); code != 200 && i == 0 {
+			t.Fatalf("delete flag: %d", code)
+		}
+	}
+}
+
 func TestWebhookDetailsOnlyForKnownTypes(t *testing.T) {
 	for eventType, want := range map[string]bool{
 		"flag.updated": true, "state.updated": true, "cr.applied": true, "release.paused": true, "experiment.started": true,
-		"run.started": false, "pipeline.saved": false, "step.approved": false, "signal_endpoint.put": false, "action.run": false,
+		"run.started": false, "pipeline.saved": false, "step.approved": false, "signal_endpoint.put": false, "action.run": true, "run.finished": true, "run.cancelled": false,
 		"user.created": false, "apikey.created": false, "setting.updated": false, "service_account.created": false,
 	} {
 		if got := (webhookEvent{Type: eventType}).hasDetails(); got != want {
