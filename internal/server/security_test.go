@@ -282,6 +282,7 @@ func TestRemovedAccessEndsOpenStreams(t *testing.T) {
 	for _, tc := range []struct{ name, method, body string }{
 		{"disable", "PUT", `{"disabled":true}`},
 		{"demote", "PUT", `{"root_role":"viewer"}`},
+		{"password", "PUT", `{"password":"another horse"}`},
 		{"delete", "DELETE", ""},
 	} {
 		user, err := a.authz.CreateUser(t.Context(), tc.name+"@example.test", tc.name, "correct horse", "admin")
