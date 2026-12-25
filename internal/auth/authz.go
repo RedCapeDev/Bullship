@@ -810,10 +810,10 @@ func (z *Authz) ChangePassword(ctx context.Context, userID int64, current, next,
 	if len(u.passwordHash) == 0 {
 		return "", fmt.Errorf("%w: this account has no password", storeErrInvalid)
 	}
-	network := loginNetwork(ip)
-	u, err := z.checkPassword(ctx, u.Email, current, network)
+	email, network := u.Email, loginNetwork(ip)
+	u, err := z.checkPassword(ctx, email, current, network)
 	if errors.Is(err, errWrongPassword) {
-		z.recordLogin(ctx, u.Email, &userID, "password", false, "wrong current password", ip, userAgent)
+		z.recordLogin(ctx, email, &userID, "password", false, "wrong current password", ip, userAgent)
 		return "", fmt.Errorf("%w: the current password is wrong", ErrForbidden)
 	}
 	if err != nil {
@@ -830,7 +830,7 @@ func (z *Authz) ChangePassword(ctx context.Context, userID int64, current, next,
 	if err := z.replacePassword(ctx, u, hash, s); err != nil {
 		return "", err
 	}
-	z.throttle.clear(loginKey(u.Email, network))
+	z.throttle.clear(loginKey(email, network))
 	return token, nil
 }
 
