@@ -138,6 +138,7 @@ Every response except `/livez`, `/readyz` and the metrics listener has these hea
 | `POST /api/auth/login` | None | [Access control](../guides/access-control.md) |
 | `POST /api/auth/logout` | None | [Access control](../guides/access-control.md) |
 | `GET /api/auth/me` | Any credential | [Access control](../guides/access-control.md) |
+| `GET /api/auth/methods` | None | [Access control](../guides/access-control.md) |
 | `GET /api/auth/oidc/start` | None | [Access control](../guides/access-control.md) |
 | `GET /api/auth/oidc/callback` | None | [Access control](../guides/access-control.md) |
 

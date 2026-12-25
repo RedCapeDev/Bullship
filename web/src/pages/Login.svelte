@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { clearToken, listKeys, login, setToken } from '../api'
+  import { onMount } from 'svelte'
+  import { authMethods, clearToken, listKeys, login, setToken } from '../api'
   import Spinner from '../Spinner.svelte'
   import LogIn from '@lucide/svelte/icons/log-in'
 
@@ -10,6 +11,11 @@
   let mode = $state<'password' | 'token'>('password')
   let error = $state('')
   let busy = $state(false)
+  let oidc = $state(false)
+
+  onMount(() => {
+    authMethods().then((methods) => (oidc = methods.oidc), () => {})
+  })
 
   async function submit(ev: SubmitEvent) {
     ev.preventDefault()
@@ -69,6 +75,9 @@
       <span class="error" role="alert">{error}</span>
       <button class="primary" type="submit" disabled={busy} aria-busy={busy}>{#if busy}<Spinner />{/if}<LogIn size={16} />Sign in</button>
     </div>
+    {#if oidc}
+      <a class="secondary sso" href="/api/auth/oidc/start">Sign in with single sign-on</a>
+    {/if}
   </form>
 </div>
 
@@ -108,7 +117,11 @@
     flex-direction: column-reverse;
     align-items: stretch;
   }
-  .panel-foot .primary {
+  .panel-foot .primary,
+  .sso {
     height: 46px;
+  }
+  .sso {
+    text-decoration: none;
   }
 </style>

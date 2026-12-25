@@ -236,6 +236,9 @@ func (a *App) identityRoutes(mux *http.ServeMux) {
 		reply(w, a.authz.LoginEvents(limit), nil)
 	})))
 
+	mux.Handle("GET /api/auth/methods", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		reply(w, map[string]bool{"oidc": a.cfg.OIDIssuer != ""}, nil)
+	}))
 	mux.Handle("GET /api/auth/oidc/start", http.HandlerFunc(a.oidcStart))
 	mux.Handle("GET /api/auth/oidc/callback", http.HandlerFunc(a.oidcCallback))
 }

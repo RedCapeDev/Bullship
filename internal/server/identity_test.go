@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/redcapedev/bullship/internal/config"
 )
 
 func TestPasswordLoginSessionLogout(t *testing.T) {
@@ -84,5 +86,14 @@ func TestLoginAnswersTooManyRequests(t *testing.T) {
 	}
 	if code, _ := do(t, srv, "GET", "/api/flags", ""); code != http.StatusOK {
 		t.Fatalf("admin token: %d", code)
+	}
+}
+
+func TestAuthMethods(t *testing.T) {
+	for issuer, want := range map[string]string{"": `{"oidc":false}`, "https://login.example.test": `{"oidc":true}`} {
+		_, srv := newTestApp(t, func(c *config.Config) { c.OIDIssuer = issuer })
+		if code, body := doAs(t, srv, "", "GET", "/api/auth/methods", ""); code != http.StatusOK || strings.TrimSpace(body) != want {
+			t.Errorf("issuer %q: %d %s, want %s", issuer, code, body, want)
+		}
 	}
 }
