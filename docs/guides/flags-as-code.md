@@ -60,7 +60,7 @@ bullship apply --url "$BULLSHIP_URL" --file shop.json
 
 - Conditions, rules and values are the same as in [flag evaluation](../reference/evaluation.md).
 - `enabled` and `default` are required in each environment. Without `rules` the flag has no rules.
-- An unknown field, a key that appears twice and a new or changed rule with an unknown operator are errors. Nothing is written then. A file from a newer `bullship export` can hold a field that an older command does not know.
+- An unknown field, a key that appears twice and a new or changed [condition that can never match](../reference/evaluation.md#validation-on-save) are errors. Nothing is written then. A file from a newer `bullship export` can hold a field that an older command does not know.
 - The file replaces descriptions and names too. A description that you leave out becomes empty.
 - `owner`, `purpose` and `remove_by` are optional. One that you leave out stays as it is on the server, and `""` clears it. The values are the same as in the [API](flags.md#create-or-update-a-flag).
 - A rule can name a global segment, but the file cannot define one. The server must already have it.

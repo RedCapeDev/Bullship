@@ -114,6 +114,19 @@ func validateTemplate(t ReleaseTemplate) error {
 	return nil
 }
 
+func checkNewMilestones(next, stored []ReleaseMilestone) error {
+	var rules []eval.Rule
+	for _, m := range stored {
+		rules = append(rules, m.Rules...)
+	}
+	for _, m := range next {
+		if err := eval.CheckNewRules(m.Rules, rules); err != nil {
+			return fmt.Errorf("%w: milestone %s: %v", store.ErrInvalid, m.Name, err)
+		}
+	}
+	return nil
+}
+
 func scanTemplate(row interface{ Scan(...any) error }) (ReleaseTemplate, error) {
 	var t ReleaseTemplate
 	var milestones string
@@ -176,6 +189,13 @@ func (a *App) putTemplate(ctx context.Context, t ReleaseTemplate) error {
 		return err
 	}
 	return a.withTx(ctx, func(tx *sql.Tx) error {
+		stored, err := loadTemplate(ctx, tx, t.Key)
+		if err != nil && !errors.Is(err, store.ErrNotFound) {
+			return err
+		}
+		if err := checkNewMilestones(t.Milestones, stored.Milestones); err != nil {
+			return err
+		}
 		before, err := templateState(ctx, tx, t.Key)
 		if err != nil {
 			return err

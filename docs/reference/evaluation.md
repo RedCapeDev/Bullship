@@ -78,12 +78,18 @@ The version operators follow Semantic Versioning 2.0.0 precedence. `1.10.0` is n
 
 ### Validation on save
 
-| Where | Unknown `op` | Invalid version or pattern in `value` |
-|---|---|---|
-| Segment conditions, [signal filters](../guides/signals.md) and safeguard filters | refused with 400 | refused with 400 |
-| Conditions of a flag rule or a release milestone | accepted, never matches | refused with 400 |
+The API refuses a new or changed condition with 400 when its `attr`, `op` or `value` does not meet these requirements. This applies to flag rules, change requests, release milestones, segments, [signal filters](../guides/signals.md) and safeguard filters.
 
-The API does not check the `attr` of a condition in a flag rule.
+| Part | Requirement |
+|---|---|
+| `attr` | not empty |
+| `op` | one of the operators above |
+| `value` of `in` | a list, which can be empty |
+| `value` of `contains` | a string |
+| `value` of `gt` and `lt` | a number |
+| `value` of a version operator or `regex` | a valid version or pattern |
+
+Releases up to 0.3.0 accepted conditions that can never match in flag rules. Such a condition can stay when you save the flag again in the same environment, so you can still turn the flag off. The same is true for a segment, a release template and an action set. You have to correct the condition when you [restore an earlier version or copy the state](../guides/flags.md#restore-or-copy-a-flag-state) of another environment.
 
 ### Older Go SDKs
 

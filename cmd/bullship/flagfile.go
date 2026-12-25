@@ -158,18 +158,6 @@ func parseFlagFile(raw []byte) (flagFile, error) {
 	return f, nil
 }
 
-func checkConditions(conditions []eval.Condition) error {
-	for _, c := range conditions {
-		if c.Attr == "" {
-			return errors.New("a condition has no attr")
-		}
-		if err := c.Validate(); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
 func (s fileState) check() error {
 	if s.Enabled == nil {
 		return errors.New("enabled is missing")
@@ -180,9 +168,12 @@ func (s fileState) check() error {
 	return nil
 }
 
-func checkRules(rules []eval.Rule) error {
+func checkRules(rules, stored []eval.Rule) error {
+	if err := eval.CheckNewRules(rules, stored); err != nil {
+		return err
+	}
 	for i, rule := range rules {
-		if err := cmp.Or(checkConditions(rule.Conditions), rule.Validate()); err != nil {
+		if err := rule.Validate(); err != nil {
 			return fmt.Errorf("rule %d: %w", i+1, err)
 		}
 	}

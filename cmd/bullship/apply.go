@@ -126,7 +126,7 @@ func (p *flagPlan) addSegment(key string, wanted fileSegment, s *serverState) er
 	if before == after {
 		return nil
 	}
-	if err := checkConditions(wanted.Conditions); err != nil {
+	if err := eval.CheckNewConditions(wanted.Conditions, current.Conditions); err != nil {
 		return fmt.Errorf("segment %s: %w", key, err)
 	}
 	if exists && !reflect.DeepEqual(current.Conditions, wanted.Conditions) {
@@ -172,7 +172,7 @@ func (p *flagPlan) addFlag(key string, f flagFile, s *serverState) error {
 		if change.before == change.after {
 			continue
 		}
-		if err := cmp.Or(checkRules(state.Rules), checkSegments(state.Rules, f, s)); err != nil {
+		if err := cmp.Or(checkRules(state.Rules, st.Rules), checkSegments(state.Rules, f, s)); err != nil {
 			return fmt.Errorf("flag %s in %s: %w", key, env, err)
 		}
 		if change.body, err = json.Marshal(change.state); err != nil {
