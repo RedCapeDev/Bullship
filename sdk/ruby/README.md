@@ -20,3 +20,8 @@ flags.close
 
 `get_value(key, fallback)` returns a typed JSON value. The last snapshot remains
 available during reconnects; 401/403 permanently fails `ready`.
+
+With `experiments: true` and a server key, the client reports which variant of a
+running experiment each user saw, and `track(metric, value = 1)` records a value
+for that user. Events are sent every 10 seconds, when 500 wait, and on `close`,
+which takes 5 seconds at most.

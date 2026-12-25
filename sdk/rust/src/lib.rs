@@ -1,5 +1,8 @@
 #![doc = include_str!("../README.md")]
 
+mod experiments;
+
+use experiments::{parse_assignments, Assignments, Reporter, Shared};
 use futures_util::StreamExt;
 use reqwest::{redirect::Policy, Client, Request, Response, StatusCode};
 use serde_json::{Map, Value};
@@ -16,6 +19,7 @@ const MAX_EVENT_BYTES: usize = 16 << 20;
 pub struct Options {
     reconnect_max: Duration,
     idle_timeout: Duration,
+    experiments: bool,
 }
 
 impl Default for Options {
@@ -23,6 +27,7 @@ impl Default for Options {
         Self {
             reconnect_max: Duration::from_secs(30),
             idle_timeout: Duration::from_secs(50),
+            experiments: false,
         }
     }
 }
@@ -37,6 +42,11 @@ impl Options {
         self.idle_timeout = limit.max(Duration::from_millis(100));
         self
     }
+
+    pub fn experiments(mut self, enabled: bool) -> Self {
+        self.experiments = enabled;
+        self
+    }
 }
 
 pub struct BullshipClient {
@@ -44,6 +54,7 @@ pub struct BullshipClient {
     ready: watch::Receiver<Option<Result<(), String>>>,
     stop: watch::Sender<bool>,
     task: JoinHandle<()>,
+    reporter: Option<Reporter>,
 }
 
 impl BullshipClient {
@@ -85,17 +96,16 @@ impl BullshipClient {
             )
             .into());
         }
+        let user_agent = concat!("bullship-rust/", env!("CARGO_PKG_VERSION"));
+        let instance = format!("{:016x}", rand::random::<u64>());
         let client = Client::builder()
             .redirect(Policy::none())
             .connect_timeout(Duration::from_secs(10))
             .read_timeout(options.idle_timeout)
-            .user_agent(concat!("bullship-rust/", env!("CARGO_PKG_VERSION")))
+            .user_agent(user_agent)
             .build()?;
-        let url = format!(
-            "{}/api/environments/{}/stream",
-            base.as_str().trim_end_matches('/'),
-            encode_path(env)
-        );
+        let base = base.as_str().trim_end_matches('/');
+        let url = format!("{base}/api/environments/{}/stream", encode_path(env));
         let context_json = serde_json::to_vec(&context)?;
         if context_json.len() > 8 << 10 {
             return Err(io::Error::new(
@@ -104,16 +114,20 @@ impl BullshipClient {
             )
             .into());
         }
-        let request = client
+        let mut request = client
             .get(url)
             .bearer_auth(key)
             .header("Accept", "text/event-stream")
             .header("Bullship-Context", encode_base64(&context_json))
-            .header(
-                "X-Bullship-Instance",
-                format!("{:016x}", rand::random::<u64>()),
-            )
-            .build()?;
+            .header("X-Bullship-Instance", &instance);
+        if options.experiments {
+            request = request.header("Bullship-Experiments", "1");
+        }
+        let request = request.build()?;
+        let reporter = options
+            .experiments
+            .then(|| Reporter::new(base, key, user_agent, &instance))
+            .transpose()?;
         let values = Arc::new(RwLock::new(Map::new()));
         let (ready_tx, ready) = watch::channel(None);
         let (stop, stop_rx) = watch::channel(false);
@@ -123,6 +137,7 @@ impl BullshipClient {
             reconnect_max: options.reconnect_max,
             values: values.clone(),
             ready: ready_tx,
+            experiments: reporter.as_ref().map(|reporter| reporter.shared.clone()),
         };
         let task = tokio::spawn(run(stream, stop_rx));
         Ok(Self {
@@ -130,6 +145,7 @@ impl BullshipClient {
             ready,
             stop,
             task,
+            reporter,
         })
     }
 
@@ -157,12 +173,28 @@ impl BullshipClient {
     }
 
     pub async fn get_value(&self, key: &str) -> Option<Value> {
-        self.values.read().await.get(key).cloned()
+        let values = self.values.read().await;
+        if let Some(reporter) = &self.reporter {
+            reporter.shared.expose(key);
+        }
+        values.get(key).cloned()
+    }
+
+    pub async fn track(&self, metric: &str, value: f64) {
+        if let Some(reporter) = &self.reporter {
+            reporter.shared.track(metric, value);
+        }
     }
 
     pub async fn close(self) {
+        if let Some(reporter) = &self.reporter {
+            reporter.stop();
+        }
         let _ = self.stop.send(true);
         let _ = self.task.await;
+        if let Some(reporter) = self.reporter {
+            reporter.join().await;
+        }
     }
 }
 
@@ -172,6 +204,7 @@ struct Stream {
     reconnect_max: Duration,
     values: Arc<RwLock<Map<String, Value>>>,
     ready: watch::Sender<Option<Result<(), String>>>,
+    experiments: Option<Arc<Shared>>,
 }
 
 enum Failure {
@@ -236,12 +269,20 @@ impl Stream {
             ));
         }
         let mut body = response.bytes_stream();
-        let mut events = Events::default();
+        let mut events = Events {
+            experiments: self.experiments.is_some(),
+            ..Events::default()
+        };
         while let Some(chunk) = body.next().await {
             let mut snapshots = Vec::new();
             let result = events.feed(&chunk.map_err(|error| error.to_string())?, &mut snapshots);
-            for snapshot in snapshots {
-                *self.values.write().await = snapshot;
+            for (snapshot, assignments) in snapshots {
+                let mut values = self.values.write().await;
+                *values = snapshot;
+                if let Some(experiments) = &self.experiments {
+                    experiments.assign(assignments);
+                }
+                drop(values);
                 *attempt = 0;
                 let _ = self.ready.send(Some(Ok(())));
             }
@@ -262,20 +303,20 @@ impl Stream {
     }
 }
 
+type Snapshot = (Map<String, Value>, Assignments);
+
 #[derive(Default)]
 struct Events {
     buffer: Vec<u8>,
     event: String,
     data: String,
     size: usize,
+    experiments: bool,
+    staged: Assignments,
 }
 
 impl Events {
-    fn feed(
-        &mut self,
-        chunk: &[u8],
-        snapshots: &mut Vec<Map<String, Value>>,
-    ) -> Result<(), String> {
+    fn feed(&mut self, chunk: &[u8], snapshots: &mut Vec<Snapshot>) -> Result<(), String> {
         let mut rest = chunk;
         while let Some(end) = rest.iter().position(|byte| *byte == b'\n') {
             self.buffer.extend_from_slice(&rest[..end]);
@@ -291,12 +332,16 @@ impl Events {
         self.check_size()
     }
 
-    fn line(&mut self, line: &str, snapshots: &mut Vec<Map<String, Value>>) -> Result<(), String> {
+    fn line(&mut self, line: &str, snapshots: &mut Vec<Snapshot>) -> Result<(), String> {
         if line.is_empty() {
-            let event = std::mem::take(self);
-            if event.event == "flags" && !event.data.is_empty() {
-                snapshots
-                    .push(serde_json::from_str(&event.data).map_err(|error| error.to_string())?);
+            let event = std::mem::take(&mut self.event);
+            let data = std::mem::take(&mut self.data);
+            self.size = 0;
+            if event == "flags" && !data.is_empty() {
+                let values = serde_json::from_str(&data).map_err(|error| error.to_string())?;
+                snapshots.push((values, std::mem::take(&mut self.staged)));
+            } else if event == "experiments" && self.experiments && !data.is_empty() {
+                self.staged = parse_assignments(&data)?;
             }
         } else if let Some(value) = line.strip_prefix("event:") {
             self.event = value.trim().to_owned();

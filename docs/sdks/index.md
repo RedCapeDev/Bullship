@@ -47,7 +47,7 @@ A process that starts while the server is down has no flags. The Go SDK can keep
 
 Every SDK waits a random time before it reconnects, so that clients do not all return at the same moment after a restart. The first wait is below 1 s, and the limit doubles after each failed attempt, up to the longest wait. The wait starts again below 1 s only after flags arrive, so a server that answers with errors is asked less and less often. A `Retry-After` header with a number of seconds adds that time to the wait, up to the longest wait.
 
-Every SDK runs the same contract tests in `sdk/contract`. They cover the request, the values, the stream format, reconnects and `close`.
+Every SDK runs the same contract tests in `sdk/contract`. They cover the request, the values, the stream format, reconnects, experiment events and `close`.
 
 ## Gate readiness on the first config
 

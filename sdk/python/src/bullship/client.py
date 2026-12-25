@@ -13,6 +13,8 @@ from urllib.error import HTTPError
 from urllib.parse import quote, urlsplit
 from urllib.request import HTTPHandler, HTTPRedirectHandler, HTTPSHandler, Request, build_opener
 
+from .experiments import ExperimentReporter
+
 _VERSION = "0.2.0"
 _MAX_EVENT_BYTES = 16 << 20
 _CLOSE_SECONDS = 2
@@ -81,6 +83,7 @@ class Client:
         context: dict[str, Any] | None = None,
         reconnect_max: float = 30.0,
         idle_timeout: float = 50.0,
+        experiments: bool = False,
         on_error: Callable[[Exception], None] | None = None,
     ):
         parsed_url = urlsplit(url)
@@ -115,9 +118,22 @@ class Client:
         self._ready = threading.Event()
         self._closed = threading.Event()
         self._error: Exception | None = None
-        self._instance = secrets.token_hex(8)
+        self._identity = {
+            "User-Agent": f"bullship-python/{_VERSION}",
+            "X-Bullship-Instance": secrets.token_hex(8),
+        }
         self._socket = _Socket()
         self._opener = build_opener(_NoRedirect, *_handlers(self._socket))
+        self._reporter = (
+            ExperimentReporter(
+                build_opener(_NoRedirect),
+                self._url,
+                {**self._identity, "Authorization": f"Bearer {key}"},
+                self._report,
+            )
+            if experiments
+            else None
+        )
         self._thread = threading.Thread(target=self._run, name="bullship-sdk", daemon=True)
         self._thread.start()
 
@@ -132,13 +148,23 @@ class Client:
 
     def get_value(self, key: str, default: Any = None) -> Any:
         with self._lock:
+            if self._reporter is not None:
+                self._reporter.expose(key)
             return self._values.get(key, default)
 
+    def track(self, metric: str, value: float = 1.0) -> None:
+        if self._reporter is not None:
+            self._reporter.track(metric, value)
+
     def close(self) -> None:
+        if self._reporter is not None:
+            self._reporter.stop()
         self._closed.set()
         self._socket.close()
         if threading.current_thread() is not self._thread:
             self._thread.join(timeout=_CLOSE_SECONDS)
+        if self._reporter is not None:
+            self._reporter.join()
 
     def _run(self) -> None:
         attempt = 0
@@ -152,14 +178,15 @@ class Client:
                         "Accept": "text/event-stream",
                         "Authorization": f"Bearer {self._key}",
                         "Bullship-Context": self._context_header,
-                        "User-Agent": f"bullship-python/{_VERSION}",
-                        "X-Bullship-Instance": self._instance,
+                        **self._identity,
+                        **({"Bullship-Experiments": "1"} if self._reporter else {}),
                     },
                 )
                 with self._opener.open(req, timeout=self._idle_timeout) as response:
                     event = ""
                     data: list[str] = []
                     size = 0
+                    assignments: dict[str, Any] = {}
                     while not self._closed.is_set():
                         line = response.readline(_MAX_EVENT_BYTES - size + 1)
                         size += len(line)
@@ -175,8 +202,13 @@ class Client:
                                     raise ValueError("bullship: flags event must be a JSON object")
                                 with self._lock:
                                     self._values = values
+                                    if self._reporter is not None:
+                                        self._reporter.assign(assignments)
+                                assignments = {}
                                 self._ready.set()
                                 attempt = 0
+                            elif event == "experiments" and data:
+                                assignments = json.loads("\n".join(data))
                             event, data, size = "", [], 0
                         elif line.startswith(":"):
                             continue

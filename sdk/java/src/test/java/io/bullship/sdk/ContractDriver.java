@@ -9,6 +9,10 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.Collections;
 import java.util.Map;
+import java.util.concurrent.Callable;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 
 public final class ContractDriver {
     private static final ObjectMapper JSON = new ObjectMapper();
@@ -34,6 +38,7 @@ public final class ContractDriver {
                         .context(JSON.convertValue(c.get("context"), Map.class))
                         .reconnectMax(Duration.ofMillis(c.get("reconnectMs").asLong()))
                         .idleTimeout(Duration.ofMillis(c.get("idleMs").asLong()))
+                        .experiments(c.get("experiments").asBoolean())
                         .build();
                 return null;
             case "ready":
@@ -43,11 +48,37 @@ public final class ContractDriver {
                 return client.isEnabled(c.get("flag").asText());
             case "value":
                 return client.getValue(c.get("flag").asText(), JSON.convertValue(c.get("fallback"), Object.class));
+            case "readMany":
+                readMany(c.get("flag").asText(), c.get("count").asInt());
+                return null;
+            case "track":
+                track(c.get("metric").asText(), c.get("value"), c.get("count").asInt());
+                return null;
             case "close":
                 client.close();
                 return null;
             default:
                 throw new IllegalArgumentException(c.toString());
+        }
+    }
+
+    private static void readMany(String flag, int count) throws Exception {
+        ExecutorService readers = Executors.newFixedThreadPool(8);
+        try {
+            Callable<Object> read = () -> {
+                for (int i = 0; i < count / 8; i++) client.getValue(flag, null);
+                return null;
+            };
+            for (Future<Object> done : readers.invokeAll(Collections.nCopies(8, read))) done.get();
+        } finally {
+            readers.shutdown();
+        }
+    }
+
+    private static void track(String metric, JsonNode value, int count) {
+        for (int i = 0; i < count; i++) {
+            if (value.isNull()) client.track(metric);
+            else client.track(metric, Double.parseDouble(value.asText()));
         }
     }
 }
