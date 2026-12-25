@@ -30,7 +30,7 @@ The repository's release workflow publishes the server image and the Helm chart.
 
 A Bullship server runs as one pod. An upgrade or a node drain stops it for a few seconds. Every SDK keeps the last flags it received and uses them while the server is down, and reconnects by itself. An outage means that nobody can change flags.
 
-A process that starts while the server is down has no flags. The Go SDK can keep the last config in a file ([`CacheFile`](go.md#keep-the-config-across-restarts)) and the TypeScript SDK can keep the last values in your storage ([`storage`](typescript.md#keep-values-across-restarts)). Both then start from the stored copy. The other SDKs keep flags in memory only.
+A process that starts while the server is down has no flags. The Go SDK can keep the last config in a file ([`CacheFile`](go.md#keep-the-config-across-restarts)) and the TypeScript SDK can keep the last values in your storage ([`storage`](typescript.md#keep-values-across-restarts)). The Python SDK can [store values in a file](remote-clients.md#python-sdk) with `cache_file`. The other SDKs keep flags in memory only.
 
 ## Differences between the SDKs
 

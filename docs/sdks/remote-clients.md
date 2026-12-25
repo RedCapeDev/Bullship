@@ -79,12 +79,17 @@ All constructor arguments are keyword arguments.
 | `key` | `str` | required | API key |
 | `env` | `str` | required | environment key |
 | `context` | `dict` or None | `{}` | context |
+| `cache_file` | `str` | None | path for the last flag values, for example `/var/lib/myapp/flags.cache` |
 | `reconnect_max` | `float`, seconds | 30.0 | longest reconnect wait; at least 0.01 |
 | `idle_timeout` | `float`, seconds | 50.0 | socket timeout for a silent stream; at least 0.1 |
 | `experiments` | `bool` | False | reports [experiment events](#experiments-in-the-remote-evaluation-sdks) |
 | `on_error` | callable taking the exception, or None | None | called from a thread of the client for retryable errors. An exception from it is logged with the logger `bullship` |
 
 The constructor raises `ValueError` for invalid arguments.
+
+Set `cache_file` to start during an outage. Use a private, writable directory and one file per client. The file contains plain flag values and an authentication tag. The URL, environment, key and context must match. The client stores no experiment assignments.
+
+After the first failed connection or 3 seconds without values, a matching file makes the client ready. A live snapshot replaces the stored values. A 401 or 403 prevents fallback and clears values loaded from disk. The client writes at most once per second and flushes pending values on close. File errors go to `on_error`. Remove the file when stale values are no longer safe.
 
 | Method | Behaviour |
 |---|---|
