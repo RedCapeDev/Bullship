@@ -1,5 +1,5 @@
 import { contextKey, timing, ValueCache, type Storage, type Stored } from './cache.js'
-import { ExperimentReporter, type Assignments } from './experiments.js'
+import { ExperimentReporter, randomId, type Assignments } from './experiments.js'
 
 export type { Storage } from './cache.js'
 
@@ -55,9 +55,9 @@ const MAX_EVENT_CHARS = 16 << 20
  * The last values stay in use while the server cannot be reached.
  */
 export class BullshipClient {
-  readonly #instance = typeof process !== 'undefined' && process.release?.name === 'node'
-    ? Array.from(crypto.getRandomValues(new Uint8Array(8)), (b) => b.toString(16).padStart(2, '0')).join('')
-    : undefined
+  readonly #identity: Record<string, string> = typeof process !== 'undefined' && process.release?.name === 'node'
+    ? { 'User-Agent': 'bullship-js/0.3.0', 'X-Bullship-Instance': randomId(8) }
+    : {}
   readonly #url: string
   readonly #key: string
   readonly #env: string
@@ -94,7 +94,7 @@ export class BullshipClient {
     // 0, a negative number or NaN (a bad env variable) would retry in a tight loop.
     this.#reconnectMs = o.reconnectMs! > 0 ? o.reconnectMs! : 30_000
     this.#idleMs = o.idleMs! > 0 ? o.idleMs! : 50_000
-    if (o.experiments) this.#reporter = new ExperimentReporter(this.#url, this.#key, o.onError)
+    if (o.experiments) this.#reporter = new ExperimentReporter(this.#url, this.#key, this.#identity, o.onError)
     const { promise, resolve, reject } = Promise.withResolvers<void>()
     this.#ready = promise
     this.#resolveReady = resolve
@@ -273,7 +273,7 @@ export class BullshipClient {
           Accept: 'text/event-stream',
           Authorization: `Bearer ${this.#key}`,
           'Bullship-Context': btoa(ctx),
-          ...(this.#instance && { 'User-Agent': 'bullship-js/0.3.0', 'X-Bullship-Instance': this.#instance }),
+          ...this.#identity,
           ...(this.#reporter && { 'Bullship-Experiments': '1' }),
         },
       })

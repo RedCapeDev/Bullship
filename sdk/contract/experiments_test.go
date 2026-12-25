@@ -211,7 +211,7 @@ func testExperimentEvents(t *testing.T, s sdk) {
 	if p.path != "/api/experiment-events" || p.header.Get("Authorization") != "Bearer bs_test_key" || !strings.HasPrefix(p.header.Get("Content-Type"), "application/json") {
 		t.Errorf("request to %s with %v", p.path, p.header)
 	}
-	if !s.hidesIdentity && (!strings.HasPrefix(p.header.Get("User-Agent"), "bullship-"+s.name+"/") || p.header.Get("X-Bullship-Instance") != c.header.Get("X-Bullship-Instance")) {
+	if !strings.HasPrefix(p.header.Get("User-Agent"), "bullship-"+s.name+"/") || p.header.Get("X-Bullship-Instance") != c.header.Get("X-Bullship-Instance") {
 		t.Errorf("identity headers = %v", p.header)
 	}
 	if !regexp.MustCompile(`^[0-9a-f]{32}$`).MatchString(p.ID) {
