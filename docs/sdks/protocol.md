@@ -42,13 +42,13 @@ A URL ends up in proxy logs. Use the header where the client can set one.
 
 ## Identity headers of an SDK
 
-Identity headers feed the connected clients list in [insights](../guides/insights.md). The server records them for requests made with a server key or a client key. All are optional.
+Identity headers feed the connected clients list in [insights](../guides/insights.md). The server records them for requests made with a server key or a client key. All are optional. The SDKs send `User-Agent` and `X-Bullship-Instance`, except the TypeScript SDK, because a browser cannot send them without a CORS preflight. Only the Go SDK has an option for `X-Bullship-App`.
 
 | Header | Meaning | Stored length |
 |---|---|---|
 | `User-Agent` | SDK name and version, for example `bullship-go/0.2.0` | first 64 bytes |
 | `X-Bullship-App` | name of your application | first 64 bytes |
-| `X-Bullship-Instance` | random ID of one running process; the Go SDK sends 16 hex characters | first 64 bytes |
+| `X-Bullship-Instance` | random ID of one client; the SDKs send 16 hex characters | first 64 bytes |
 
 ## Context and its encoding
 

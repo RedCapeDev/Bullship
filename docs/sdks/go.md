@@ -111,7 +111,7 @@ The SDK converts the context through JSON before it evaluates, so integers compa
 - The SDK replaces a stream that sends nothing for 50 s. This limit is fixed.
 - A config larger than 16 MiB is refused.
 - The Go SDK has no permanent failure. It retries 401 and 403 too, reports each to `OnError`, and `Ready()` stays open until a config arrives.
-- The SDK ignores `Retry-After`.
+- On a failed stream response with `Retry-After`, the SDK adds that many seconds to the wait, capped at `PollInterval`.
 
 ## Keep the config across restarts
 

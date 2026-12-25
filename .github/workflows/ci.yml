@@ -89,6 +89,17 @@ jobs:
         run: php sdk/php/tests/client_test.php
       - name: Ruby SDK
         run: ruby sdk/ruby/test/client_test.rb
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          cache: npm
+          cache-dependency-path: sdk/js/package-lock.json
+      - run: npm ci --prefix sdk/js
+      - name: contract tests of all SDKs
+        run: BULLSHIP_CONTRACT_SDKS=all go test -count=1 ./sdk/contract
 
   chart:
     runs-on: ubuntu-24.04

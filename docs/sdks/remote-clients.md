@@ -14,7 +14,8 @@ The Python, Java, .NET, Rust, PHP and Ruby SDKs read `GET /api/environments/{env
 - A flag that is absent gives your fallback. `isEnabled` and its variants give true only for the JSON boolean `true`.
 - None of these SDKs follows redirects, sends metrics or sends experiment events. None publishes a package from the repository's workflows.
 - A 401 or 403 stops the client for good, also after it was ready. The values stay.
-- One event is limited to about 16 MiB.
+- One event is limited to 16 MiB.
+- `close` can be called more than once.
 
 A comparison with Go and TypeScript is in [SDKs](index.md#differences-between-the-sdks).
 
@@ -60,7 +61,7 @@ The constructor raises `ValueError` for invalid arguments.
 | `ready(timeout: float \| None = None)` | waits for the first values. Raises `TimeoutError` after `timeout` seconds; the client keeps trying. Raises `RuntimeError` after a 401 or 403 |
 | `is_enabled(key) -> bool` | boolean read |
 | `get_value(key, default=None)` | value or `default` |
-| `close()` | stops the worker. It can block until the server sends the next line, up to about 25 s. Safe to call more than once |
+| `close()` | closes the connection and waits up to 2 s for the worker |
 
 The client is thread safe. The worker is a daemon thread. The reconnect wait is random between 0 and min(`reconnect_max`, 2 to the power of the attempt) seconds.
 
@@ -103,14 +104,24 @@ The class is `io.bullship.sdk.BullshipClient`.
 
 The constructor throws `IllegalArgumentException` for invalid arguments.
 
+The builder has the same settings and `idleTimeout`, the longest silence on a stream (default 50 s, at least 100 ms):
+
+```java
+BullshipClient flags = BullshipClient.builder("http://bullship.flags.svc", apiKey, "production")
+        .context(Map.of("userId", "42", "country", "PL"))
+        .reconnectMax(Duration.ofSeconds(10))
+        .idleTimeout(Duration.ofSeconds(50))
+        .build();
+```
+
 | Method | Behaviour |
 |---|---|
 | `void ready(Duration timeout)` | throws `IllegalStateException` on timeout (the client keeps trying), `IOException` after 401 or 403, `InterruptedException` |
 | `boolean isEnabled(String flag)` | boolean read |
 | `<T> T getValue(String flag, T fallback)` | value or `fallback`. Unchecked cast: a wrong `T` fails with `ClassCastException` where you use the value |
-| `void close()` | stops the client, waits up to 2 s for the worker. Safe to call more than once |
+| `void close()` | stops the client, waits up to 2 s for the worker |
 
-The client is thread safe and uses daemon threads. The connect timeout is 10 s. A stream that is silent for 50 s is closed. The client logs retryable errors with `java.util.logging`.
+The client is thread safe and uses daemon threads. The connect timeout is 10 s. The client logs retryable errors with `java.util.logging`.
 
 ## .NET SDK
 
@@ -141,7 +152,7 @@ if (flags.IsEnabled("new-checkout"))
 | `context` | `IReadOnlyDictionary<string, object?>?` | empty | context |
 | `reconnectMax` | `TimeSpan?` | 30 s (also for 0 or less) | longest reconnect wait |
 | `idleTimeout` | `TimeSpan?` | 50 s (also for 0 or less) | longest silence on a stream |
-| `onError` | `Action<Exception>?` | writes to standard error | called for exceptions. A failed status other than 401 or 403 is not reported. An exception from it goes to standard error |
+| `onError` | `Action<Exception>?` | writes to standard error | called for retryable errors. An exception from it goes to standard error |
 
 The constructor throws `ArgumentException` for invalid arguments.
 
@@ -150,7 +161,7 @@ The constructor throws `ArgumentException` for invalid arguments.
 | `Task ReadyAsync(TimeSpan? timeout = null, CancellationToken cancellationToken = default)` | throws `TimeoutException` on timeout (the client keeps trying) and `HttpRequestException` after 401 or 403 |
 | `bool IsEnabled(string key)` | boolean read |
 | `T? GetValue<T>(string key, T? fallback = default)` | deserializes the value with `System.Text.Json`; a type mismatch throws `JsonException` |
-| `ValueTask DisposeAsync()` | stops the client. Call it once; a second call throws `ObjectDisposedException` |
+| `ValueTask DisposeAsync()` | stops the client |
 
 Reads are thread safe.
 
@@ -191,12 +202,25 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 | Item | Behaviour |
 |---|---|
 | `BullshipClient::new(url: &str, key: &str, env: &str, context: Value) -> Result<Self, Box<dyn Error + Send + Sync>>` | all four arguments are required; `context` must be a JSON object. Call it inside a Tokio runtime |
+| `BullshipClient::with_options(url, key, env, context, options: Options) -> Result<...>` | the same with [options](#rust-sdk-options) |
 | `async fn ready(&mut self, wait: Duration) -> Result<(), String>` | error on timeout (the client keeps trying) and after 401 or 403 |
 | `async fn is_enabled(&self, key: &str) -> bool` | boolean read |
 | `async fn get_value(&self, key: &str) -> Option<Value>` | a clone of the value, or `None` |
 | `async fn close(self)` | stops the task and waits for it. Dropping the client also ends the task |
 
-The Rust SDK has no options. Its reconnect wait is random below min(30 s, 1 s times 2 to the power of the attempt). It replaces a stream that is silent for 50 s and uses a 10 s connect timeout. It writes all errors to standard error.
+The Rust SDK uses a 10 s connect timeout and writes all errors to standard error.
+
+### Rust SDK options
+
+```rust
+let options = Options::default().reconnect_max(Duration::from_secs(10));
+let flags = BullshipClient::with_options(url, &key, "production", json!({}), options)?;
+```
+
+| Method of `Options` | Default | Meaning |
+|---|---|---|
+| `reconnect_max(Duration)` | 30 s | longest reconnect wait; at least 10 ms |
+| `idle_timeout(Duration)` | 50 s | longest silence on a stream; at least 100 ms |
 
 ## PHP SDK
 
@@ -231,6 +255,7 @@ $flags->run();
 | `context` | `array` | `[]` | context |
 | `onChange` | callable taking the values array, or null | null | called for the first values and when they change. An exception from it drops the connection |
 | `reconnectMax` | `float`, seconds | 30.0 | longest reconnect wait |
+| `idleTimeout` | `float`, seconds | 50.0 | longest silence on a stream |
 
 The constructor throws `InvalidArgumentException` for invalid arguments.
 
@@ -239,9 +264,9 @@ The constructor throws `InvalidArgumentException` for invalid arguments.
 | `run(): void` | reads the stream and reconnects until `close()`. Throws `RuntimeException` after 401 or 403 |
 | `isEnabled(string $key): bool` | boolean read |
 | `getValue(string $key, mixed $fallback = null): mixed` | value or `$fallback` |
-| `close(): void` | makes `run()` return. Call it from `onChange` or a signal handler. It takes effect when the next line arrives, at most about 25 s later on a healthy stream |
+| `close(): void` | makes `run()` return. Call it from `onChange` or a signal handler. It takes effect within about 1 s |
 
-The PHP client has no `ready` method. The first `onChange` call is the readiness signal. The client ends a stream that is silent for 55 s and uses a 10 s connect timeout. It writes retryable errors with `error_log`.
+The PHP client has no `ready` method. The first `onChange` call is the readiness signal. The client uses a 10 s connect timeout. It writes retryable errors with `error_log`.
 
 ## Ruby SDK
 

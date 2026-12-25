@@ -1,8 +1,7 @@
 #![doc = include_str!("../README.md")]
 
 use futures_util::StreamExt;
-use rand::Rng;
-use reqwest::{redirect::Policy, Client, StatusCode};
+use reqwest::{redirect::Policy, Client, Request, Response, StatusCode};
 use serde_json::{Map, Value};
 use std::{io, sync::Arc, time::Duration};
 use tokio::{
@@ -12,6 +11,33 @@ use tokio::{
 };
 
 const MAX_EVENT_BYTES: usize = 16 << 20;
+
+#[derive(Clone, Debug)]
+pub struct Options {
+    reconnect_max: Duration,
+    idle_timeout: Duration,
+}
+
+impl Default for Options {
+    fn default() -> Self {
+        Self {
+            reconnect_max: Duration::from_secs(30),
+            idle_timeout: Duration::from_secs(50),
+        }
+    }
+}
+
+impl Options {
+    pub fn reconnect_max(mut self, wait: Duration) -> Self {
+        self.reconnect_max = wait.max(Duration::from_millis(10));
+        self
+    }
+
+    pub fn idle_timeout(mut self, limit: Duration) -> Self {
+        self.idle_timeout = limit.max(Duration::from_millis(100));
+        self
+    }
+}
 
 pub struct BullshipClient {
     values: Arc<RwLock<Map<String, Value>>>,
@@ -26,6 +52,16 @@ impl BullshipClient {
         key: &str,
         env: &str,
         context: Value,
+    ) -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
+        Self::with_options(url, key, env, context, Options::default())
+    }
+
+    pub fn with_options(
+        url: &str,
+        key: &str,
+        env: &str,
+        context: Value,
+        options: Options,
     ) -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
         if url.is_empty() || key.is_empty() || env.is_empty() {
             return Err(io::Error::new(
@@ -52,7 +88,8 @@ impl BullshipClient {
         let client = Client::builder()
             .redirect(Policy::none())
             .connect_timeout(Duration::from_secs(10))
-            .read_timeout(Duration::from_secs(50))
+            .read_timeout(options.idle_timeout)
+            .user_agent(concat!("bullship-rust/", env!("CARGO_PKG_VERSION")))
             .build()?;
         let url = format!(
             "{}/api/environments/{}/stream",
@@ -67,20 +104,27 @@ impl BullshipClient {
             )
             .into());
         }
-        let context = encode_base64(&context_json);
-        let key = key.to_owned();
+        let request = client
+            .get(url)
+            .bearer_auth(key)
+            .header("Accept", "text/event-stream")
+            .header("Bullship-Context", encode_base64(&context_json))
+            .header(
+                "X-Bullship-Instance",
+                format!("{:016x}", rand::random::<u64>()),
+            )
+            .build()?;
         let values = Arc::new(RwLock::new(Map::new()));
         let (ready_tx, ready) = watch::channel(None);
         let (stop, stop_rx) = watch::channel(false);
-        let task = tokio::spawn(run(
+        let stream = Stream {
             client,
-            url,
-            key,
-            context,
-            values.clone(),
-            ready_tx,
-            stop_rx,
-        ));
+            request,
+            reconnect_max: options.reconnect_max,
+            values: values.clone(),
+            ready: ready_tx,
+        };
+        let task = tokio::spawn(run(stream, stop_rx));
         Ok(Self {
             values,
             ready,
@@ -122,126 +166,155 @@ impl BullshipClient {
     }
 }
 
-async fn run(
+struct Stream {
     client: Client,
-    url: String,
-    key: String,
-    context: String,
+    request: Request,
+    reconnect_max: Duration,
     values: Arc<RwLock<Map<String, Value>>>,
     ready: watch::Sender<Option<Result<(), String>>>,
-    mut stop: watch::Receiver<bool>,
-) {
-    let mut attempt: u32 = 0;
-    loop {
-        if *stop.borrow() {
-            return;
-        }
-        let result = tokio::select! {
-            _ = stop.changed() => return,
-            response = client
-                .get(&url)
-                .bearer_auth(&key)
-                .header("Accept", "text/event-stream")
-                .header("Bullship-Context", &context)
-                .send() => response,
-        };
-        match result {
-            Ok(response)
-                if matches!(
-                    response.status(),
-                    StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN
-                ) =>
-            {
-                let _ = ready.send(Some(Err(format!(
-                    "bullship: stream returned {}",
-                    response.status()
-                ))));
-                return;
-            }
-            Ok(response) if response.status().is_success() => {
-                let mut stream = response.bytes_stream();
-                let mut buffer = Vec::new();
-                let mut event = String::new();
-                let mut data = String::new();
-                loop {
-                    let mut invalid_event = false;
-                    tokio::select! {
-                        _ = stop.changed() => return,
-                        next = stream.next() => match next {
-                            Some(Ok(chunk)) => {
-                                buffer.extend_from_slice(&chunk);
-                                if buffer.len() > MAX_EVENT_BYTES {
-                                    eprintln!("Bullship stream event exceeded the size limit");
-                                    break;
-                                }
-                                while let Some(end) = find_delimiter(&buffer) {
-                                    let block = buffer.drain(..end.0).collect::<Vec<_>>();
-                                    buffer.drain(..end.1);
-                                    if let Ok(text) = std::str::from_utf8(&block) {
-                                        for line in text.lines() {
-                                            if let Some(value) = line.strip_prefix("event:") {
-                                                event = value.trim().to_owned();
-                                            } else if let Some(value) = line.strip_prefix("data:") {
-                                                if !data.is_empty() { data.push('\n'); }
-                                                data.push_str(value.strip_prefix(' ').unwrap_or(value));
-                                            }
-                                        }
-                                        if event == "flags" && !data.is_empty() {
-                                            match serde_json::from_str::<Value>(&data) {
-                                                Ok(Value::Object(snapshot)) => {
-                                                    *values.write().await = snapshot;
-                                                    let _ = ready.send(Some(Ok(())));
-                                                    attempt = 0;
-                                                }
-                                                _ => {
-                                                    eprintln!("Bullship stream sent an invalid flags event");
-                                                    invalid_event = true;
-                                                }
-                                            }
-                                        }
-                                    }
-                                    event.clear();
-                                    data.clear();
-                                    if invalid_event { break; }
-                                }
-                            }
-                            Some(Err(error)) => {
-                                eprintln!("Bullship stream read failed: {error}");
-                                break;
-                            }
-                            None => break,
-                        }
-                    }
-                    if invalid_event {
-                        break;
-                    }
-                }
-            }
-            Ok(response) => eprintln!("Bullship stream reconnecting: HTTP {}", response.status()),
-            Err(error) => eprintln!("Bullship stream reconnecting: {error}"),
-        }
-        let cap = 1000_u64
-            .saturating_mul(1_u64 << attempt.min(16))
-            .min(30_000);
-        attempt = attempt.saturating_add(1);
-        let jitter = rand::thread_rng().gen_range(0..cap.max(1));
-        tokio::select! {
-            _ = stop.changed() => return,
-            _ = sleep(Duration::from_millis(jitter)) => {}
-        }
+}
+
+enum Failure {
+    Denied(String),
+    Retry(String, Duration),
+}
+
+impl From<String> for Failure {
+    fn from(message: String) -> Self {
+        Failure::Retry(message, Duration::ZERO)
     }
 }
 
-fn find_delimiter(buffer: &[u8]) -> Option<(usize, usize)> {
-    for i in 0..buffer.len().saturating_sub(1) {
-        if buffer[i..].starts_with(b"\n\n") {
-            return Some((i, 2));
-        }
-        if buffer[i..].starts_with(b"\r\n\r\n") {
-            return Some((i, 4));
+async fn run(stream: Stream, mut stop: watch::Receiver<bool>) {
+    tokio::select! {
+        _ = stop.changed() => {}
+        _ = stream.keep_open() => {}
+    }
+}
+
+impl Stream {
+    async fn keep_open(&self) {
+        let mut attempt: u32 = 0;
+        loop {
+            let mut retry_after = Duration::ZERO;
+            match self.consume(&mut attempt).await {
+                Ok(()) => {}
+                Err(Failure::Denied(message)) => {
+                    let _ = self.ready.send(Some(Err(message)));
+                    return;
+                }
+                Err(Failure::Retry(message, wait)) => {
+                    eprintln!("Bullship stream reconnecting: {message}");
+                    retry_after = wait;
+                }
+            }
+            let cap = self
+                .reconnect_max
+                .min(Duration::from_millis(1000 << attempt.min(16)));
+            attempt = attempt.saturating_add(1);
+            sleep(retry_after + cap.mul_f64(rand::random())).await;
         }
     }
-    None
+
+    async fn consume(&self, attempt: &mut u32) -> Result<(), Failure> {
+        let request = self.request.try_clone().expect("a GET request has no body");
+        let response = self
+            .client
+            .execute(request)
+            .await
+            .map_err(|error| error.to_string())?;
+        let status = response.status();
+        if matches!(status, StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN) {
+            return Err(Failure::Denied(format!(
+                "bullship: stream returned {status}"
+            )));
+        }
+        if !status.is_success() {
+            return Err(Failure::Retry(
+                format!("HTTP {status}"),
+                self.retry_after(&response),
+            ));
+        }
+        let mut body = response.bytes_stream();
+        let mut events = Events::default();
+        while let Some(chunk) = body.next().await {
+            let mut snapshots = Vec::new();
+            let result = events.feed(&chunk.map_err(|error| error.to_string())?, &mut snapshots);
+            for snapshot in snapshots {
+                *self.values.write().await = snapshot;
+                *attempt = 0;
+                let _ = self.ready.send(Some(Ok(())));
+            }
+            result?;
+        }
+        Ok(())
+    }
+
+    fn retry_after(&self, response: &Response) -> Duration {
+        response
+            .headers()
+            .get("Retry-After")
+            .and_then(|value| value.to_str().ok())
+            .and_then(|value| value.trim().parse::<u32>().ok())
+            .map_or(Duration::ZERO, |seconds| {
+                Duration::from_secs(seconds.into()).min(self.reconnect_max)
+            })
+    }
+}
+
+#[derive(Default)]
+struct Events {
+    buffer: Vec<u8>,
+    event: String,
+    data: String,
+    size: usize,
+}
+
+impl Events {
+    fn feed(
+        &mut self,
+        chunk: &[u8],
+        snapshots: &mut Vec<Map<String, Value>>,
+    ) -> Result<(), String> {
+        let mut rest = chunk;
+        while let Some(end) = rest.iter().position(|byte| *byte == b'\n') {
+            self.buffer.extend_from_slice(&rest[..end]);
+            self.size += end + 1;
+            self.check_size()?;
+            rest = &rest[end + 1..];
+            let line = std::mem::take(&mut self.buffer);
+            let line = std::str::from_utf8(&line).map_err(|error| error.to_string())?;
+            self.line(line.strip_suffix('\r').unwrap_or(line), snapshots)?;
+        }
+        self.buffer.extend_from_slice(rest);
+        self.size += rest.len();
+        self.check_size()
+    }
+
+    fn line(&mut self, line: &str, snapshots: &mut Vec<Map<String, Value>>) -> Result<(), String> {
+        if line.is_empty() {
+            let event = std::mem::take(self);
+            if event.event == "flags" && !event.data.is_empty() {
+                snapshots
+                    .push(serde_json::from_str(&event.data).map_err(|error| error.to_string())?);
+            }
+        } else if let Some(value) = line.strip_prefix("event:") {
+            self.event = value.trim().to_owned();
+        } else if let Some(value) = line.strip_prefix("data:") {
+            if !self.data.is_empty() {
+                self.data.push('\n');
+            }
+            self.data.push_str(value.strip_prefix(' ').unwrap_or(value));
+        }
+        Ok(())
+    }
+
+    fn check_size(&self) -> Result<(), String> {
+        if self.size > MAX_EVENT_BYTES {
+            return Err("an event exceeds the size limit".to_owned());
+        }
+        Ok(())
+    }
 }
 
 fn encode_path(value: &str) -> String {
