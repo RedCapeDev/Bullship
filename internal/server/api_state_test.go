@@ -1,6 +1,8 @@
 package server
 
 import (
+	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -196,5 +198,51 @@ func TestPutStateIfMatchConcurrent(t *testing.T) {
 	slices.Sort(codes)
 	if want := []int{200, 412, 412, 412, 412, 412, 412, 412}; !slices.Equal(codes, want) {
 		t.Fatalf("got %v, want %v", codes, want)
+	}
+}
+
+func TestStateHistory(t *testing.T) {
+	a, srv := newTestApp(t)
+	const path = "/api/environments/production/flags/f/history"
+	viewer, _ := newUser(t, a, "viewer@example.test", "viewer")
+	put(t, srv, "/api/projects/hidden", `{"visibility":"private"}`)
+	put(t, srv, "/api/environments/staging", `{}`)
+	put(t, srv, "/api/flags/f", `{"project":"hidden"}`)
+	put(t, srv, "/api/environments/production/flags/f", `{"default":"private"}`)
+	if code, body := doUser(t, srv, viewer, "GET", path, ""); code != http.StatusNotFound {
+		t.Fatalf("private project: %d %s, want 404", code, body)
+	}
+	put(t, srv, "/api/flags/f", `{"project":"default"}`)
+	put(t, srv, "/api/environments/staging/flags/f", `{"default":"staging"}`)
+	put(t, srv, "/api/environments/production/flags/f", `{"default":"second"}`)
+	mustNil(t, a.store.ClearState(bg, "production", "f"))
+
+	read := func(query string) []stateRecord {
+		t.Helper()
+		code, body := doUser(t, srv, viewer, "GET", path+query, "")
+		var out []stateRecord
+		if err := json.Unmarshal([]byte(body), &out); code != http.StatusOK || err != nil {
+			t.Fatalf("%d %s", code, body)
+		}
+		if strings.Contains(body, "private") || strings.Contains(body, "staging") || strings.Contains(body, "user_agent") {
+			t.Fatalf("history shows too much: %s", body)
+		}
+		return out
+	}
+	got := read("")
+	if len(got) != 2 || string(got[0].State) != "null" || !strings.Contains(string(got[1].State), `"default":"second"`) || got[1].ActorName == "" {
+		t.Fatalf("%+v", got)
+	}
+	if page := read(fmt.Sprintf("?cursor=%d", got[0].ID)); len(page) != 1 || page[0].ID != got[1].ID {
+		t.Fatalf("second page: %+v", page)
+	}
+	for path, want := range map[string]int{
+		path + "?cursor=x": 400,
+		"/api/environments/production/flags/nope/history": 404,
+		"/api/environments/nope/flags/f/history":          404,
+	} {
+		if code, body := doUser(t, srv, viewer, "GET", path, ""); code != want {
+			t.Errorf("%s: %d %s, want %d", path, code, body, want)
+		}
 	}
 }

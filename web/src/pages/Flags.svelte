@@ -15,6 +15,8 @@
   import Sparkline from '../components/Sparkline.svelte'
   import CRDialog from '../components/CRDialog.svelte'
   import ReleasePanel from '../components/ReleasePanel.svelte'
+  import StateHistory from '../components/StateHistory.svelte'
+  import JsonDiff from '../components/JsonDiff.svelte'
   import CodeReferences from '../components/CodeReferences.svelte'
 
   let q = $state('')
@@ -41,6 +43,8 @@
   let dialog: HTMLDialogElement | undefined = $state()
   let detail = $state<FlagView | null>(null)
   let showTimeline = $state(false)
+  let showVersions = $state(false)
+  let draftSource = $state('')
   let detailEnv = $state('')
   let detailState = $state<State | null>(null)
   let detailError = $state('')
@@ -97,6 +101,7 @@
   function openDetail(flag: FlagView) {
     detail = flag
     showTimeline = false
+    showVersions = false
     detailEnv = db.envs[0]?.key ?? ''
     selectDetailEnv(detailEnv)
   }
@@ -105,12 +110,20 @@
     detailEnv = env
     detailError = ''
     detailStale = false
+    draftSource = ''
     if (!detail) return
     const state = detail.environments[env]
-    detailState = state
-      ? JSON.parse(JSON.stringify(state)) as State
-      : { enabled: false, default: false, rules: [] }
+    detailState = state ? JSON.parse(JSON.stringify(state)) as State : { enabled: false, default: false, rules: [] }
   }
+
+  function loadDraft(state: State, source: string) {
+    if (!detail) return
+    detailState = { ...(JSON.parse(JSON.stringify(state)) as State), version: detail.environments[detailEnv]?.version ?? 0 }
+    detailError = ''
+    draftSource = source
+  }
+
+  const content = (state?: State) => state && { enabled: state.enabled, default: state.default, rules: state.rules }
 
   async function reloadDetail() {
     await refresh()
@@ -122,17 +135,23 @@
     if (!detail || !detailState || !rulesForm?.reportValidity()) return
     detailError = ''
     detailStale = false
+    const flag = detail
+    const env = detailEnv
+    const draft = $state.snapshot(detailState)
+    const stillOpen = () => detail === flag && detailEnv === env
     try {
-      detailState = await putState(detailEnv, detail.key, detailState)
-      detail.environments[detailEnv] = detailState
+      const saved = await putState(env, flag.key, draft)
+      flag.environments[env] = saved
+      if (stillOpen()) selectDetailEnv(env)
       await refresh()
-      notify(`${detail.key} rules saved in ${detailEnv}`)
+      notify(`${flag.key} rules saved in ${env}`)
     } catch (e) {
       if (isCRRequired(e)) {
-        crIntent = { project: detail.project, env: detailEnv, flag: detail.key, payload: $state.snapshot(detailState) }
+        crIntent = { project: flag.project, env, flag: flag.key, payload: draft }
         return
       }
-      if (hasStatus(e, 412)) detailStale = true
+      if (!stillOpen()) notify(`${flag.key} was not saved in ${env}: ${errMsg(e)}`, 'err')
+      else if (hasStatus(e, 412)) detailStale = true
       else detailError = errMsg(e)
     }
   }
@@ -294,6 +313,15 @@
       <RuleEditor bind:rules={detailState.rules} segments={db.segments} project={detail.project} />
       </form>
       {/key}
+      {#if draftSource}
+        <div class="draft" role="status">
+          <div class="stale">
+            <p>Loaded from {draftSource}. Nothing has changed in {detailEnv} yet. Save the rules to apply this:</p>
+            <button class="secondary" type="button" onclick={() => selectDetailEnv(detailEnv)}>Discard</button>
+          </div>
+          <JsonDiff before={content(detail.environments[detailEnv])} after={content(detailState)} />
+        </div>
+      {/if}
       {#if detailError}<p class="error" role="alert">{detailError}</p>{/if}
       {#if detailStale}
         <div class="stale" role="alert">
@@ -302,11 +330,34 @@
         </div>
       {/if}
       <div class="panel-foot">
-        <button class="secondary" type="button" aria-expanded={showTimeline} onclick={() => showTimeline = !showTimeline}>
-          {showTimeline ? 'Hide timeline' : 'View timeline'}
-        </button>
+        <div class="tools">
+          <button class="secondary" type="button" aria-expanded={showTimeline} onclick={() => showTimeline = !showTimeline}>
+            {showTimeline ? 'Hide timeline' : 'View timeline'}
+          </button>
+          <button class="secondary" type="button" aria-expanded={showVersions} onclick={() => showVersions = !showVersions}>
+            {showVersions ? 'Hide versions' : 'View versions'}
+          </button>
+          {#if db.envs.length > 1}
+            <select
+              aria-label="Copy the state from another environment into the editor"
+              value=""
+              onchange={(e) => {
+                const source = e.currentTarget.value
+                e.currentTarget.value = ''
+                const state = detail?.environments[source]
+                if (state) loadDraft(state, source)
+              }}
+            >
+              <option value="" disabled>Copy from…</option>
+              {#each db.envs.filter((e) => e.key !== detailEnv) as env (env.key)}<option value={env.key}>{env.name || env.key}</option>{/each}
+            </select>
+          {/if}
+        </div>
         <button class="primary" type="button" onclick={saveDetail}>Save rules</button>
       </div>
+      {#if showVersions}
+        <StateHistory env={detailEnv} flag={detail.key} current={detail.environments[detailEnv]?.version ?? 0} onload={loadDraft} />
+      {/if}
       {#key `${detail.key}/${detailEnv}`}
         <ReleasePanel env={detailEnv} flag={detail.key} onchange={reloadDetail} />
       {/key}
@@ -344,6 +395,8 @@
   .stale { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
   .stale p { margin: 0; }
   .rules { display: contents; }
+  .draft { display: grid; gap: 10px; padding: 14px; border: 1px solid var(--steel-line); border-radius: 14px; font-size: 13px; }
+  .tools { display: flex; flex-wrap: wrap; gap: 8px; }
   .experiment { align-self: flex-start; max-width: 100%; margin-top: 3px; border: 1px solid var(--steel-line); background: var(--steel-wash); }
   .experiment span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .experiment:hover { border-color: var(--steel); color: var(--strong); }

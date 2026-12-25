@@ -3,6 +3,7 @@ export type Rollout = { percent: number; stickiness?: string }
 export type Variant = { value: unknown; weight: number }
 export type Rule = { conditions: Condition[]; segments?: string[]; value: unknown; rollout?: Rollout; variants?: Variant[] }
 export type State = { enabled: boolean; default: unknown; rules: Rule[]; version?: number }
+export type StateVersion = { id: number; at: string; actor_name: string; state: State | null }
 export type Change = { op: 'set_state' | 'clear_state'; flag: string; payload?: State; base_version: number; expected_version?: number }
 export type Approval = { user_id: number; at: string }
 export type ChangeRequest = {
@@ -416,6 +417,9 @@ export const putState = (env: string, flag: string, st: State) =>
   call<State>('PUT', `/api/environments/${encodeURIComponent(env)}/flags/${encodeURIComponent(flag)}`, st, undefined, {
     'If-Match': `"${st.version ?? 0}"`,
   })
+
+export const flagHistory = (env: string, flag: string, cursor?: number) =>
+  call<StateVersion[]>('GET', `/api/environments/${encodeURIComponent(env)}/flags/${encodeURIComponent(flag)}/history${qs({ cursor })}`)
 
 export const explainFlag = (env: string, flag: string, ctx: unknown) =>
   call<Explanation>('POST', `/api/environments/${encodeURIComponent(env)}/explain/${encodeURIComponent(flag)}`, ctx)
