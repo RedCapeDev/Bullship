@@ -56,7 +56,7 @@ const MAX_EVENT_CHARS = 16 << 20
  */
 export class BullshipClient {
   readonly #identity: Record<string, string> = typeof process !== 'undefined' && process.release?.name === 'node'
-    ? { 'User-Agent': 'bullship-js/0.3.0', 'X-Bullship-Instance': randomId(8) }
+    ? { 'User-Agent': 'bullship-js/0.4.0', 'X-Bullship-Instance': randomId(8) }
     : {}
   readonly #url: string
   readonly #key: string
