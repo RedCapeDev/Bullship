@@ -12,12 +12,41 @@ The Python, Java, .NET, Rust, PHP and Ruby SDKs read `GET /api/environments/{env
 - Use a client key. A server key also works.
 - The context is at most 8192 bytes of JSON. Each constructor rejects a larger one.
 - A flag that is absent gives your fallback. `isEnabled` and its variants give true only for the JSON boolean `true`.
-- None of these SDKs follows redirects, sends metrics or sends experiment events. None publishes a package from the repository's workflows.
+- None of these SDKs follows redirects or sends metrics. None publishes a package from the repository's workflows.
 - A 401 or 403 stops the client for good, also after it was ready. The values stay.
 - One event is limited to 16 MiB.
 - `close` can be called more than once.
 
 A comparison with Go and TypeScript is in [SDKs](index.md#differences-between-the-sdks).
+
+## Experiments in the remote-evaluation SDKs
+
+With the option `experiments` and a server key, the client reports [experiment events](../guides/experiments.md) for its context. Without the option it reports none.
+
+| SDK | Option | Record a value |
+|---|---|---|
+| Python | `experiments=True` | `track(metric, value=1.0)` |
+| Java | `BullshipClient.builder(...).experiments(true)` | `track(metric)`, `track(metric, value)` |
+| .NET | `experiments: true` | `Track(metric, value = 1)` |
+| Rust | `Options::default().experiments(true)` | `track(metric, value).await` |
+| PHP | `experiments: true` | `track($metric, $value = 1.0)` |
+| Ruby | `experiments: true` | `track(metric, value = 1)` |
+
+```python
+client = Client(url=url, key=server_key, env="production", context={"userId": "42"}, experiments=True)
+client.ready(timeout=3)
+color = client.get_value("checkout-button", "blue")
+client.track("purchase", 129)
+client.close()
+```
+
+- While an experiment runs on a flag, the first read of the flag records an exposure. A read before the first values records nothing.
+- `track` records the value in every running experiment that has the metric and has assigned the context to a variant.
+- The client sends events every 10 s, when 500 events wait, and on `close`, which takes at most 5 s. Without `close`, the last events are lost. In Rust, dropping the client does not send them.
+- At most 10,000 events wait. The client drops further events and reports the number where it reports other errors, at most once a minute.
+- A failed batch is sent again with the same id for up to 30 minutes. A 4xx answer other than 408 and 429 drops the batch.
+- Units longer than 128 bytes, and values that are not finite or above 1e12 in absolute value, are ignored without an error.
+- PHP has no thread. `run()` sends the events between reads of the stream and when it ends, and one request can hold the stream for up to 2 s.
 
 ## Python SDK
 
@@ -52,7 +81,8 @@ All constructor arguments are keyword arguments.
 | `context` | `dict` or None | `{}` | context |
 | `reconnect_max` | `float`, seconds | 30.0 | longest reconnect wait; at least 0.01 |
 | `idle_timeout` | `float`, seconds | 50.0 | socket timeout for a silent stream; at least 0.1 |
-| `on_error` | callable taking the exception, or None | None | called from the worker thread for retryable errors. An exception from it is logged with the logger `bullship` |
+| `experiments` | `bool` | False | reports [experiment events](#experiments-in-the-remote-evaluation-sdks) |
+| `on_error` | callable taking the exception, or None | None | called from a thread of the client for retryable errors. An exception from it is logged with the logger `bullship` |
 
 The constructor raises `ValueError` for invalid arguments.
 
@@ -61,7 +91,7 @@ The constructor raises `ValueError` for invalid arguments.
 | `ready(timeout: float \| None = None)` | waits for the first values. Raises `TimeoutError` after `timeout` seconds; the client keeps trying. Raises `RuntimeError` after a 401 or 403 |
 | `is_enabled(key) -> bool` | boolean read |
 | `get_value(key, default=None)` | value or `default` |
-| `close()` | closes the connection and waits up to 2 s for the worker |
+| `close()` | closes the connection and waits up to 2 s for the worker, or 5 s with `experiments` |
 
 The client is thread safe. The worker is a daemon thread. The reconnect wait is random between 0 and min(`reconnect_max`, 2 to the power of the attempt) seconds.
 
@@ -104,7 +134,7 @@ The class is `io.bullship.sdk.BullshipClient`.
 
 The constructor throws `IllegalArgumentException` for invalid arguments.
 
-The builder has the same settings and `idleTimeout`, the longest silence on a stream (default 50 s, at least 100 ms):
+The builder has the same settings, `idleTimeout`, the longest silence on a stream (default 50 s, at least 100 ms), and `experiments`, which reports [experiment events](#experiments-in-the-remote-evaluation-sdks):
 
 ```java
 BullshipClient flags = BullshipClient.builder("http://bullship.flags.svc", apiKey, "production")
@@ -119,7 +149,7 @@ BullshipClient flags = BullshipClient.builder("http://bullship.flags.svc", apiKe
 | `void ready(Duration timeout)` | throws `IllegalStateException` on timeout (the client keeps trying), `IOException` after 401 or 403, `InterruptedException` |
 | `boolean isEnabled(String flag)` | boolean read |
 | `<T> T getValue(String flag, T fallback)` | value or `fallback`. Unchecked cast: a wrong `T` fails with `ClassCastException` where you use the value |
-| `void close()` | stops the client, waits up to 2 s for the worker |
+| `void close()` | stops the client, waits up to 2 s for the worker, or 5 s with `experiments` |
 
 The client is thread safe and uses daemon threads. The connect timeout is 10 s. The client logs retryable errors with `java.util.logging`.
 
@@ -153,6 +183,7 @@ if (flags.IsEnabled("new-checkout"))
 | `reconnectMax` | `TimeSpan?` | 30 s (also for 0 or less) | longest reconnect wait |
 | `idleTimeout` | `TimeSpan?` | 50 s (also for 0 or less) | longest silence on a stream |
 | `onError` | `Action<Exception>?` | writes to standard error | called for retryable errors. An exception from it goes to standard error |
+| `experiments` | `bool` | false | reports [experiment events](#experiments-in-the-remote-evaluation-sdks) |
 
 The constructor throws `ArgumentException` for invalid arguments.
 
@@ -221,6 +252,7 @@ let flags = BullshipClient::with_options(url, &key, "production", json!({}), opt
 |---|---|---|
 | `reconnect_max(Duration)` | 30 s | longest reconnect wait; at least 10 ms |
 | `idle_timeout(Duration)` | 50 s | longest silence on a stream; at least 100 ms |
+| `experiments(bool)` | false | reports [experiment events](#experiments-in-the-remote-evaluation-sdks) |
 
 ## PHP SDK
 
@@ -256,6 +288,7 @@ $flags->run();
 | `onChange` | callable taking the values array, or null | null | called for the first values and when they change. An exception from it drops the connection |
 | `reconnectMax` | `float`, seconds | 30.0 | longest reconnect wait |
 | `idleTimeout` | `float`, seconds | 50.0 | longest silence on a stream |
+| `experiments` | `bool` | false | reports [experiment events](#experiments-in-the-remote-evaluation-sdks) |
 
 The constructor throws `InvalidArgumentException` for invalid arguments.
 
@@ -301,6 +334,7 @@ The context keys are sent as written. Use the attribute names of your rules, for
 | `context:` | `{}` | a Hash |
 | `reconnect_max:` | 30 (seconds) | longest reconnect wait; at least 0.01 |
 | `idle_timeout:` | 50 (seconds) | read timeout; at least 0.1 |
+| `experiments:` | false | reports [experiment events](#experiments-in-the-remote-evaluation-sdks) |
 | `on_change:` | nil | called from the worker thread with the values Hash, for the first values and when they change |
 | `on_error:` | writes a warning | called for retryable errors: connection, DNS, TLS, timeout, a status other than 200, 401 and 403, and JSON. An exception from it is written as a warning |
 
@@ -311,6 +345,6 @@ The constructor raises `ArgumentError` for invalid arguments.
 | `ready(timeout: nil)` | waits for the first values. Raises `Timeout::Error` on timeout (the client keeps trying) and `RuntimeError` after 401 or 403 |
 | `is_enabled?(key)` | boolean read |
 | `get_value(key, fallback = nil)` | value or `fallback`; keys are strings |
-| `close` | kills the worker thread and waits up to 2 s |
+| `close` | stops the client and waits up to 2 s, or 5 s with `experiments` |
 
 Reads are thread safe. An exception from `on_change` drops the connection, and the client connects again.

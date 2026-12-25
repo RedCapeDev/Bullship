@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -198,13 +199,19 @@ func (c *stream) waitGone(t *testing.T, limit time.Duration) {
 type server struct {
 	*httptest.Server
 	streams chan *stream
+	posts   chan post
+	answer  atomic.Pointer[func(w http.ResponseWriter, r *http.Request)]
 }
 
 func newServer(t *testing.T) *server {
 	t.Helper()
-	s := &server{streams: make(chan *stream, 1000)}
+	s := &server{streams: make(chan *stream, 1000), posts: make(chan post, 1000)}
 	stop := make(chan struct{})
 	s.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost {
+			s.receive(w, r)
+			return
+		}
 		if !strings.HasSuffix(r.URL.Path, "/stream") {
 			w.WriteHeader(http.StatusInternalServerError)
 			return
@@ -253,6 +260,8 @@ type options struct {
 	context     map[string]any
 	reconnectMs int
 	idleMs      int
+	experiments bool
+	key         string
 }
 
 type answer struct {
@@ -376,9 +385,12 @@ func (d *driver) connect(t *testing.T, url string, o options) {
 	if o.idleMs == 0 {
 		o.idleMs = 50_000
 	}
+	if o.key == "" {
+		o.key = "bs_test_key"
+	}
 	d.must(t, map[string]any{
-		"op": "new", "url": url, "key": "bs_test_key", "env": o.env, "context": o.context,
-		"reconnectMs": o.reconnectMs, "idleMs": o.idleMs,
+		"op": "new", "url": url, "key": o.key, "env": o.env, "context": o.context,
+		"reconnectMs": o.reconnectMs, "idleMs": o.idleMs, "experiments": o.experiments,
 	})
 }
 

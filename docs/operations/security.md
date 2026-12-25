@@ -26,9 +26,9 @@ Make the first user right after the install, or set `BULLSHIP_ADMIN_EMAIL` and `
 
 ## Sign-in attempts
 
-The server does not limit sign-in attempts, for tokens or for passwords. Generate the admin token with `openssl rand -hex 32`, never choose one, and set a rate limit on `/api/` at the proxy.
+The server limits [password sign-in attempts](../guides/access-control.md#password-sign-in-and-sessions) for each email and client address. It does not limit attempts with tokens, or attempts that spread over many emails or addresses. Generate the admin token with `openssl rand -hex 32`, never choose one, and set a rate limit on `/api/` at the proxy.
 
-Set `BULLSHIP_TRUSTED_PROXIES` to the addresses of your proxy, so that audit and login events show the client address.
+Set `BULLSHIP_TRUSTED_PROXIES` to the addresses of your proxy, so that audit and login events show the client address and the sign-in limit counts each client on its own.
 
 ## Network rules
 

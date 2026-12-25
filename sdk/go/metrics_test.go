@@ -123,6 +123,26 @@ func TestMetricsRetryKeepsCountsExactlyOnce(t *testing.T) {
 	}
 }
 
+func TestMetricsCloseDuringReportCountsOnce(t *testing.T) {
+	s := newMetricsServer(t, 0)
+	counted := make(chan struct{}, 2)
+	forward := s.Config.Handler
+	s.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		forward.ServeHTTP(w, r)
+		if r.URL.Path == metricsPath {
+			counted <- struct{}{}
+			time.Sleep(100 * time.Millisecond)
+		}
+	})
+	c := metricsClient(t, s, 20*time.Millisecond)
+	evaluate(c, 3)
+	<-counted
+	c.Close()
+	if got := s.total("f", "default"); got != 3 {
+		t.Fatalf("total = %d, want 3", got)
+	}
+}
+
 func TestMetricsNoRequestWhenIdle(t *testing.T) {
 	s := newMetricsServer(t, 0)
 	metricsClient(t, s, 10*time.Millisecond)

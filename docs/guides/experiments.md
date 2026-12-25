@@ -6,14 +6,14 @@ description: How to run an A/B test on a flag rule, send exposure and value even
 
 An experiment measures the [variants](../reference/evaluation.md#variants) of one rule of one flag in one environment. Your application reports which units saw which variant and what they did. Bullship compares each variant with a control variant.
 
-You manage experiments on the [Experiments page](#experiments-in-the-web-ui) of the web UI or through the [HTTP API](#http-api). The [Go SDK](../sdks/go.md#go-sdk-and-experiments) and, on a server, the [TypeScript SDK](../sdks/typescript.md#typescript-sdk-and-experiments) send experiment events. With another SDK or an [OFREP provider](../sdks/openfeature.md), the results count nothing until your application sends the events itself.
+You manage experiments on the [Experiments page](#experiments-in-the-web-ui) of the web UI or through the [HTTP API](#http-api). All SDKs send experiment events from a server: the [Go SDK](../sdks/go.md#go-sdk-and-experiments) by default, the [TypeScript SDK](../sdks/typescript.md#typescript-sdk-and-experiments) and the [other SDKs](../sdks/remote-clients.md#experiments-in-the-remote-evaluation-sdks) with the option `experiments`. With an [OFREP provider](../sdks/openfeature.md), the results count nothing until your application sends the events itself.
 
 ## Set up and run an experiment
 
 1. Give the flag a rule with 2 to 10 variants that have a weight above 0.
 2. Create the experiment in the UI or with `PUT /api/experiments/{key}`. It is a `draft`.
 3. Start it.
-4. Read the flag and record values with `Track` or `track` of the Go or TypeScript SDK, or send [events](#send-experiment-events) yourself.
+4. Read the flag and record values with `track` of the SDK, or send [events](#send-experiment-events) yourself.
 5. Read the [results](#results).
 6. Stop it.
 7. Ship a variant, or edit the flag yourself.
@@ -69,7 +69,7 @@ These stay possible: disabling the flag, changing its `default`, raising the rol
 
 ## Find the variant of a unit
 
-The Go and TypeScript SDKs find the variant themselves. Without them, an exposure event carries the variant position that your application served. Get it in one of these ways:
+The SDKs find the variant themselves. Without them, an exposure event carries the variant position that your application served. Get it in one of these ways:
 
 - Open the flag stream with `Bullship-Experiments: 1` and a server key. The [`experiments` event](../sdks/protocol.md#experiment-assignments-on-the-flag-stream) holds the experiment, unit and variant.
 - Call the [single flag evaluate endpoint](flags.md#evaluate-flags). The reason `rule:0:variant:1` means rule 0, variant 1. Report an exposure only when the rule number equals the experiment `rule`.

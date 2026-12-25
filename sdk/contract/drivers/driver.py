@@ -1,5 +1,6 @@
 import json
 import sys
+import threading
 
 from bullship import Client
 
@@ -13,6 +14,7 @@ class Driver:
             context=c["context"],
             reconnect_max=c["reconnectMs"] / 1000,
             idle_timeout=c["idleMs"] / 1000,
+            experiments=c["experiments"],
             on_error=lambda error: print(repr(error), file=sys.stderr),
         )
 
@@ -24,6 +26,24 @@ class Driver:
 
     def value(self, c):
         return self.client.get_value(c["flag"], c["fallback"])
+
+    def readMany(self, c):
+        def read():
+            for _ in range(c["count"] // 8):
+                self.client.get_value(c["flag"])
+
+        readers = [threading.Thread(target=read) for _ in range(8)]
+        for reader in readers:
+            reader.start()
+        for reader in readers:
+            reader.join()
+
+    def track(self, c):
+        for _ in range(c["count"]):
+            if c["value"] is None:
+                self.client.track(c["metric"])
+            else:
+                self.client.track(c["metric"], float(c["value"]))
 
     def close(self, c):
         self.client.close()

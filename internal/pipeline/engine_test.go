@@ -589,12 +589,15 @@ func TestWindowBlock(t *testing.T) {
 		t.Fatalf("step %+v", s)
 	}
 
-	base, t0 := time.Date(2026, 12, 7, 8, 59, 59, 900_000_000, time.UTC), time.Now()
-	ew := NewEngine(r, &fakeFlags{db: r.db, states: map[string]store.State{}}, nil, func() time.Time { return base.Add(time.Since(t0)) })
+	opening := time.Date(2026, 12, 7, 9, 0, 0, 0, time.UTC)
+	var clock atomic.Value
+	clock.Store(opening.Add(-50 * time.Millisecond))
+	ew := NewEngine(r, &fakeFlags{db: r.db, states: map[string]store.State{}}, nil, func() time.Time { return clock.Load().(time.Time) })
 	ew.Tick = 10 * time.Millisecond
 	t.Cleanup(ew.Stop)
 	run := start(t, ew, create(t, r, windowGraph("09:00", "10:00", "wait")).ID, nil)
 	waitStep(t, r, run.ID, "win", "waiting")
+	clock.Store(opening)
 	waitRun(t, r, run.ID, "succeeded")
 }
 

@@ -156,7 +156,7 @@ data: {"checkout-button":"green"}
 
 ```
 
-The object is empty when no running experiment covers the context. `variant` is the zero-based variant index. Use the assignment to [report experiment events](#report-experiment-events) when the application reads the flag.
+The object is empty when no running experiment covers the context. `variant` is the zero-based variant index. Apply the assignments together with the next `flags` event, so that a value is never reported with the variant of another snapshot. Use the assignment to [report experiment events](#report-experiment-events) when the application reads the flag.
 
 A response over HTTP/1.1 uses chunked transfer encoding. The client's HTTP layer must decode it.
 
@@ -213,7 +213,7 @@ The response is 204 with no body. The server ignores buckets for flags that the 
 
 ## Report experiment events
 
-`POST /api/experiment-events` records exposures and metric values for [experiments](../guides/experiments.md). Only a server key is accepted. The Go SDK and the TypeScript SDK with `experiments: true` send these events. Other clients post them.
+`POST /api/experiment-events` records exposures and metric values for [experiments](../guides/experiments.md). Only a server key is accepted. The Go SDK, and the other SDKs with the option `experiments`, send these events. Other clients post them.
 
 ```bash
 curl -X POST "$BULLSHIP_URL/api/experiment-events" \

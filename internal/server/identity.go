@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -41,6 +42,9 @@ func (a *App) identityRoutes(mux *http.ServeMux) {
 		}
 		token, user, err := a.authz.Login(r.Context(), body.Email, body.Password, clientIP(r, a.cfg.TrustedProxies), r.UserAgent())
 		if err != nil {
+			if throttled := new(auth.ThrottledError); errors.As(err, &throttled) {
+				w.Header().Set("Retry-After", strconv.Itoa(int(throttled.RetryAfter/time.Second)+1))
+			}
 			reply(w, nil, err)
 			return
 		}
@@ -121,7 +125,7 @@ func (a *App) identityRoutes(mux *http.ServeMux) {
 			return
 		}
 		u, err := a.authz.UpdateUser(r.Context(), id, body)
-		if err == nil && (body.Disabled != nil || body.RootRole != nil) {
+		if err == nil && (body.Disabled != nil || body.RootRole != nil || body.Password != nil) {
 			a.store.Broker.Kick()
 		}
 		reply(w, u, err)

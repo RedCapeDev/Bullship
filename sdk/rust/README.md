@@ -27,3 +27,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 `get_value(key)` returns a cloned JSON value. The last snapshot remains
 available during reconnects; HTTP 401/403 permanently fails `ready`.
 `BullshipClient::with_options` also sets the reconnect and idle limits.
+
+With a server key, `Options::default().experiments(true)` records an exposure
+when `is_enabled` or `get_value` reads a flag in a running experiment, and
+`track(metric, value)` records a metric value. Pass `1.0` to count an event.
+Call `close` to send the last events. It waits 5 seconds at most. A client that
+is dropped without `close` can lose them.

@@ -29,12 +29,14 @@ $client = null;
 $snapshot = false;
 $failure = null;
 $readyUntil = null;
+$running = false;
+$closing = false;
 
 $answer = static function (array $answer): void {
     fwrite(STDOUT, json_encode($answer, JSON_THROW_ON_ERROR | JSON_PRESERVE_ZERO_FRACTION) . "\n");
 };
 
-$execute = static function (array $c) use (&$client, &$snapshot, &$readyUntil, $answer): void {
+$execute = static function (array $c) use (&$client, &$snapshot, &$readyUntil, &$running, &$closing, $answer): void {
     switch ($c['op']) {
         case 'new':
             $client = new BullshipClient(
@@ -47,6 +49,7 @@ $execute = static function (array $c) use (&$client, &$snapshot, &$readyUntil, $
                 },
                 $c['reconnectMs'] / 1000,
                 $c['idleMs'] / 1000,
+                $c['experiments'],
             );
             $answer(['value' => null]);
             break;
@@ -59,9 +62,31 @@ $execute = static function (array $c) use (&$client, &$snapshot, &$readyUntil, $
         case 'value':
             $answer(['value' => $client->getValue($c['flag'], $c['fallback'])]);
             break;
+        case 'readMany':
+            for ($i = 0; $i < $c['count']; $i++) {
+                $client->getValue($c['flag']);
+            }
+            $answer(['value' => null]);
+            break;
+        case 'track':
+            $value = match ($c['value']) {
+                'NaN' => NAN,
+                'Infinity' => INF,
+                '-Infinity' => -INF,
+                default => $c['value'],
+            };
+            for ($i = 0; $i < $c['count']; $i++) {
+                $value === null ? $client->track($c['metric']) : $client->track($c['metric'], $value);
+            }
+            $answer(['value' => null]);
+            break;
         case 'close':
             $client->close();
-            $answer(['value' => null]);
+            if ($running) {
+                $closing = true;
+            } else {
+                $answer(['value' => null]);
+            }
             break;
     }
 };
@@ -84,10 +109,15 @@ pcntl_signal(SIGUSR1, static function () use ($parent, $execute, $answer, &$snap
 while ($client === null && !feof($parent)) {
     usleep(1_000);
 }
+$running = true;
 try {
     $client?->run();
 } catch (RuntimeException $error) {
     $failure = $error->getMessage();
+}
+$running = false;
+if ($closing) {
+    $answer(['value' => null]);
 }
 while (!feof($parent)) {
     usleep(1_000);

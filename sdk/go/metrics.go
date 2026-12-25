@@ -136,17 +136,17 @@ func (c *Client) reportMetrics() {
 	if c.opts.MetricsInterval < 0 {
 		return
 	}
+	ctx, cancel := context.WithCancel(context.WithoutCancel(c.ctx))
+	defer cancel()
+	stop := context.AfterFunc(c.ctx, func() { time.AfterFunc(finalFlushLimit, cancel) })
+	defer stop()
 	tick := time.NewTicker(c.opts.MetricsInterval)
 	defer tick.Stop()
 	for {
 		select {
 		case <-tick.C:
-			if err := c.flushMetrics(c.ctx); c.ctx.Err() == nil {
-				c.report(err)
-			}
+			c.report(c.flushMetrics(ctx))
 		case <-c.ctx.Done():
-			ctx, cancel := context.WithTimeout(context.Background(), finalFlushLimit)
-			defer cancel()
 			c.report(c.flushMetrics(ctx))
 			return
 		}
