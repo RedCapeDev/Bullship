@@ -564,11 +564,15 @@ func servesValue(st State) bool {
 }
 
 func (s *Store) DeleteFlag(ctx context.Context, key string) error {
+	return s.WithTx(ctx, func(tx *sql.Tx) error {
+		return s.DeleteFlagTx(ctx, tx, key)
+	})
+}
+
+func (s *Store) DeleteFlagTx(ctx context.Context, tx *sql.Tx, key string) error {
 	if !ValidKey(key) {
 		return fmt.Errorf("%w: flag key %q", ErrInvalid, key)
 	}
-	s.wmu.Lock()
-	defer s.wmu.Unlock()
 	if _, ok := s.defs[key]; !ok {
 		return fmt.Errorf("%w: flag %s", ErrNotFound, key)
 	}
@@ -582,58 +586,57 @@ func (s *Store) DeleteFlag(ctx context.Context, key string) error {
 			return fmt.Errorf("%w: change request required", ErrConflict)
 		}
 	}
-	err := s.tx(ctx, func(tx *sql.Tx) error {
-		var before FlagDef
-		if err := tx.QueryRowContext(ctx, `SELECT key,description,project FROM flags WHERE key=?`, key).
-			Scan(&before.Key, &before.Description, &before.Project); err != nil {
-			return err
-		}
-		beforeJSON, err := json.Marshal(before)
-		if err != nil {
-			return err
-		}
-		if err := s.endReleasePlans(ctx, tx, "flag=?", key, "flag deleted"); err != nil {
-			return err
-		}
-		if err := s.dropExperiments(ctx, tx, ofFlag); err != nil {
-			return err
-		}
-		if err := keepVersions(ctx, tx, "flag_key=?", key); err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(ctx, `DELETE FROM flag_env WHERE flag_key=?`, key); err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(ctx, `DELETE FROM eval_counts WHERE flag=?`, key); err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(ctx, `DELETE FROM eval_counts_daily WHERE flag=?`, key); err != nil {
-			return err
-		}
-		if err := deleteCodeRefsOfFlag(ctx, tx, key); err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(ctx, `DELETE FROM flags WHERE key=?`, key); err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO deleted_flags(flag_key,project) VALUES(?,?)
-			ON CONFLICT(flag_key) DO UPDATE SET project=excluded.project`, key, project); err != nil {
-			return err
-		}
-		return recordEvent(ctx, tx, Event{Type: "flag.deleted", Project: project, Flag: key, Before: beforeJSON})
-	})
+	var before FlagDef
+	if err := tx.QueryRowContext(ctx, `SELECT key,description,project FROM flags WHERE key=?`, key).
+		Scan(&before.Key, &before.Description, &before.Project); err != nil {
+		return err
+	}
+	beforeJSON, err := json.Marshal(before)
 	if err != nil {
 		return err
 	}
-	s.mu.Lock()
-	delete(s.defs, key)
-	s.forgetExperiments(ofFlag)
-	for _, m := range s.state {
-		delete(m, key)
+	if err := s.endReleasePlans(ctx, tx, "flag=?", key, "flag deleted"); err != nil {
+		return err
 	}
-	s.rebuildAll()
-	s.mu.Unlock()
-	s.Broker.PublishAll()
+	if err := s.dropExperiments(ctx, tx, ofFlag); err != nil {
+		return err
+	}
+	if err := keepVersions(ctx, tx, "flag_key=?", key); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM flag_env WHERE flag_key=?`, key); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM eval_counts WHERE flag=?`, key); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM eval_counts_daily WHERE flag=?`, key); err != nil {
+		return err
+	}
+	if err := deleteCodeRefsOfFlag(ctx, tx, key); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM flags WHERE key=?`, key); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO deleted_flags(flag_key,project) VALUES(?,?)
+		ON CONFLICT(flag_key) DO UPDATE SET project=excluded.project`, key, project); err != nil {
+		return err
+	}
+	if err := recordEvent(ctx, tx, Event{Type: "flag.deleted", Project: project, Flag: key, Before: beforeJSON}); err != nil {
+		return err
+	}
+	s.deferAfterCommit(tx, func() {
+		s.mu.Lock()
+		delete(s.defs, key)
+		s.forgetExperiments(ofFlag)
+		for _, m := range s.state {
+			delete(m, key)
+		}
+		s.rebuildAll()
+		s.mu.Unlock()
+		s.Broker.PublishAll()
+	})
 	return nil
 }
 

@@ -547,7 +547,7 @@ func (s *Store) applyCRTx(ctx context.Context, tx *sql.Tx, id int64, action stri
 	for _, change := range cr.Changes {
 		project, exists := s.FlagProject(change.Flag)
 		if exists && project != cr.Project {
-			err = fmt.Errorf("%w: flag moved to project %s", ErrConflict, project)
+			err = fmt.Errorf("%w: flag moved to another project", ErrConflict)
 		} else {
 			err = s.applyChangeTx(ctx, tx, cr.Env, change)
 		}
