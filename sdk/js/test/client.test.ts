@@ -1,9 +1,9 @@
-import { afterEach, beforeEach, expect, test } from 'vitest'
+import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import http from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { BullshipClient } from '../src/index'
 
-type Conn = { res: http.ServerResponse; url: URL; auth?: string; ctx?: string; closed: boolean; at: number; status: number }
+type Conn = { res: http.ServerResponse; url: URL; auth?: string; instance?: string; ctx?: string; closed: boolean; at: number; status: number }
 
 const ctxOf = (c: Conn) => JSON.parse(Buffer.from(c.ctx!, 'base64').toString('utf8'))
 
@@ -54,6 +54,7 @@ beforeEach(async () => {
       res,
       url: new URL(req.url!, 'http://x'),
       auth: req.headers.authorization,
+      instance: req.headers['x-bullship-instance'] as string | undefined,
       ctx: req.headers['bullship-context'] as string | undefined,
       closed: false,
       at: Date.now(),
@@ -102,6 +103,17 @@ test('stream request carries the key and the context in headers, not in the URL'
   expect(u.search).toBe('') // a URL is logged by proxies
   expect(conns[0].auth).toBe('Bearer bs_client_x')
   expect(ctxOf(conns[0])).toEqual({ country: 'PL', name: 'Zażółć' })
+})
+
+test('a browser stream omits the Node instance header', async () => {
+  vi.stubGlobal('process', undefined)
+  try {
+    mk()
+  } finally {
+    vi.unstubAllGlobals()
+  }
+  await until(() => conns.length === 1)
+  expect(conns[0].instance).toBeUndefined()
 })
 
 test('change event fires for the first snapshot and for updates only when different', async () => {
