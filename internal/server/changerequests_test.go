@@ -221,6 +221,39 @@ func TestCRCreateRecordsBaseVersion(t *testing.T) {
 	}
 }
 
+func TestCRExpectedVersion(t *testing.T) {
+	a, srv := crSetup(t, 1)
+	if err := a.store.PutState(withCRBypass(bg), "production", "f", store.State{Enabled: true}); err != nil {
+		t.Fatal(err)
+	}
+	body := func(version int) string {
+		return fmt.Sprintf(`{"project":"default","env":"production","title":"t","changes":[{"op":"clear_state","flag":"f","expected_version":%d}]}`, version)
+	}
+	if code, answer := do(t, srv, http.MethodPost, "/api/change-requests", body(0)); code != http.StatusConflict {
+		t.Fatalf("stale create: %d %s, want 409", code, answer)
+	}
+	cr := createCR(t, srv, "", body(1))
+	if cr.Changes[0].BaseVersion != 1 || cr.Changes[0].ExpectedVersion != nil {
+		t.Fatalf("%+v", cr.Changes[0])
+	}
+	if err := a.store.PutState(withCRBypass(bg), "production", "f", store.State{}); err != nil {
+		t.Fatal(err)
+	}
+	path := "/api/change-requests/" + itoa(cr.ID)
+	if code, answer := do(t, srv, http.MethodPut, path, body(1)); code != http.StatusConflict {
+		t.Fatalf("stale edit: %d %s, want 409", code, answer)
+	}
+	if got := createGet(t, srv, cr.ID).Changes[0].BaseVersion; got != 1 {
+		t.Fatalf("a refused edit moved the base version to %d", got)
+	}
+	if code, answer := do(t, srv, http.MethodPut, path, body(2)); code != http.StatusOK {
+		t.Fatalf("edit: %d %s", code, answer)
+	}
+	if got := createGet(t, srv, cr.ID).Changes[0].BaseVersion; got != 2 {
+		t.Fatalf("base version %d, want 2", got)
+	}
+}
+
 func TestCRApprovalFlow(t *testing.T) {
 	a, srv := crSetup(t, 2)
 	alice, _ := newUser(t, a, "alice-cr@example.test", "admin")

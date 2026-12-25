@@ -34,6 +34,8 @@ func reply(w http.ResponseWriter, v any, err error) {
 			code = http.StatusNotFound
 		case errors.Is(err, store.ErrConflict):
 			code = http.StatusConflict
+		case errors.Is(err, store.ErrPreconditionFailed):
+			code = http.StatusPreconditionFailed
 		case errors.Is(err, auth.ErrUnauthorized):
 			code = http.StatusUnauthorized
 		case errors.Is(err, auth.ErrForbidden):

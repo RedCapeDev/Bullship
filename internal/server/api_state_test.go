@@ -1,8 +1,15 @@
 package server
 
 import (
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
+
+	"github.com/redcapedev/bullship/internal/store"
 )
 
 const ruleState = `{"enabled":true,"default":false,"rules":[{"conditions":[{"attr":"country","op":"in","value":["PL","DE"]}],"value":true}]}`
@@ -119,5 +126,75 @@ func TestStoreConfigProjectFilter(t *testing.T) {
 	c2, _ := a.store.Config("production", []string{"a"})
 	if c1 != c2 {
 		t.Fatal("scoped view not memoised")
+	}
+}
+
+func putIfMatch(t *testing.T, srv *httptest.Server, token, path, body string, tags ...string) (int, string) {
+	t.Helper()
+	req, err := http.NewRequest(http.MethodPut, srv.URL+path, strings.NewReader(body))
+	mustNil(t, err)
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header["If-Match"] = tags
+	res, err := srv.Client().Do(req)
+	mustNil(t, err)
+	defer res.Body.Close()
+	answer, err := io.ReadAll(res.Body)
+	mustNil(t, err)
+	return res.StatusCode, string(answer)
+}
+
+func TestPutStateIfMatch(t *testing.T) {
+	a, srv := newTestApp(t)
+	const path = "/api/environments/production/flags/f"
+	put(t, srv, "/api/flags/f", `{}`)
+	client := mkKey(t, srv, `{"name":"c","type":"client","env":"production","projects":["*"]}`)
+	for _, tc := range []struct {
+		name, token, path string
+		tags              []string
+		want              int
+		version           int64
+	}{
+		{"never written has version 0", testAdminToken, path, []string{`"0"`}, 200, 1},
+		{"stale", testAdminToken, path, []string{`"0"`}, 412, 1},
+		{"ahead", testAdminToken, path, []string{`"2"`}, 412, 1},
+		{"current", testAdminToken, path, []string{`"1"`}, 200, 2},
+		{"unquoted", testAdminToken, path, []string{`2`}, 400, 2},
+		{"weak", testAdminToken, path, []string{`W/"2"`}, 400, 2},
+		{"any", testAdminToken, path, []string{`*`}, 400, 2},
+		{"list", testAdminToken, path, []string{`"1", "2"`}, 400, 2},
+		{"two headers", testAdminToken, path, []string{`"2"`, `"2"`}, 400, 2},
+		{"empty", testAdminToken, path, []string{``}, 400, 2},
+		{"no permission", client, path, []string{`"0"`}, 403, 2},
+		{"unknown flag", testAdminToken, "/api/environments/production/flags/nope", []string{`"0"`}, 404, 2},
+		{"no header", testAdminToken, path, nil, 200, 3},
+	} {
+		if code, body := putIfMatch(t, srv, tc.token, tc.path, `{"enabled":true}`, tc.tags...); code != tc.want {
+			t.Errorf("%s: %d %s, want %d", tc.name, code, body, tc.want)
+		}
+		if got := stateOf(t, a, "production", "f").Version; got != tc.version {
+			t.Fatalf("%s: version %d, want %d", tc.name, got, tc.version)
+		}
+	}
+	events, err := a.store.Events(store.EventQuery{Type: "state.updated", Limit: 50})
+	mustNil(t, err)
+	if len(events) != 3 {
+		t.Fatalf("%d state events, want one for each accepted write", len(events))
+	}
+}
+
+func TestPutStateIfMatchConcurrent(t *testing.T) {
+	_, srv := newTestApp(t)
+	put(t, srv, "/api/flags/f", `{}`)
+	var wg sync.WaitGroup
+	codes := make([]int, 8)
+	for i := range codes {
+		wg.Go(func() {
+			codes[i], _ = putIfMatch(t, srv, testAdminToken, "/api/environments/production/flags/f", `{"enabled":true}`, `"0"`)
+		})
+	}
+	wg.Wait()
+	slices.Sort(codes)
+	if want := []int{200, 412, 412, 412, 412, 412, 412, 412}; !slices.Equal(codes, want) {
+		t.Fatalf("got %v, want %v", codes, want)
 	}
 }

@@ -140,6 +140,7 @@ Each change:
 | `op` | `set_state` or `clear_state` | Yes | `clear_state` removes the stored state, so the flag is disabled with default `false` |
 | `flag` | string | Yes | Must belong to `project` |
 | `payload` | [flag state](flags.md#replace-a-flag-state) | For `set_state` only | Replaces the whole state |
+| `expected_version` | integer | No | The version of the flag state that you read. The server returns 409 when the current version is another one |
 
 Returns 409 when the environment does not require approval for the project.
 
@@ -173,7 +174,7 @@ curl -X POST "$BULLSHIP_URL/api/change-requests" \
 }
 ```
 
-The server sets `base_version`. A request can also carry `scheduled_at` and `error`.
+The server sets `base_version` to the version at the time of the write. Send `expected_version` to be sure that this is the state you read. It also works on an edit and is not stored. A request can also carry `scheduled_at` and `error`.
 
 ### Edit, submit and approve
 

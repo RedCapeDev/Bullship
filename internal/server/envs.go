@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/redcapedev/bullship/eval"
@@ -72,9 +74,19 @@ func (a *App) envRoutes(mux *http.ServeMux) {
 				return
 			}
 		}
-		err := a.withTx(r.Context(), func(tx *sql.Tx) error {
+		version, check, err := ifMatchVersion(r)
+		if err != nil {
+			reply(w, nil, err)
+			return
+		}
+		err = a.withTx(r.Context(), func(tx *sql.Tx) error {
 			if current, ok := a.store.FlagProject(key); ok != exists || current != project {
 				return errFlagChanged(key)
+			}
+			if check {
+				if err := a.store.CheckStateVersion(env, key, version); err != nil {
+					return err
+				}
 			}
 			return a.store.PutStateTx(r.Context(), tx, env, key, *st)
 		})
@@ -146,6 +158,21 @@ func (a *App) envRoutes(mux *http.ServeMux) {
 		}
 		reply(w, cfg, nil)
 	}))))
+}
+
+var stateTagRE = regexp.MustCompile(`^"([0-9]{1,18})"$`)
+
+func ifMatchVersion(r *http.Request) (version int64, set bool, err error) {
+	values := r.Header.Values("If-Match")
+	if len(values) == 0 {
+		return 0, false, nil
+	}
+	tag := stateTagRE.FindStringSubmatch(values[0])
+	if len(values) > 1 || tag == nil {
+		return 0, false, fmt.Errorf("%w: If-Match must be one flag state version in double quotes", store.ErrInvalid)
+	}
+	version, err = strconv.ParseInt(tag[1], 10, 64)
+	return version, true, err
 }
 
 const maxExplainedActual = 1024
