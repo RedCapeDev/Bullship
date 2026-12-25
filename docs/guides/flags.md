@@ -98,9 +98,11 @@ Every `PUT` here replaces the object. An omitted field takes its default, except
 | `description` | string | No | empty | |
 | `project` | string | No | `default` | Must exist |
 
-Send `project` on every update. A `PUT` without it moves the flag to `default`. Moving a flag needs `flag.update` on the old project and `flag.create` on the new one.
+Send `project` on every update. A `PUT` without it moves the flag to `default`.
 
-Returns 404 when the project does not exist. Returns 409 when a move is blocked by [change request protection](change-requests.md#what-protection-blocks) or a running experiment. Returns 400 when a rule of the flag uses a segment that the new project cannot use.
+[Moving a flag](access-control.md#giving-rights-to-others) needs `flag.update`, `flag.delete` and `state.write` for every environment in the old project, and `flag.create` in the new one. Creating a flag again in another project after it was deleted needs `state.write` for every environment in the project it was deleted from, and `flag.create` in the new one.
+
+Returns 404 when the project does not exist, or when the flag is in a project that you cannot see. Returns 409 when a move is blocked by [change request protection](change-requests.md#what-protection-blocks) or a running experiment, when the key was deleted from a project that you cannot see, or when another request creates, moves or deletes the flag at the same time. Returns 400 when a rule of the flag uses a segment that the new project cannot use.
 
 ```sh
 curl -X PUT "$BULLSHIP_URL/api/flags/new-checkout" \
