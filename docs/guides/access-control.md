@@ -269,9 +269,13 @@ A caller can give only rights that the caller has in the same place: a root role
 | Add a member to a group, or set its `oidc_claim_value` | Every project role of the group |
 | Add an assignment to a project | Every grant of the assigned role in that project |
 | Change a `protected` or `private` project to `open` | In that project, every project grant of each root role except `admin` |
+| Move a flag to another project | `flag.delete` and `state.write` for every environment in the old project |
+| Create a flag again in another project after it was deleted | `state.write` for every environment in the project it was deleted from, if that project still exists |
 | Create an API key | See [API keys](#api-keys) |
 
-Otherwise the request returns 403 `forbidden: you cannot give rights that you do not have`, and nothing changes.
+Otherwise the request returns 403, and nothing changes.
+
+The rules for flags exist because the members of the new project can change and delete the flag. An environment-scoped `state.write` is not enough, because roles in the new project can cover other environments.
 
 Taking rights away needs only the permission of the route: disable or delete a user, delete a service account, revoke a key, remove a grant, a member or an assignment. Existing accounts, keys, roles and assignments keep their rights.
 
