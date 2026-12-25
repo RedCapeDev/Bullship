@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/redcapedev/bullship/internal/pipeline"
 )
@@ -184,7 +185,7 @@ func TestExportYAML(t *testing.T) {
 
 func TestReleasesRoute(t *testing.T) {
 	app, srv := newTestApp(t)
-	mustNil(t, app.pipes.AddRelease(bg, pipeline.Release{PipelineID: "p1", Env: "production", Version: "1.2.0", RunID: "r1"}))
+	mustNil(t, app.pipes.AddRelease(bg, pipeline.Release{PipelineID: "p1", Env: "production", Version: "1.2.0", RunID: "r1"}, pipeline.Actor{Name: "tester"}))
 	code, resp := do(t, srv, "GET", "/api/releases", "")
 	if code != 200 || !strings.Contains(resp, `"envs":[{"key":"production"`) || !strings.Contains(resp, `"version":"1.2.0"`) {
 		t.Fatalf("%d %s", code, resp)
@@ -224,4 +225,86 @@ func TestExportYAMLHostile(t *testing.T) {
 	if strings.Contains(got, "# c\n") || strings.ContainsAny(got, "\x7f\u0085") {
 		t.Fatalf("raw control character in a scalar:\n%s", got)
 	}
+}
+
+func TestPipelineChangesNeedTheirAuditEvent(t *testing.T) {
+	app, srv := newTestApp(t)
+	put(t, srv, "/api/flags/f", `{"project":"default"}`)
+	graph := func(node string) string {
+		return `{"nodes":[{"id":"start","type":"start"},` + node + `],"edges":[{"id":"e1","source":"start","target":"n"}]}`
+	}
+	gate := mkPipeline(t, srv, "gate", graph(`{"id":"n","type":"approval"}`))
+	flag := mkPipeline(t, srv, "flag", graph(`{"id":"n","type":"flag","params":{"env":"production","flag":"f","enabled":true}}`))
+	promote := mkPipeline(t, srv, "promote", graph(`{"id":"n","type":"promote","params":{"env":"production","version":"1.0"}}`))
+	block := func(event string) (unblock func()) {
+		t.Helper()
+		_, err := app.db.Exec(`CREATE TRIGGER block BEFORE INSERT ON events WHEN NEW.type = '` + event + `' BEGIN SELECT RAISE(ABORT, 'disk full'); END`)
+		mustNil(t, err)
+		return func() {
+			t.Helper()
+			_, err := app.db.Exec(`DROP TRIGGER block`)
+			mustNil(t, err)
+		}
+	}
+	start := func(p pipeline.Pipeline) (run pipeline.Run) {
+		t.Helper()
+		code, resp := do(t, srv, "POST", "/api/pipelines/"+p.ID+"/runs", `{}`)
+		if code != 200 {
+			t.Fatalf("start: %d %s", code, resp)
+		}
+		mustNil(t, json.Unmarshal([]byte(resp), &run))
+		return run
+	}
+	waitFor := func(run pipeline.Run, status string) {
+		t.Helper()
+		var got pipeline.Run
+		for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+			_, resp := do(t, srv, "GET", "/api/runs/"+run.ID, "")
+			mustNil(t, json.Unmarshal([]byte(resp), &got))
+			if got.Status == status {
+				return
+			}
+		}
+		t.Fatalf("run is %q, want %q", got.Status, status)
+	}
+
+	unblock := block("run.started")
+	if code, _ := do(t, srv, "POST", "/api/pipelines/"+gate.ID+"/runs", `{}`); code != 500 {
+		t.Fatalf("start without its event: %d", code)
+	}
+	if runs, err := app.pipes.ListRuns(bg, gate.ID, 0); err != nil || len(runs) != 0 {
+		t.Fatalf("runs without a start event: %+v %v", runs, err)
+	}
+	unblock()
+
+	run := start(gate)
+	waitFor(run, "waiting")
+	unblock = block("step.approved")
+	approve := "/api/runs/" + run.ID + "/steps/n/approve"
+	if code, _ := do(t, srv, "POST", approve, `{"approve":true}`); code != 500 {
+		t.Fatalf("approve without its event: %d", code)
+	}
+	unblock()
+	if code, resp := do(t, srv, "POST", approve, `{"approve":true}`); code != 200 {
+		t.Fatalf("approve again: %d %s", code, resp)
+	}
+	waitFor(run, "succeeded")
+
+	unblock = block("flag.set_by_pipeline")
+	waitFor(start(flag), "failed")
+	if st, _ := app.store.StateOf("production", "f"); st.Enabled {
+		t.Fatal("the flag changed without its event")
+	}
+	unblock()
+	waitFor(start(flag), "succeeded")
+	if st, _ := app.store.StateOf("production", "f"); !st.Enabled {
+		t.Fatal("the flag did not change")
+	}
+
+	unblock = block("release.promoted")
+	waitFor(start(promote), "failed")
+	if rels, err := app.pipes.Releases(bg); err != nil || len(rels) != 0 {
+		t.Fatalf("releases without an event: %+v %v", rels, err)
+	}
+	unblock()
 }

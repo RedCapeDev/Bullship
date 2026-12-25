@@ -2,6 +2,7 @@ package pipeline
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"net/http"
@@ -19,6 +20,7 @@ import (
 )
 
 type fakeFlags struct {
+	db     *sql.DB
 	mu     sync.Mutex
 	states map[string]store.State
 }
@@ -30,7 +32,19 @@ func (f *fakeFlags) StateOf(env, key string) (store.State, bool) {
 	return st, ok
 }
 
-func (f *fakeFlags) PutState(_ context.Context, env, key string, st store.State) error {
+func (f *fakeFlags) WithTx(ctx context.Context, fn func(*sql.Tx) error) error {
+	tx, err := f.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err := fn(tx); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func (f *fakeFlags) PutStateTx(_ context.Context, _ *sql.Tx, env, key string, st store.State) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.states[env+"/"+key] = st
@@ -60,7 +74,7 @@ func newEngine(t *testing.T, r *Repo, f Flags) *Engine {
 
 func setup(t *testing.T) (*Engine, *Repo, *fakeFlags) {
 	r := engineRepo(t)
-	f := &fakeFlags{states: map[string]store.State{}}
+	f := &fakeFlags{db: r.db, states: map[string]store.State{}}
 	return newEngine(t, r, f), r, f
 }
 
@@ -290,7 +304,7 @@ func TestFlagGateTimeout(t *testing.T) {
 	}
 
 	run := start(t, e, p.ID, nil)
-	f.PutState(context.Background(), "prod", "checkout", store.State{Enabled: true})
+	f.PutStateTx(context.Background(), nil, "prod", "checkout", store.State{Enabled: true})
 	waitRun(t, r, run.ID, "succeeded")
 }
 
@@ -427,7 +441,7 @@ func TestRollbackStartsPreviousRun(t *testing.T) {
 func TestEngineResumesAfterRestart(t *testing.T) {
 	ctx := context.Background()
 	r := engineRepo(t)
-	f := &fakeFlags{states: map[string]store.State{}}
+	f := &fakeFlags{db: r.db, states: map[string]store.State{}}
 	e := newEngine(t, r, f)
 	p := create(t, r, chain(Node{ID: "ok", Type: "approval"}, Node{ID: "pause", Type: "wait", Params: map[string]any{"seconds": 0}}))
 	run := start(t, e, p.ID, nil)
@@ -456,7 +470,7 @@ func TestEngineResumesAfterRestart(t *testing.T) {
 func TestResumeSubflowFindsChild(t *testing.T) {
 	ctx := context.Background()
 	r := engineRepo(t)
-	f := &fakeFlags{states: map[string]store.State{}}
+	f := &fakeFlags{db: r.db, states: map[string]store.State{}}
 	e := newEngine(t, r, f)
 	child := create(t, r, chain(Node{ID: "ok", Type: "approval"}))
 	parent := create(t, r, chain(Node{ID: "sub", Type: "subflow", Params: map[string]any{"pipeline": child.ID, "version": 1}}))
@@ -578,7 +592,7 @@ func TestWindowBlock(t *testing.T) {
 	opening := time.Date(2026, 12, 7, 9, 0, 0, 0, time.UTC)
 	var clock atomic.Value
 	clock.Store(opening.Add(-50 * time.Millisecond))
-	ew := NewEngine(r, &fakeFlags{states: map[string]store.State{}}, nil, func() time.Time { return clock.Load().(time.Time) })
+	ew := NewEngine(r, &fakeFlags{db: r.db, states: map[string]store.State{}}, nil, func() time.Time { return clock.Load().(time.Time) })
 	ew.Tick = 10 * time.Millisecond
 	t.Cleanup(ew.Stop)
 	run := start(t, ew, create(t, r, windowGraph("09:00", "10:00", "wait")).ID, nil)
@@ -601,7 +615,7 @@ func TestHTTPExpectMismatch(t *testing.T) {
 func TestDecideDuringStopIsKept(t *testing.T) {
 	ctx := context.Background()
 	r := engineRepo(t)
-	f := &fakeFlags{states: map[string]store.State{}}
+	f := &fakeFlags{db: r.db, states: map[string]store.State{}}
 	for i := range 20 {
 		e := newEngine(t, r, f)
 		p := create(t, r, chain(Node{ID: "ok", Type: "approval"}))
