@@ -177,7 +177,7 @@ export type ReleasePlan = {
 }
 export type ReleaseView = ReleasePlan & { milestones: ReleaseMilestone[]; checks?: MetricCheck[] }
 export type ReleaseVerb = 'advance' | 'pause' | 'resume' | 'rollback' | 'stop'
-export type SignalEndpoint = { key: string; name: string; created_at: string }
+export type SignalEndpoint = { key: string; name: string; created_at: string; old_token_until?: string }
 export type SignalRecord = { id: number; received_at: string; payload: unknown }
 export type Action = { type: 'enable_flag' | 'disable_flag'; project: string; env: string; flag: string }
 export type ActionSet = {
@@ -559,6 +559,8 @@ const asp = (key: string) => `/api/action-sets/${encodeURIComponent(key)}`
 export const signalEndpoints = {
   list: () => call<SignalEndpoint[]>('GET', '/api/signal-endpoints'),
   put: (key: string, name: string) => call<SignalEndpoint & { token?: string }>('PUT', sep(key), { name }),
+  rotate: (key: string, keep_old_seconds: number) =>
+    call<SignalEndpoint & { token: string }>('POST', `${sep(key)}/rotate`, { keep_old_seconds }),
   del: async (key: string) => {
     await call('DELETE', sep(key))
   },
@@ -634,6 +636,7 @@ export const webhooks = {
   events: () => call<string[]>('GET', '/api/webhook-events'),
   put: (key: string, input: WebhookInput) => call<Webhook & { secret?: string }>('PUT', hook(key), input),
   test: (key: string) => call<{ ok: boolean; error?: string }>('POST', `${hook(key)}/test`),
+  rotate: (key: string) => call<Webhook & { secret: string }>('POST', `${hook(key)}/rotate`),
   del: async (key: string) => {
     await call('DELETE', hook(key))
   },

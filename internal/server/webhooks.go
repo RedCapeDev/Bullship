@@ -289,6 +289,37 @@ func (a *App) PutWebhook(ctx context.Context, key string, in webhookInput) (stri
 	return secret, nil
 }
 
+func (a *App) RotateWebhookSecret(ctx context.Context, key string) (string, error) {
+	random, err := randomHex(32)
+	if err != nil {
+		return "", err
+	}
+	secret, revision := webhookSecretPrefix+random, newRevision()
+	err = a.withTx(ctx, func(tx *sql.Tx) error {
+		old, err := scanWebhook(tx.QueryRowContext(ctx, `SELECT `+webhookColumns+` FROM webhooks WHERE key=?`, key))
+		if errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("%w: webhook %s", store.ErrNotFound, key)
+		}
+		if err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE webhooks SET secret=?,revision=?,
+			failures=0,failing_since=NULL,next_attempt_at=NULL,last_error='' WHERE key=?`, secret, revision, key); err != nil {
+			return err
+		}
+		data, err := webhookState(old.Webhook)
+		if err != nil {
+			return err
+		}
+		return audit.Record(ctx, tx, audit.Event{Type: "webhook.rotated", Target: key, Data: data})
+	})
+	if err != nil {
+		return "", err
+	}
+	a.hooks.poke()
+	return secret, nil
+}
+
 func (a *App) DeleteWebhook(ctx context.Context, key string) error {
 	return a.withTx(ctx, func(tx *sql.Tx) error {
 		old, err := scanWebhook(tx.QueryRowContext(ctx, `SELECT `+webhookColumns+` FROM webhooks WHERE key=?`, key))
@@ -342,6 +373,18 @@ func (a *App) webhookRoutes(mux *http.ServeMux) {
 		reply(w, struct {
 			Webhook
 			Secret string `json:"secret,omitempty"`
+		}{h.Webhook, secret}, err)
+	}))
+	mux.Handle("POST /api/webhooks/{key}/rotate", admin(func(w http.ResponseWriter, r *http.Request) {
+		secret, err := a.RotateWebhookSecret(r.Context(), r.PathValue("key"))
+		if err != nil {
+			reply(w, nil, err)
+			return
+		}
+		h, err := a.webhook(r.Context(), r.PathValue("key"))
+		reply(w, struct {
+			Webhook
+			Secret string `json:"secret"`
 		}{h.Webhook, secret}, err)
 	}))
 	mux.Handle("DELETE /api/webhooks/{key}", admin(func(w http.ResponseWriter, r *http.Request) {

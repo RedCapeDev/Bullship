@@ -44,12 +44,12 @@ Bullship records configuration changes as audit events in the SQLite database. A
 | Role | `role.created`, `role.updated`, `role.deleted` |
 | Group | `group.created`, `group.updated`, `group.deleted` |
 | Change request | `cr.settings`, `cr.created`, `cr.updated`, `cr.submitted`, `cr.approved`, `cr.rejected`, `cr.cancelled`, `cr.scheduled`, `cr.applied`, `cr.conflict`, `cr.failed` |
-| Signal endpoint and action set | `signal_endpoint.put`, `signal_endpoint.deleted`, `action_set.put`, `action_set.deleted`, `action.run` |
+| Signal endpoint and action set | `signal_endpoint.put`, `signal_endpoint.rotated`, `signal_endpoint.deleted`, `action_set.put`, `action_set.deleted`, `action.run` |
 | Release template | `release_template.put`, `release_template.deleted` |
 | Release plan | `release.started`, `release.advanced`, `release.paused`, `release.resumed`, `release.completed`, `release.rolled_back` |
 | Experiment | `experiment.created`, `experiment.updated`, `experiment.started`, `experiment.stopped`, `experiment.shipped`, `experiment.deleted` |
 | Code references | `code_references.put`, `code_references.deleted` |
-| Webhook | `webhook.created`, `webhook.updated`, `webhook.deleted`, `webhook.disabled` |
+| Webhook | `webhook.created`, `webhook.updated`, `webhook.rotated`, `webhook.deleted`, `webhook.disabled` |
 | Pipeline | `pipeline.created`, `pipeline.saved`, `pipeline.deleted`, `run.started`, `run.cancelled`, `run.finished`, `step.approved`, `step.rejected`, `flag.set_by_pipeline`, `release.promoted` |
 
 - Change request events (`cr.*`) have `project` and `env` but no `flag`. A `flag` filter does not find them.

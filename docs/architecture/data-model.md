@@ -82,6 +82,7 @@ Migrations are the ordered list `migrations` in `internal/database/migrate.go`. 
 - Step 17 creates the code reference tables and step 18 creates `webhooks`.
 - Step 19 adds `owner`, `purpose` and `remove_by` to `flags`.
 - Step 20 adds `production` to `environments` and sets it for the key `production`.
+- Step 21 adds `old_token_hash` and `old_token_until` to `signal_endpoints`.
 
 A new database gets the environment `production`, the project `default` and the root roles `admin`, `editor` and `viewer`.
 

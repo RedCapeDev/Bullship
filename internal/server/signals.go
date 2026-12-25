@@ -2,7 +2,6 @@ package server
 
 import (
 	"context"
-	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
 	"database/sql"
@@ -29,6 +28,7 @@ const (
 	listedRuns        = 100
 	maxCooldown       = 365 * 24 * 60 * 60
 	signalTokenPrefix = "bs_sig_"
+	maxOldToken       = 7 * 24 * time.Hour
 )
 
 const (
@@ -40,6 +40,8 @@ type SignalEndpoint struct {
 	Key       string    `json:"key"`
 	Name      string    `json:"name"`
 	CreatedAt time.Time `json:"created_at"`
+
+	OldTokenUntil *time.Time `json:"old_token_until,omitempty"`
 }
 
 type SignalRecord struct {
@@ -143,12 +145,12 @@ func (a *App) PutSignalEndpoint(ctx context.Context, e SignalEndpoint) (string, 
 	if e.Name == "" {
 		e.Name = e.Key
 	}
-	random := make([]byte, 32)
-	if _, err := rand.Read(random); err != nil {
+	random, err := randomHex(32)
+	if err != nil {
 		return "", err
 	}
-	token := signalTokenPrefix + hex.EncodeToString(random)
-	err := a.withTx(ctx, func(tx *sql.Tx) error {
+	token := signalTokenPrefix + random
+	err = a.withTx(ctx, func(tx *sql.Tx) error {
 		before := json.RawMessage("null")
 		var oldName string
 		err := tx.QueryRowContext(ctx, `SELECT name FROM signal_endpoints WHERE key=?`, e.Key).Scan(&oldName)
@@ -174,6 +176,50 @@ func (a *App) PutSignalEndpoint(ctx context.Context, e SignalEndpoint) (string, 
 			return err
 		}
 		return audit.Record(ctx, tx, audit.Event{Type: "signal_endpoint.put", Target: e.Key, Before: before, Data: data})
+	})
+	if err != nil {
+		return "", err
+	}
+	return token, nil
+}
+
+func (a *App) RotateSignalToken(ctx context.Context, key string, keepOld time.Duration) (string, error) {
+	if keepOld < 0 || keepOld > maxOldToken {
+		return "", fmt.Errorf("%w: keep_old_seconds must be from 0 to %d", store.ErrInvalid, int(maxOldToken.Seconds()))
+	}
+	random, err := randomHex(32)
+	if err != nil {
+		return "", err
+	}
+	token := signalTokenPrefix + random
+	var until *time.Time
+	if keepOld > 0 {
+		end := a.now().Add(keepOld).UTC().Truncate(time.Millisecond)
+		until = &end
+	}
+	err = a.withTx(ctx, func(tx *sql.Tx) error {
+		var name, current string
+		err := tx.QueryRowContext(ctx, `SELECT name,token_hash FROM signal_endpoints WHERE key=?`, key).Scan(&name, &current)
+		if errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("%w: signal endpoint %s", store.ErrNotFound, key)
+		}
+		if err != nil {
+			return err
+		}
+		var oldHash string
+		var oldUntil sql.NullInt64
+		if until != nil {
+			oldHash, oldUntil = current, sql.NullInt64{Int64: until.UnixMilli(), Valid: true}
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE signal_endpoints SET token_hash=?,old_token_hash=?,old_token_until=? WHERE key=?`,
+			hashToken(token), oldHash, oldUntil, key); err != nil {
+			return err
+		}
+		data, err := json.Marshal(map[string]any{"key": key, "name": name, "old_token_until": until})
+		if err != nil {
+			return err
+		}
+		return audit.Record(ctx, tx, audit.Event{Type: "signal_endpoint.rotated", Target: key, Data: data})
 	})
 	if err != nil {
 		return "", err
@@ -223,7 +269,7 @@ func (a *App) DeleteSignalEndpoint(ctx context.Context, key string) error {
 }
 
 func (a *App) SignalEndpoints() ([]SignalEndpoint, error) {
-	rows, err := a.db.Query(`SELECT key,name,created_at FROM signal_endpoints ORDER BY key`)
+	rows, err := a.db.Query(`SELECT key,name,created_at,old_token_until FROM signal_endpoints ORDER BY key`)
 	if err != nil {
 		return nil, err
 	}
@@ -232,10 +278,11 @@ func (a *App) SignalEndpoints() ([]SignalEndpoint, error) {
 	for rows.Next() {
 		var e SignalEndpoint
 		var created int64
-		if err := rows.Scan(&e.Key, &e.Name, &created); err != nil {
+		var until sql.NullInt64
+		if err := rows.Scan(&e.Key, &e.Name, &created, &until); err != nil {
 			return nil, err
 		}
-		e.CreatedAt = time.UnixMilli(created).UTC()
+		e.CreatedAt, e.OldTokenUntil = time.UnixMilli(created).UTC(), a.stillAhead(until)
 		out = append(out, e)
 	}
 	return out, rows.Err()
@@ -244,12 +291,20 @@ func (a *App) SignalEndpoints() ([]SignalEndpoint, error) {
 func (a *App) signalEndpoint(key string) (SignalEndpoint, error) {
 	e := SignalEndpoint{Key: key}
 	var created int64
-	err := a.db.QueryRow(`SELECT name,created_at FROM signal_endpoints WHERE key=?`, key).Scan(&e.Name, &created)
+	var until sql.NullInt64
+	err := a.db.QueryRow(`SELECT name,created_at,old_token_until FROM signal_endpoints WHERE key=?`, key).Scan(&e.Name, &created, &until)
 	if errors.Is(err, sql.ErrNoRows) {
 		return e, fmt.Errorf("%w: signal endpoint %s", store.ErrNotFound, key)
 	}
-	e.CreatedAt = time.UnixMilli(created).UTC()
+	e.CreatedAt, e.OldTokenUntil = time.UnixMilli(created).UTC(), a.stillAhead(until)
 	return e, err
+}
+
+func (a *App) stillAhead(at sql.NullInt64) *time.Time {
+	if t := timeFrom(at); t != nil && a.now().Before(*t) {
+		return t
+	}
+	return nil
 }
 
 func (a *App) Signals(endpoint string, limit int) ([]SignalRecord, error) {
@@ -300,14 +355,18 @@ func (a *App) recordSignal(ctx context.Context, endpoint string, raw []byte) (in
 var errSignalToken = fmt.Errorf("%w: invalid signal token", auth.ErrUnauthorized)
 
 func (a *App) endpointTokenOK(key, token string) (bool, error) {
-	stored := hashToken("")
-	err := a.db.QueryRow(`SELECT token_hash FROM signal_endpoints WHERE key=?`, key).Scan(&stored)
+	current := hashToken("")
+	var old string
+	var until sql.NullInt64
+	err := a.db.QueryRow(`SELECT token_hash,old_token_hash,old_token_until FROM signal_endpoints WHERE key=?`, key).Scan(&current, &old, &until)
 	found := err == nil
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return false, err
 	}
-	match := subtle.ConstantTimeCompare([]byte(stored), []byte(hashToken(token))) == 1
-	return found && match, nil
+	sent := []byte(hashToken(token))
+	isCurrent := subtle.ConstantTimeCompare([]byte(current), sent) == 1
+	isOld := subtle.ConstantTimeCompare([]byte(old), sent) == 1 && a.stillAhead(until) != nil
+	return found && (isCurrent || isOld), nil
 }
 
 func (a *App) receiveSignal(w http.ResponseWriter, r *http.Request) {
@@ -696,6 +755,26 @@ func (a *App) registerSignalRoutes(mux *http.ServeMux) {
 		reply(w, struct {
 			SignalEndpoint
 			Token string `json:"token,omitempty"`
+		}{e, token}, err)
+	}))
+	mux.Handle("POST /api/signal-endpoints/{key}/rotate", admin(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			KeepOldSeconds int `json:"keep_old_seconds"`
+		}
+		if err := decode(w, r, &body); err != nil {
+			reply(w, nil, err)
+			return
+		}
+		seconds := min(max(body.KeepOldSeconds, -1), int(maxOldToken.Seconds())+1)
+		token, err := a.RotateSignalToken(r.Context(), r.PathValue("key"), time.Duration(seconds)*time.Second)
+		if err != nil {
+			reply(w, nil, err)
+			return
+		}
+		e, err := a.signalEndpoint(r.PathValue("key"))
+		reply(w, struct {
+			SignalEndpoint
+			Token string `json:"token"`
 		}{e, token}, err)
 	}))
 	mux.Handle("DELETE /api/signal-endpoints/{key}", admin(func(w http.ResponseWriter, r *http.Request) {

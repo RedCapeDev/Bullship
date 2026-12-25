@@ -74,13 +74,13 @@ var EventTypes = []string{
 	"group.created", "group.updated", "group.deleted", "access.updated",
 	"cr.settings", "cr.created", "cr.updated", "cr.submitted", "cr.approved", "cr.rejected", "cr.cancelled",
 	"cr.scheduled", "cr.applied", "cr.conflict", "cr.failed",
-	"signal_endpoint.put", "signal_endpoint.deleted",
+	"signal_endpoint.put", "signal_endpoint.rotated", "signal_endpoint.deleted",
 	"action_set.put", "action_set.deleted", "action.run",
 	"release_template.put", "release_template.deleted",
 	"release.started", "release.advanced", "release.paused", "release.resumed", "release.completed", "release.rolled_back",
 	"experiment.created", "experiment.updated", "experiment.started", "experiment.stopped", "experiment.shipped", "experiment.deleted",
 	"code_references.put", "code_references.deleted",
-	"webhook.created", "webhook.updated", "webhook.deleted", "webhook.disabled",
+	"webhook.created", "webhook.updated", "webhook.rotated", "webhook.deleted", "webhook.disabled",
 }
 
 func WithTx(ctx context.Context, db *sql.DB, fn func(*sql.Tx) error) error {

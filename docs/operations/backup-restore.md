@@ -61,7 +61,7 @@ Changes made between the `restore` command and the restart are lost.
 
 After a restore, webhooks continue from the position in the backup, so receivers can get some events again.
 
-A restore brings back the database as it was: API keys made in the UI return, and a key revoked after the backup works again. Revoke it again. Static keys come from Secrets, so a restore does not change them.
+A restore brings back the database as it was: API keys made in the UI return, and a key revoked after the backup works again. Revoke it again. The same is true for signal tokens and webhook secrets that you rotated after the backup: rotate them again. Static keys come from Secrets, so a restore does not change them.
 
 To go back to the database that a restore replaced, run `bullship restore /data/bullship.db.before-restore` and restart.
 

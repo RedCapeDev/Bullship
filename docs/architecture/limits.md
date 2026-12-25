@@ -64,7 +64,6 @@ Each row is a limit that the code has on purpose or for now. Add a row in the sa
 | Actions run inside the signal request | A crash during the actions can lose the run record |
 | A failed action is not retried and still starts the cooldown | The answer is 202, so the sender does not retry |
 | Each request reads SQLite, also a rejected one | A flood of signals slows writes |
-| Endpoint tokens cannot be rotated | Delete the action sets and the endpoint, then create them again |
 | A key with a dot can have the same path as a nested value | Which one a filter sees is not defined |
 | Action runs are deleted only with their action set | The table grows. The API returns the newest 100 |
 | Deleting a service account, flag, environment or project does not check action sets | The next run fails and records why |
@@ -91,7 +90,6 @@ Each row is a limit that the code has on purpose or for now. Add a row in the sa
 | Delivery is at least once | A receiver can get an event again | Skip event ids that you already handled |
 | A webhook more than 10,000 events behind skips the oldest | Those events are not sent | Watch `skipped`, and use the [audit export](../guides/audit.md#export-as-ndjson) |
 | With `HTTPS_PROXY` the proxy resolves the name again | The server's address check can be passed by a proxy with other DNS, or by DNS rebinding | Restrict the proxy |
-| The secret cannot be rotated | Rotation needs a new webhook | Delete it and create it again |
 
 ## Code references
 

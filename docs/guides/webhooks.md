@@ -20,7 +20,7 @@ curl -X PUT "$BULLSHIP_URL/api/webhooks/audit-feed" \
   -d '{"url":"http://localhost:9000/bullship","events":["state.updated","flag.deleted"],"projects":["default"]}'
 ```
 
-The first answer holds `secret`, which starts with `bs_whsec_`. It is shown only once. To get a new secret, delete the webhook and create it again. The URL is treated as a secret too: the API returns only its host.
+The first answer holds `secret`, which starts with `bs_whsec_`. It is shown only once. `POST /api/webhooks/{key}/rotate`, or "Rotate" on the Webhooks page, replaces it and returns the new secret once. The old secret stops working at once. Deliveries that the receiver refuses until it has the new secret are [tried again](#delivery-and-retries). The webhook keeps its filters and its position, and its failure state is cleared. The URL is treated as a secret too: the API returns only its host.
 
 | Field | Default | Meaning |
 |---|---|---|
@@ -136,6 +136,7 @@ The server refuses link-local addresses (which include `169.254.169.254`), unspe
 | `GET /api/webhooks` | List webhooks |
 | `GET /api/webhook-events` | List event types for `events` |
 | `PUT /api/webhooks/{key}` | Create or change a webhook |
+| `POST /api/webhooks/{key}/rotate` | Replace the signing secret |
 | `DELETE /api/webhooks/{key}` | Delete a webhook |
 | `POST /api/webhooks/{key}/test` | Send a test event |
 

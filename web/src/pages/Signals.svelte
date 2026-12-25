@@ -80,6 +80,41 @@
     }
   }
 
+  let rotating = $state('')
+  let rotateError = $state('')
+  let rotateBusy = $state(false)
+  let rotateDialog: HTMLDialogElement | undefined = $state()
+  let keepOldSeconds = $state(0)
+
+  $effect(() => {
+    if (rotating) rotateDialog?.showModal()
+    else rotateDialog?.close()
+  })
+
+  function askRotate(key: string) {
+    rotateError = ''
+    keepOldSeconds = 0
+    rotating = key
+  }
+
+  async function rotate() {
+    const key = rotating
+    rotateBusy = true
+    rotateError = ''
+    try {
+      const res = await signalEndpoints.rotate(key, keepOldSeconds)
+      secret = { key, token: res.token }
+      copied = false
+      if (rotating === key) rotating = ''
+      await load()
+    } catch (e) {
+      if (rotating === key) rotateError = errMsg(e)
+      else notify(`${key}: ${errMsg(e)}`, 'err')
+    } finally {
+      rotateBusy = false
+    }
+  }
+
   async function copy() {
     try {
       await navigator.clipboard.writeText(secret?.token ?? '')
@@ -233,7 +268,7 @@
 
   {#if secret}
     <div class="secret">
-      <p><b>Token for {secret.key} created</b><small>Copy it now. It won't be shown again. Send it as a bearer token to {url(secret.key)}</small></p>
+      <p><b>New token for {secret.key}</b><small>Copy it now. It won't be shown again. Send it as a bearer token to {url(secret.key)}</small></p>
       <div>
         <code>{secret.token}</code>
         <button class="primary" type="button" onclick={copy}>{#if copied}<Check size={15} />{:else}<Copy size={15} />{/if}{copied ? 'Copied' : 'Copy'}</button>
@@ -264,15 +299,16 @@
   {/if}
 
   <div class="table" aria-busy={loading}>
-    <div class="grid" style="--cols: minmax(0,1.4fr) minmax(0,1.6fr) 170px 250px; --min: 760px">
+    <div class="grid" style="--cols: minmax(0,1.4fr) minmax(0,1.6fr) 170px 330px; --min: 840px">
       <div class="tr th"><span>Endpoint</span><span>URL</span><span>Created</span><span></span></div>
       {#each endpoints as e (e.key)}
         <div class="tr">
-          <div class="cell"><b class="mono">{e.key}</b><small>{e.name}</small></div>
+          <div class="cell"><b class="mono">{e.key}</b><small>{e.name}</small>{#if e.old_token_until}<small>Old token works until {when(e.old_token_until)}</small>{/if}</div>
           <span class="mono clip">{url(e.key)}</span>
           <span class="dim">{when(e.created_at)}</span>
           <div class="row-end">
             <button class="sm" type="button" onclick={() => showPayloads(e.key)}>Recent payloads</button>
+            <button class="sm" type="button" aria-label="Rotate token of {e.key}" disabled={!!secret} title={secret ? 'Copy the new token above first, then choose Done' : undefined} onclick={() => askRotate(e.key)}>Rotate</button>
             <RowDelete onconfirm={() => remove(() => signalEndpoints.del(e.key), `${e.key} deleted`)} />
           </div>
         </div>
@@ -455,7 +491,29 @@
   {/if}
 </div>
 
+<dialog bind:this={rotateDialog} aria-labelledby="rotate-title" oncancel={(e) => rotateBusy && e.preventDefault()} onclose={() => (rotating = '')}>
+  {#if rotating}
+    <b id="rotate-title">Rotate the token of {rotating}?</b>
+    <p>You get a new token. Put it in every system that sends signals to this endpoint.</p>
+    {#if endpoints.find((e) => e.key === rotating)?.old_token_until}
+      <p>The last rotation kept an older token. That one stops now in any case. "Old token" below is the one from the last rotation.</p>
+    {/if}
+    <label class="overlap">Old token
+      <select bind:value={keepOldSeconds}>
+        <option value={0}>Stop it now</option>
+        <option value={86400}>Keep it for 24 hours</option>
+      </select>
+    </label>
+    <p class="error" role="alert">{rotateError}</p>
+    <div>
+      <button class="secondary" type="button" disabled={rotateBusy} onclick={() => (rotating = '')}>Cancel</button>
+      <button class="primary" type="button" disabled={rotateBusy} aria-busy={rotateBusy} onclick={rotate}>{#if rotateBusy}<Spinner />{/if}Rotate token</button>
+    </div>
+  {/if}
+</dialog>
+
 <style>
+  .overlap { display: grid; gap: 6px; margin-bottom: 16px; }
   .fields .check { flex-direction: row; align-items: center; align-self: end; height: 42px; }
   .fields .check input { height: auto; }
   .end { align-self: end; }
