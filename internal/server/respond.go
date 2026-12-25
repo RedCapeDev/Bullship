@@ -40,6 +40,8 @@ func reply(w http.ResponseWriter, v any, err error) {
 			code = http.StatusUnauthorized
 		case errors.Is(err, auth.ErrForbidden):
 			code = http.StatusForbidden
+		case errors.Is(err, auth.ErrTooManyAttempts):
+			code = http.StatusTooManyRequests
 		}
 		if code == http.StatusInternalServerError {
 			// The cause can hold SQLite text: it goes to the log, not to the client.

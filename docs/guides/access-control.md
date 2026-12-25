@@ -70,7 +70,9 @@ curl -c cookies.txt -X POST "$BULLSHIP_URL/api/auth/login" \
   -d '{"email":"admin@example.com","password":"correct horse"}'
 ```
 
-The response is the user object and a session cookie. A wrong email, a wrong password, a disabled user and a user without a password all get 401 `unauthorized: invalid email or password`. The server does not limit sign-in attempts. Set a rate limit at your proxy.
+The response is the user object and a session cookie. A wrong email, a wrong password, a disabled user and a user without a password all get 401 `unauthorized: invalid email or password`.
+
+After 10 attempts for one email from one client address within 15 minutes, further attempts get 429 with a `Retry-After` header until the 15 minutes end, also with the right password. A successful sign-in resets the count, and so does a server restart. IPv6 addresses count per /64 network. More than 4 sign-ins at the same time from one address also get 429. The limit covers password sign-in only. Set [`BULLSHIP_TRUSTED_PROXIES`](../reference/configuration.md), or all users share the address of the proxy and one of them can block an email for the others.
 
 | Session property | Value |
 |---|---|
@@ -78,7 +80,7 @@ The response is the user object and a session cookie. A wrong email, a wrong pas
 | Lifetime | 12 hours from sign-in. Requests do not extend it |
 | Attributes | `HttpOnly`, `SameSite=Lax`, `Path=/`. `Secure` when `X-Forwarded-Proto` is `https` |
 | Storage | SQLite keeps a hash of the token. Sessions survive a restart |
-| Ends early | Sign-out, or the user is disabled or deleted. A password change does not end sessions |
+| Ends early | Sign-out, a new password, or the user is disabled or deleted |
 
 `GET /api/auth/me` returns the caller of any credential:
 
@@ -211,9 +213,9 @@ curl -X POST "$BULLSHIP_URL/api/users" \
 | `root_role` | required | optional | An existing root role |
 | `disabled` | no | optional | Boolean |
 
-An update changes only the fields you send. Disabling, demoting or deleting the last enabled admin returns 409. An unknown id returns 404. Deleting a user removes their sessions, group memberships and project assignments. Deleting a user, or sending `disabled` or `root_role`, ends all open streams. Clients with a valid key reconnect.
+An update changes only the fields you send. Disabling, demoting or deleting the last enabled admin returns 409. An unknown id returns 404. A new password and disabling a user end all sessions of that user. Deleting a user removes their sessions, group memberships and project assignments. Deleting a user, or sending `password`, `disabled` or `root_role`, ends all open streams. Clients with a valid key reconnect.
 
-`GET /api/admin/login-history?limit=50` returns sign-in attempts, newest first. The default limit is 50. Each entry has `id`, `at`, `email`, `user_id`, `method` (`password` or `oidc`), `ok`, `reason`, `ip` and `user_agent`.
+`GET /api/admin/login-history?limit=50` returns sign-in attempts, newest first. The default limit is 50. Each entry has `id`, `at`, `email`, `user_id`, `method` (`password` or `oidc`), `ok`, `reason`, `ip` and `user_agent`. Attempts that got 429 are not listed.
 
 ## Permissions and built-in roles
 

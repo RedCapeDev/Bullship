@@ -276,7 +276,6 @@ func TestNobodyGrantsMoreThanTheyHold(t *testing.T) {
 		{"password of an admin", "PUT", user(adminID), `{"password":"battery staple"}`, 403},
 		{"password of a hidden project member", "PUT", user(member.ID), `{"password":"battery staple"}`, 403},
 		{"password of a viewer", "PUT", user(viewerID), `{"password":"battery staple"}`, 200},
-		{"own password", "PUT", user(delegateID), `{"password":"battery staple"}`, 200},
 		{"enable an editor", "PUT", user(off.ID), `{"disabled":false}`, 403},
 		{"rename an editor with the same role", "PUT", user(editorID), `{"name":"Ed","root_role":"editor"}`, 200},
 		{"disable an editor", "PUT", user(editorID), `{"disabled":true}`, 200},
@@ -306,6 +305,7 @@ func TestNobodyGrantsMoreThanTheyHold(t *testing.T) {
 
 		{"default role admin", "PUT", "/api/settings/default_root_role", `"admin"`, 403},
 		{"default role viewer", "PUT", "/api/settings/default_root_role", `"viewer"`, 200},
+		{"own password", "PUT", user(delegateID), `{"password":"battery staple"}`, 200},
 	})
 }
 
