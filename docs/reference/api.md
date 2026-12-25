@@ -267,6 +267,7 @@ The actions are `advance`, `pause`, `resume` and `rollback`.
 | `POST /api/signals/{endpoint}` | Signal endpoint token | [Signals](../guides/signals.md) |
 | `GET /api/signal-endpoints` | Admin | [Signals](../guides/signals.md) |
 | `PUT /api/signal-endpoints/{key}` | Admin | [Signals](../guides/signals.md) |
+| `POST /api/signal-endpoints/{key}/rotate` | Admin | [Signals](../guides/signals.md#rotate-the-token) |
 | `DELETE /api/signal-endpoints/{key}` | Admin | [Signals](../guides/signals.md) |
 | `GET /api/signal-endpoints/{key}/signals` | Admin | [Signals](../guides/signals.md) |
 | `GET /api/action-sets` | Admin | [Signals](../guides/signals.md) |
@@ -288,6 +289,7 @@ The actions are `advance`, `pause`, `resume` and `rollback`.
 | `GET /api/webhooks` | Admin | [Webhooks](../guides/webhooks.md) |
 | `GET /api/webhook-events` | Admin | [Webhooks](../guides/webhooks.md) |
 | `PUT /api/webhooks/{key}` | Admin | [Webhooks](../guides/webhooks.md) |
+| `POST /api/webhooks/{key}/rotate` | Admin | [Webhooks](../guides/webhooks.md) |
 | `DELETE /api/webhooks/{key}` | Admin | [Webhooks](../guides/webhooks.md) |
 | `POST /api/webhooks/{key}/test` | Admin | [Webhooks](../guides/webhooks.md) |
 

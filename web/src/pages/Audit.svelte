@@ -17,7 +17,7 @@
     'group.created', 'group.updated', 'group.deleted', 'access.updated',
     'pipeline.created', 'pipeline.saved', 'pipeline.deleted', 'run.started', 'run.finished',
     'run.cancelled', 'step.approved', 'step.rejected', 'release.promoted', 'flag.set_by_pipeline',
-    'webhook.created', 'webhook.updated', 'webhook.deleted', 'webhook.disabled',
+    'webhook.created', 'webhook.updated', 'webhook.rotated', 'webhook.deleted', 'webhook.disabled',
     'http.POST', 'http.PUT', 'http.PATCH', 'http.DELETE',
   ]
   const pageSize = 50

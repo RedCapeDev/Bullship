@@ -80,6 +80,39 @@
     }
   }
 
+  let rotating = $state('')
+  let rotateError = $state('')
+  let rotateBusy = $state(false)
+  let rotateDialog: HTMLDialogElement | undefined = $state()
+
+  $effect(() => {
+    if (rotating) rotateDialog?.showModal()
+    else rotateDialog?.close()
+  })
+
+  function askRotate(key: string) {
+    rotateError = ''
+    rotating = key
+  }
+
+  async function rotate() {
+    const key = rotating
+    rotateBusy = true
+    rotateError = ''
+    try {
+      const res = await webhooks.rotate(key)
+      secret = { key, value: res.secret }
+      copied = false
+      if (rotating === key) rotating = ''
+      await load()
+    } catch (e) {
+      if (rotating === key) rotateError = errMsg(e)
+      else notify(`${key}: ${errMsg(e)}`, 'err')
+    } finally {
+      rotateBusy = false
+    }
+  }
+
   async function copy() {
     try {
       await navigator.clipboard.writeText(secret?.value ?? '')
@@ -184,7 +217,7 @@
   {/if}
 
   <div class="table" aria-busy={loading}>
-    <div class="grid" style="--cols: minmax(0,1.3fr) 130px 160px minmax(0,1.4fr) 220px; --min: 880px">
+    <div class="grid" style="--cols: minmax(0,1.3fr) 130px 160px minmax(0,1.4fr) 290px; --min: 950px">
       <div class="tr th"><span>Webhook</span><span>State</span><span>Last delivery</span><span>Last error</span><span></span></div>
       {#each hooks as h (h.key)}
         <div class="tr">
@@ -201,6 +234,7 @@
               >{#if testing === h.key}<Spinner size={12} />{/if}Test</button
             >
             <button class="sm" type="button" onclick={() => open(h)}>Edit</button>
+            <button class="sm" type="button" aria-label="Rotate secret of {h.key}" disabled={!!secret} title={secret ? 'Copy the new secret above first, then choose Done' : undefined} onclick={() => askRotate(h.key)}>Rotate</button>
             <RowDelete onconfirm={() => remove(h.key)} />
           </div>
         </div>
@@ -210,6 +244,18 @@
     </div>
   </div>
 </div>
+
+<dialog bind:this={rotateDialog} aria-labelledby="rotate-title" oncancel={(e) => rotateBusy && e.preventDefault()} onclose={() => (rotating = '')}>
+  {#if rotating}
+    <b id="rotate-title">Rotate the signing secret of {rotating}?</b>
+    <p>The old secret stops working at once. A receiver that checks signatures refuses deliveries until it has the new secret. Bullship tries them again.</p>
+    <p class="error" role="alert">{rotateError}</p>
+    <div>
+      <button class="secondary" type="button" disabled={rotateBusy} onclick={() => (rotating = '')}>Cancel</button>
+      <button class="primary" type="button" disabled={rotateBusy} aria-busy={rotateBusy} onclick={rotate}>{#if rotateBusy}<Spinner />{/if}Rotate secret</button>
+    </div>
+  {/if}
+</dialog>
 
 <style>
   .actions { display: flex; gap: 8px; }
