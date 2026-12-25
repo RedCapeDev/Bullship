@@ -488,7 +488,10 @@ func (a *App) releaseAdvanceJob(ctx context.Context, tx *sql.Tx, ref string) err
 	ctx = auth.WithPrincipal(ctx, auth.Principal{Kind: "user", UserID: p.startedBy})
 	err = a.advancePlan(ctx, tx, &p)
 	if refused(err) {
-		return a.pausePlan(ctx, tx, &p, err.Error())
+		if pauseErr := a.pausePlan(ctx, tx, &p, err.Error()); pauseErr != nil {
+			return pauseErr
+		}
+		return fmt.Errorf("%w: release plan %d paused: %v", store.ErrOutcomeStored, id, err)
 	}
 	return err
 }

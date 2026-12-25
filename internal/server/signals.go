@@ -759,6 +759,7 @@ func (a *App) runActionSets(ctx context.Context, endpoint string, signalID int64
 	sets, err := a.queryActionSets(ctx, `WHERE endpoint=? AND enabled=1`, endpoint)
 	if err != nil {
 		slog.Error("load action sets", "endpoint", endpoint, "err", err)
+		a.ops.countWork(workActionSet, false)
 		return fired
 	}
 	for _, s := range sets {
@@ -768,6 +769,7 @@ func (a *App) runActionSets(ctx context.Context, endpoint string, signalID int64
 		claimed, err := a.claimCooldown(ctx, s.Key, s.CooldownSeconds, a.now())
 		if err != nil {
 			slog.Error("claim action set cooldown", "set", s.Key, "err", err)
+			a.ops.countWork(workActionSet, false)
 		}
 		if !claimed {
 			continue
@@ -806,13 +808,15 @@ func (a *App) runActionSet(ctx context.Context, s ActionSet, signalID int64) err
 	if err != nil {
 		return err
 	}
-	return a.withTx(ctx, func(tx *sql.Tx) error {
+	err = a.withTx(ctx, func(tx *sql.Tx) error {
 		if _, err := tx.ExecContext(ctx, `INSERT INTO action_runs(action_set,at,signal_id,status,results) VALUES(?,?,?,?,?)`,
 			s.Key, a.now().UnixMilli(), signalID, status, string(encoded)); err != nil {
 			return err
 		}
 		return audit.Record(ctx, tx, audit.Event{Type: "action.run", Target: s.Key, Data: data})
 	})
+	a.ops.countWork(workActionSet, status == "ok" && err == nil)
+	return err
 }
 
 func (a *App) registerSignalRoutes(mux *http.ServeMux) {

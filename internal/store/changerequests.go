@@ -652,7 +652,10 @@ func (s *Store) runCR(ctx context.Context, tx *sql.Tx, ref string) error {
 	if cr.State != "scheduled" {
 		return nil
 	}
-	_, err = s.applyCRTx(ctx, tx, id, "run")
+	cr, err = s.applyCRTx(ctx, tx, id, "run")
+	if err == nil && cr.State != "applied" {
+		return fmt.Errorf("%w: change request %d ended in %s: %s", ErrOutcomeStored, id, cr.State, cr.Error)
+	}
 	return err
 }
 

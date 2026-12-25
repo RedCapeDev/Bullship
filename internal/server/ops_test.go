@@ -3,6 +3,7 @@ package server
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
@@ -35,6 +36,39 @@ func TestProbesAndMetrics(t *testing.T) {
 		if !strings.Contains(body, want) {
 			t.Errorf("metrics lack %q:\n%s", want, body)
 		}
+	}
+	for _, work := range []string{"action_set", "webhook", "cr.apply", "release.advance", "insights.flush", "audit.purge"} {
+		if !strings.Contains(body, fmt.Sprintf("bullship_background_runs_total{work=%q,result=\"failed\"} 0\n", work)) {
+			t.Errorf("no failed series for %s before the first failure:\n%s", work, body)
+		}
+	}
+}
+
+func workRuns(t *testing.T, a *App, work, result string) string {
+	t.Helper()
+	rec := httptest.NewRecorder()
+	a.metricsHandler().ServeHTTP(rec, httptest.NewRequest("GET", "/metrics", nil))
+	_, after, _ := strings.Cut(rec.Body.String(), fmt.Sprintf("bullship_background_runs_total{work=%q,result=%q} ", work, result))
+	count, _, _ := strings.Cut(after, "\n")
+	return count
+}
+
+func TestBackgroundRunsAreCounted(t *testing.T) {
+	a, srv := newTestApp(t)
+	tok := mkEndpoint(t, srv, "alertmanager")
+	sa := seedKillSwitch(t, a, srv, "admin")
+	put(t, srv, "/api/action-sets/s", actionSetBody(sa, 0))
+	fire := func() { doAs(t, srv, tok, "POST", "/api/signals/alertmanager", alertJSON(t)) }
+	fire()
+	if ok, failed := workRuns(t, a, "action_set", "ok"), workRuns(t, a, "action_set", "failed"); ok != "1" || failed != "0" {
+		t.Errorf("after a good run: ok %s, failed %s", ok, failed)
+	}
+	if code, _ := do(t, srv, "DELETE", "/api/flags/kill-switch", ""); code != 200 {
+		t.Fatalf("delete flag: %d", code)
+	}
+	fire()
+	if ok, failed := workRuns(t, a, "action_set", "ok"), workRuns(t, a, "action_set", "failed"); ok != "1" || failed != "1" {
+		t.Errorf("after a failed run: ok %s, failed %s", ok, failed)
 	}
 }
 

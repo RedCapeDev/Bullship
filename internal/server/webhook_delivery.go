@@ -281,7 +281,13 @@ func (d *webhookDispatcher) skipAhead(h *webhookRow, newest int64) error {
 	return err
 }
 
-func (d *webhookDispatcher) deliver(key string) error {
+func (d *webhookDispatcher) deliver(key string) (err error) {
+	var sent, accepted bool
+	defer func() {
+		if (sent || err != nil) && d.ctx.Err() == nil {
+			d.app.ops.countWork(workWebhook, accepted && err == nil)
+		}
+	}()
 	h, err := scanWebhook(d.app.db.QueryRowContext(d.ctx, `SELECT `+webhookColumns+` FROM webhooks WHERE key=?`, key))
 	if errors.Is(err, sql.ErrNoRows) || (err == nil && !h.Enabled) {
 		return nil
@@ -315,6 +321,7 @@ func (d *webhookDispatcher) deliver(key string) error {
 	if err != nil {
 		return err
 	}
+	sent, accepted = true, failure == ""
 	if failure == "" {
 		ctx := context.WithoutCancel(d.ctx)
 		return d.app.withTx(ctx, func(tx *sql.Tx) error {

@@ -547,6 +547,11 @@ func TestCRScheduleWithoutApproval(t *testing.T) {
 			if got.State != tt.state || !strings.Contains(got.Error, tt.errText) || stateOf(t, a, "production", "f").Enabled != tt.enabled {
 				t.Fatalf("request %+v, flag %+v", got, stateOf(t, a, "production", "f"))
 			}
+			result := "failed"
+			if tt.enabled {
+				result = "ok"
+			}
+			waitForCR(t, 5*time.Second, func() bool { return workRuns(t, a, "cr.apply", result) == "1" })
 			events, err := a.store.Events(store.EventQuery{Type: "cr.scheduled"})
 			if err != nil || len(events) != 1 {
 				t.Fatalf("cr.scheduled events: %+v %v", events, err)

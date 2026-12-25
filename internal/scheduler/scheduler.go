@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
+	"slices"
 	"sync"
 	"time"
 
@@ -36,6 +38,7 @@ type Scheduler struct {
 	started  bool
 
 	writeLock sync.Locker
+	onRun     func(name string, err error)
 }
 
 func New(db *sql.DB, now func() time.Time) *Scheduler {
@@ -61,6 +64,30 @@ func (s *Scheduler) SetWriteLock(lock sync.Locker) {
 	s.mu.Lock()
 	s.writeLock = lock
 	s.mu.Unlock()
+}
+
+func (s *Scheduler) OnRun(fn func(name string, err error)) {
+	s.mu.Lock()
+	s.onRun = fn
+	s.mu.Unlock()
+}
+
+func (s *Scheduler) report(name string, err error) {
+	if errors.Is(err, context.Canceled) {
+		return
+	}
+	s.mu.Lock()
+	fn := s.onRun
+	s.mu.Unlock()
+	if fn != nil {
+		fn(name, err)
+	}
+}
+
+func (s *Scheduler) Names() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Concat(slices.Collect(maps.Keys(s.handlers)), slices.Collect(maps.Keys(s.periodic)))
 }
 
 func (s *Scheduler) Schedule(ctx context.Context, tx *sql.Tx, kind, ref string, due time.Time) (int64, error) {
@@ -259,8 +286,12 @@ func (s *Scheduler) runPeriodic(ctx context.Context, now time.Time) {
 		if ctx.Err() != nil {
 			return
 		}
-		if err := callPeriodic(ctx, task.fn); err != nil {
+		err := callPeriodic(ctx, task.fn)
+		if err != nil {
 			slog.Error("scheduler: periodic task failed", "name", name, "err", err)
+		}
+		if ctx.Err() == nil {
+			s.report(name, err)
 		}
 		s.mu.Lock()
 		if s.periodic[name] == task {
@@ -327,9 +358,10 @@ func (s *Scheduler) runNext(ctx context.Context, now time.Time) (bool, error) {
 		s.DiscardAfterCommit(tx)
 		return false, nil
 	}
-	if err != nil {
+	if err != nil && !errors.Is(err, store.ErrOutcomeStored) {
 		tx.Rollback()
 		s.DiscardAfterCommit(tx)
+		s.report(kind, err)
 		if markErr := s.markFailed(ctx, id, err); markErr != nil {
 			return false, markErr
 		}
@@ -339,13 +371,19 @@ func (s *Scheduler) runNext(ctx context.Context, now time.Time) (bool, error) {
 	if _, err := tx.ExecContext(ctx, `UPDATE jobs SET state='done',error='' WHERE id=? AND state='pending'`, id); err != nil {
 		tx.Rollback()
 		s.DiscardAfterCommit(tx)
+		s.report(kind, err)
 		return false, err
 	}
 	if err := tx.Commit(); err != nil {
 		s.DiscardAfterCommit(tx)
+		s.report(kind, err)
 		return false, err
 	}
 	s.RunAfterCommit(tx)
+	if err != nil {
+		slog.Warn("scheduler: job did not take effect", "id", id, "kind", kind, "ref", ref, "err", err)
+	}
+	s.report(kind, err)
 	return true, nil
 }
 
