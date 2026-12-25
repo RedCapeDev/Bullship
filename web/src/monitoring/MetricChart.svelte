@@ -146,14 +146,12 @@
     gap: 8px;
   }
   figcaption b {
-    font-size: 12px;
+    font-size: var(--text-xs);
     font-weight: 600;
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
     color: var(--strong);
   }
   figcaption small {
-    font-size: 11.5px;
+    font-size: var(--text-xs);
     color: var(--faint);
   }
   .plot {
@@ -176,7 +174,7 @@
   }
   .plot :global(.lc-axis-tick-label),
   .plot :global(.lc-text) {
-    font-size: 11px;
+    font-size: var(--text-xs);
     fill: var(--muted);
     font-variant-numeric: tabular-nums;
   }
@@ -192,7 +190,7 @@
   }
   .plot :global(.lc-annotation-line-label) {
     fill: var(--soft);
-    font-size: 10.5px;
+    font-size: var(--text-xs);
   }
   :global(.lc-tooltip-root) {
     --color-surface-100: var(--panel);
@@ -203,7 +201,7 @@
     border: 1px solid var(--line-strong);
     border-radius: 14px !important;
     box-shadow: var(--shadow);
-    font-size: 12px !important;
+    font-size: var(--text-xs) !important;
   }
   .legend {
     display: flex;
@@ -221,7 +219,7 @@
     background: transparent;
     color: var(--soft);
     font-family: var(--mono);
-    font-size: 11.5px;
+    font-size: var(--text-xs);
   }
   .legend button:hover {
     background: var(--hover);
@@ -246,7 +244,7 @@
     height: 200px;
     display: grid;
     place-items: center;
-    font-size: 12.5px;
+    font-size: var(--text-sm);
     color: var(--faint);
   }
 </style>

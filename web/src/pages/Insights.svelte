@@ -220,17 +220,17 @@
 
 <style>
   .filters { display: flex; flex-wrap: wrap; gap: 14px; }
-  .filters label { display: flex; align-items: center; gap: 8px; color: var(--label); font-size: 12px; }
+  .filters label { display: flex; align-items: center; gap: 8px; color: var(--label); font-size: var(--text-xs); }
   .filters select { min-width: 130px; max-width: 260px; }
-  .total { margin: 0; color: var(--muted); font-size: 13px; }
+  .total { margin: 0; color: var(--muted); font-size: var(--text-sm); }
   .total b { color: var(--strong); font-size: 22px; font-weight: 600; }
   .chart :global(svg) { width: 100%; }
-  .span { display: flex; justify-content: space-between; gap: 12px; color: var(--faint); font-size: 11px; }
+  .span { display: flex; justify-content: space-between; gap: 12px; color: var(--faint); font-size: var(--text-xs); }
   .breakdowns { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 24px; align-items: start; }
   .scroll { overflow-x: auto; }
-  .none { margin: 0; color: var(--muted); font-size: 13px; }
-  table { width: 100%; border-collapse: collapse; text-align: left; font-size: 12.5px; }
-  th { padding: 10px 9px; color: var(--faint); font-size: 10.5px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; white-space: nowrap; }
+  .none { margin: 0; color: var(--muted); font-size: var(--text-sm); }
+  table { width: 100%; border-collapse: collapse; text-align: left; font-size: var(--text-sm); }
+  th { padding: 10px 9px; color: var(--faint); font-size: var(--text-xs); font-weight: 600; white-space: nowrap; }
   td { padding: 10px 9px; color: var(--soft); border-top: 1px solid var(--line-soft); overflow-wrap: anywhere; }
   .num { text-align: right; font-variant-numeric: tabular-nums; }
 </style>

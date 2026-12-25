@@ -171,6 +171,8 @@ curl "$BULLSHIP_URL/api/action-sets/disable-checkout/runs" -H "Authorization: Be
 
 A failed action has an `error` string in its result. Bullship keeps the newest 100 runs of each action set. The [audit log](audit.md) has the older ones.
 
+![Signals page with an endpoint, an action set and its last run](../assets/screenshots/signals.png)
+
 ## Rotate the token
 
 Use "Rotate" on the Signals page, or call the API. The answer holds the new token once. By default the old token stops working at once.

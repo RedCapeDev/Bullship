@@ -52,9 +52,11 @@
   import Progress from './Progress.svelte'
   import Spinner from './Spinner.svelte'
   import { DUR, ms, rise } from './motion'
+  import { readTheme, saveTheme } from './theme'
 
   let authed = $state(false)
   let account = $state('')
+  let theme = $state(readTheme())
   let changingPassword = $state(false)
   let nav: HTMLElement | undefined = $state()
   let ind = $state<{ x: number; y: number; w: number; h: number } | null>(null)
@@ -102,6 +104,15 @@
   sessionStorage.removeItem('link')
 
   $effect(() => {
+    document.documentElement.dataset.theme = theme
+  })
+
+  function toggleTheme() {
+    theme = theme === 'dark' ? 'light' : 'dark'
+    saveTheme(theme)
+  }
+
+  $effect(() => {
     if (location.hash !== link()) history.pushState(null, '', link())
   })
 
@@ -141,6 +152,10 @@
   }
 </script>
 
+{#snippet nightSwitch()}
+  <button class="night" type="button" role="switch" aria-label="Night mode" aria-checked={theme === 'dark'} onclick={toggleTheme}></button>
+{/snippet}
+
 <svelte:window onresize={place} onhashchange={() => openLink(location.hash)} />
 
 <Progress />
@@ -150,13 +165,15 @@
 {/if}
 
 {#if !authed}
+  <div class="login-switch">{@render nightSwitch()}</div>
   <Login onsuccess={() => (authed = true)} />
 {:else}
   <div class="app">
     <aside>
       <div class="brand">
-        <div class="mark"><img src="/bullship-mark.png" alt="" /></div>
+        <div class="mark"><img src="/icon.svg" alt="" /></div>
         <div><b>Bullship</b><small>Flags &amp; deployment</small></div>
+        {@render nightSwitch()}
       </div>
       <nav aria-label="Main" bind:this={nav}>
         {#if ind}

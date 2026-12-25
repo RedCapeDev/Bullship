@@ -250,16 +250,6 @@
 {/if}
 
 <style>
-  .side input {
-    height: 40px;
-    padding: 0 14px;
-    border-radius: var(--r-field);
-    border: 1px solid var(--input-line);
-    background: var(--bg);
-    color: var(--strong);
-    font: inherit;
-    font-size: 13px;
-  }
   .st.succeeded {
     background: color-mix(in srgb, var(--on) 15%, transparent);
     color: var(--on);
@@ -299,23 +289,21 @@
   }
   .side h3 {
     margin: 12px 0 0;
-    font-size: 10.5px;
+    font-size: var(--text-xs);
     font-weight: 600;
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
     color: var(--faint);
   }
   .side .err {
     margin: 0;
     color: var(--danger);
-    font-size: 12.5px;
+    font-size: var(--text-sm);
   }
   .side dl {
     margin: 0;
     display: grid;
     grid-template-columns: auto 1fr;
     gap: 4px 10px;
-    font-size: 12px;
+    font-size: var(--text-xs);
     max-width: 100%;
   }
   .side dd {
@@ -326,13 +314,13 @@
   .side pre {
     margin: 0;
     padding: 12px 14px;
-    border-radius: 14px;
+    border-radius: var(--r-card);
     background: var(--field);
     box-sizing: border-box;
     width: 100%;
     max-height: 340px;
     overflow: auto;
-    font: 12px var(--mono);
+    font: var(--text-xs) var(--mono);
     color: var(--soft);
     white-space: pre-wrap;
   }

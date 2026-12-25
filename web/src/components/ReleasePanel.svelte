@@ -268,16 +268,15 @@
   .release { border-top: 1px solid var(--line); padding-top: 16px; }
   p { margin: 0; }
   ol { display: flex; flex-wrap: wrap; gap: 8px; margin: 0; padding: 0; list-style: none; }
-  li { padding: 6px 14px; border-radius: 999px; background: var(--chip); color: var(--chip-text); font-size: 12.5px; }
+  li { padding: 6px 14px; border-radius: 999px; background: var(--chip); color: var(--chip-text); font-size: var(--text-sm); }
   li.past { color: var(--on); }
   li.current { background: var(--accent); color: var(--on-accent); font-weight: 600; }
-  .guards { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0; list-style: none; font-size: 13px; }
+  .guards { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0; list-style: none; font-size: var(--text-sm); }
   .guards li { display: flex; flex-direction: column; gap: 2px; padding: 0; border-radius: 0; background: none; color: inherit; }
   .guards code { overflow-wrap: anywhere; }
   fieldset { display: flex; flex-direction: column; gap: 12px; margin: 0; padding: 0; border: 0; min-width: 0; }
-  legend { padding: 0; margin-bottom: 8px; font-weight: 600; }
   .guard { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-end; padding: 12px; border: 1px solid var(--line); border-radius: var(--r-field); }
   .guard .wide { flex: 1 1 240px; }
   .actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-  textarea { padding: 10px 14px; border-radius: var(--r-field); border: 1px solid var(--input-line); background: var(--field); color: var(--strong); font-size: 13px; outline: none; resize: vertical; }
+  textarea { resize: vertical; }
 </style>

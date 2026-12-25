@@ -5,11 +5,11 @@ description: Every value of the Bullship Helm chart with its type, default and e
 
 # Helm chart
 
-The Bullship Helm chart is `oci://ghcr.io/redcapedev/charts/bullship`, version `0.5.0`. It needs Kubernetes 1.25 or later. Its source is `charts/bullship/`. The file `values.schema.json` rejects unknown keys at the top level and in most objects.
+The Bullship Helm chart is `oci://ghcr.io/redcapedev/charts/bullship`, version `0.6.0`. It needs Kubernetes 1.25 or later. Its source is `charts/bullship/`. The file `values.schema.json` rejects unknown keys at the top level and in most objects.
 
 ```bash
 helm install bullship oci://ghcr.io/redcapedev/charts/bullship \
-  --version 0.5.0 --set auth.existingSecret=bullship-admin
+  --version 0.6.0 --set auth.existingSecret=bullship-admin
 ```
 
 ## Objects the chart creates

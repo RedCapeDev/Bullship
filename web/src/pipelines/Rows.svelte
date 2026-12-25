@@ -66,7 +66,7 @@
 
 <style>
   .sub {
-    font-size: 12px;
+    font-size: var(--text-xs);
     color: var(--label);
   }
   .pair {
@@ -76,17 +76,6 @@
   .pair input {
     min-width: 0;
     flex: 1;
-    height: 36px;
-    padding: 0 10px;
-    border-radius: 10px;
-    border: 1px solid var(--input-line);
-    background: var(--field);
-    color: var(--strong);
-    font: inherit;
-    font-size: 12.5px;
-  }
-  .pair input[aria-invalid='true'] {
-    border-color: var(--danger);
   }
   .add {
     align-self: flex-start;

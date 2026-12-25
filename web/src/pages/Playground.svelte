@@ -90,16 +90,12 @@
 </div>
 
 <style>
-  .context { display: flex; flex-direction: column; gap: 7px; font-size: 12px; font-weight: 500; color: var(--label); }
-  textarea {
-    width: 100%; resize: vertical; padding: 12px 14px; border-radius: var(--r-field); border: 1px solid var(--input-line);
-    background: var(--field); color: var(--strong); font-size: 13px; outline: none;
-  }
-  textarea[aria-invalid='true'] { border-color: var(--danger); }
+  .context { display: flex; flex-direction: column; gap: 7px; font-size: var(--text-xs); font-weight: 500; color: var(--label); }
   dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 14px; margin: 0; }
-  dt { font-size: 12.5px; color: var(--label); }
+  dt { font-size: var(--text-sm); color: var(--label); }
   dd { margin: 0; min-width: 0; max-height: 160px; overflow: auto; }
-  code { font-family: var(--mono); font-size: 13px; color: var(--strong); overflow-wrap: anywhere; }
-  .summary { margin: 0; font-size: 13.5px; color: var(--soft); }
+  code { font-family: var(--mono); font-size: var(--text-sm); color: var(--strong); overflow-wrap: anywhere; }
+  .summary { margin: 0; font-size: var(--text-md); color: var(--soft); }
   ol { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 12px; }
+  textarea { width: 100%; resize: vertical; }
 </style>

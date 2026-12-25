@@ -18,6 +18,8 @@ The Monitoring page is the **Dashboard** entry of the UI menu. It shows the pods
 
 Without a selected pod, the charts show the 10 pods with the highest current value of each metric. Select a pod in the table to show only that pod.
 
+![Dashboard with run status, the latest release and CPU and memory charts](../assets/screenshots/dashboard.png)
+
 ## Set up monitoring
 
 With the Helm chart, set the namespaces and the Prometheus URL. See [monitoring values](../reference/helm-chart.md#monitoring-values).

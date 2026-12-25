@@ -721,36 +721,33 @@
 <style>
   .back { margin: 0 0 8px -10px; }
   .actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-  .note { margin: 0; color: var(--muted); font-size: 12.5px; }
+  .note { margin: 0; color: var(--muted); font-size: var(--text-sm); }
   .note code { font-family: var(--mono); color: var(--soft); }
-  .sentence { margin: 0; color: var(--strong); font-size: 15px; }
+  .sentence { margin: 0; color: var(--strong); font-size: var(--text-lg); }
   .metric { margin: 0; padding: 0; border: 0; min-width: 0; }
   .metric-end { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; }
-  .fields label.radio { flex-direction: row; align-items: center; height: 42px; font-size: 13px; }
-  .fields label.radio input { width: 16px; height: 16px; padding: 0; accent-color: var(--accent); }
-  .fields input:disabled { opacity: .5; }
   dl { margin: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 16px; }
-  dt { margin-bottom: 4px; color: var(--faint); font-size: 10.5px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; }
-  dd { margin: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 3px; color: var(--soft); font-size: 13px; overflow-wrap: anywhere; }
+  dt { margin-bottom: 4px; color: var(--faint); font-size: var(--text-xs); font-weight: 600; }
+  dd { margin: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 3px; color: var(--soft); font-size: var(--text-sm); overflow-wrap: anywhere; }
   .status { white-space: nowrap; }
   .status.better { color: var(--on); }
   .status.worse, .status.bad_sample_ratio { color: var(--danger); }
   .scroll { overflow-x: auto; }
-  table { width: 100%; border-collapse: collapse; text-align: left; font-size: 12.5px; }
-  th { padding: 10px 9px; color: var(--faint); font-size: 10.5px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; white-space: nowrap; }
-  tbody th { color: var(--soft); font-size: 12.5px; letter-spacing: 0; text-transform: none; }
+  table { width: 100%; border-collapse: collapse; text-align: left; font-size: var(--text-sm); }
+  th { padding: 10px 9px; color: var(--faint); font-size: var(--text-xs); font-weight: 600; white-space: nowrap; }
+  tbody th { color: var(--soft); font-size: var(--text-sm); letter-spacing: 0; text-transform: none; }
   tbody th, td { border-top: 1px solid var(--line-soft); }
   td { padding: 10px 9px; color: var(--soft); white-space: nowrap; }
   .num { text-align: right; font-variant-numeric: tabular-nums; }
   figure { margin: 0; }
-  figcaption { margin-bottom: 8px; color: var(--muted); font-size: 12px; }
+  figcaption { margin-bottom: 8px; color: var(--muted); font-size: var(--text-xs); }
   .chart { display: grid; grid-template-columns: 24px minmax(0, 1fr); column-gap: 8px; padding-right: 8px; }
   .chart svg { overflow: visible; }
-  .arm { align-self: center; color: var(--soft); font-size: 12.5px; font-weight: 600; }
+  .arm { align-self: center; color: var(--soft); font-size: var(--text-sm); font-weight: 600; }
   .zero { stroke: var(--muted); stroke-width: 1; stroke-dasharray: 4 3; }
   .range { stroke: var(--accent); stroke-width: 2; }
   .point { fill: var(--accent); stroke: var(--surface); stroke-width: 2; }
-  text { fill: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+  text { fill: var(--muted); font-size: var(--text-xs); font-variant-numeric: tabular-nums; }
   .ship { display: flex; align-items: flex-end; flex-wrap: wrap; gap: 12px; }
-  .ship label { display: flex; flex-direction: column; gap: 7px; color: var(--label); font-size: 12px; min-width: 200px; max-width: 100%; }
+  .ship label { display: flex; flex-direction: column; gap: 7px; color: var(--label); font-size: var(--text-xs); min-width: 200px; max-width: 100%; }
 </style>

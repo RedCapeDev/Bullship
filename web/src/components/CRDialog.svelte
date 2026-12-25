@@ -112,17 +112,12 @@
 </dialog>
 
 <style>
-  dialog h2 { margin: 0 0 8px; color: var(--strong); font-size: 17px; }
-  dialog p { margin: 0 0 18px; color: var(--label); font-size: 13px; }
+  dialog h2 { margin: 0 0 8px; color: var(--strong); font-size: var(--text-lg); }
+  dialog p { margin: 0 0 18px; color: var(--label); font-size: var(--text-sm); }
   form { display: flex; flex-direction: column; gap: 16px; }
   section + form { margin-top: 16px; }
-  form > label { display: flex; flex-direction: column; gap: 7px; color: var(--label); font-size: 12px; }
-  input {
-    height: 42px; padding: 0 12px; border: 1px solid var(--input-line); border-radius: var(--r-field);
-    background: var(--field); color: var(--text); font: inherit; outline: none;
-  }
-  input:focus-visible { border-color: var(--accent); }
-  .summary { display: grid; grid-template-columns: auto 1fr; gap: 8px 14px; color: var(--muted); font-size: 12px; }
+  form > label { display: flex; flex-direction: column; gap: 7px; color: var(--label); font-size: var(--text-xs); }
+  .summary { display: grid; grid-template-columns: auto 1fr; gap: 8px 14px; color: var(--muted); font-size: var(--text-xs); }
   .summary b { color: var(--soft); font-weight: 500; }
   .actions { display: flex; justify-content: flex-end; gap: 8px; }
   .error { color: var(--danger); }

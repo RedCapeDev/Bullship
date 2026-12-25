@@ -57,11 +57,11 @@
 </section>
 
 <style>
-  .code-refs { margin-top: 16px; font-size: 12.5px; }
+  .code-refs { margin-top: 16px; font-size: var(--text-sm); }
   h3 { margin: 0 0 8px; }
   ul, ol { margin: 0; padding: 0; list-style: none; }
   ul { display: grid; gap: 10px; }
-  ul > li { border: 1px solid var(--line); border-radius: 10px; padding: 10px; }
+  ul > li { border: 1px solid var(--line); border-radius: var(--r-field); padding: 10px; }
   p { margin: 0 0 6px; }
   small { margin-left: 8px; color: var(--muted); }
   ol { max-height: 240px; overflow: auto; color: var(--soft); }

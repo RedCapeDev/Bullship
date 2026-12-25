@@ -84,8 +84,5 @@
   .rule-editor > button, .rule-card > button { align-self: flex-start; }
   .fields { align-items: start; }
   .fields > button { place-self: end start; }
-  select[multiple] { height: 84px; padding: 6px; background-image: none; }
-  select[multiple] option { padding: 4px 8px; border-radius: 6px; background: transparent; }
   select[multiple] option:checked { background: var(--accent); color: var(--on-accent); }
-  input[type='range'] { padding: 0; accent-color: var(--accent); }
 </style>

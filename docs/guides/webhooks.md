@@ -34,6 +34,8 @@ A `PUT` on an existing webhook replaces `format`, `events` and `projects`. It al
 
 A new webhook sends only events that happen after it was created.
 
+![Editing a webhook with its project and event types](../assets/screenshots/webhook.png)
+
 ## Webhook filters
 
 An event is sent when it passes both filters. `GET /api/webhook-events` lists the types that `events` accepts: the [audit event types](audit.md#event-types) without `webhook.*`. With `projects` set, events that belong to no project are not sent. This includes user, API key, pipeline and `action.run` events.

@@ -279,6 +279,8 @@ echo "::output digest=sha256:abc123"
 
 The server polls a Job every 2 seconds. It fails the step and deletes the Job after more than 5 Kubernetes API errors in a row. The step also fails when the Job no longer exists.
 
+![Finished pipeline run on a canvas, with the log of the test step](../assets/screenshots/pipeline.png)
+
 ## What pipelines need from Kubernetes
 
 Container blocks need a Kubernetes API. In the Helm chart, set `pipelines.enabled` and `pipelines.namespaces`; see [pipeline values](../reference/helm-chart.md#pipeline-values). Outside a cluster, set [`BULLSHIP_KUBE_API` and `BULLSHIP_KUBE_TOKEN_FILE`](../reference/configuration.md#pipelines-and-monitoring). Without either, container blocks fail with `kubernetes not configured`, and server blocks still work. Deploy rights belong to the step service account, not to Bullship.
@@ -308,6 +310,8 @@ A run starts in one of three ways: an API or UI request, a `subflow` block, or a
 | `cancelled` | yes | yes | Stopped by a cancel request. |
 
 A run fails when a step failed and no `failure` or `always` edge from it was taken. The run `error` names the step.
+
+![Starting a pipeline run, approving it and watching the last steps succeed](../assets/screenshots/pipeline-run.gif)
 
 ## Cancel a run
 

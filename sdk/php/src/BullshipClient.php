@@ -9,7 +9,7 @@ use Throwable;
 
 final class BullshipClient
 {
-    private const VERSION = '0.5.0';
+    private const VERSION = '0.6.0';
     private const MAX_EVENT_BYTES = 16 << 20;
     private const MAX_HEAD_BYTES = 64 << 10;
 
