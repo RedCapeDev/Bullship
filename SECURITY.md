@@ -48,8 +48,7 @@ The `security` workflow runs on each pull request, on `main` and every week:
 - `govulncheck` and `npm audit` for known vulnerabilities in the dependencies,
 - Trivy for secrets in the files, for unsafe settings in the Dockerfile and the
   chart, and for vulnerabilities in the image,
-- CodeQL, dependency review and OpenSSF Scorecard (these start when the
-  repository is public).
+- CodeQL, dependency review and OpenSSF Scorecard.
 
 Dependabot opens a pull request for each update and each security fix. A version
 update waits 7 days after its release. The release workflow publishes only a

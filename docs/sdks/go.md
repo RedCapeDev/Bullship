@@ -9,10 +9,10 @@ description: Install and use the Bullship Go SDK, which evaluates flags in your 
 
 The Go SDK is the package `github.com/bullship-industries/bullship/sdk/go`, part of the server's Go module. The module requires Go 1.27.5. No release step publishes it separately.
 
-With read access to the repository, add it with `go get` and set `GOPRIVATE` if the repository is private:
+Add it with `go get`:
 
 ```bash
-go get github.com/bullship-industries/bullship/sdk/go@main
+go get github.com/bullship-industries/bullship/sdk/go@v0.2.0
 ```
 
 From a source checkout, point your module at the checkout and run `go mod tidy`:
