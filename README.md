@@ -15,6 +15,7 @@ Built for Kubernetes. Runs from a Helm chart. Stores everything in one SQLite fi
 [![Helm](https://img.shields.io/badge/Helm-chart-ee7b2a?style=for-the-badge&logo=helm&logoColor=white)](charts/bullship)
 [![Kubernetes](https://img.shields.io/badge/Pod%20Security-restricted-15273f?style=for-the-badge&logo=kubernetes&logoColor=white)](charts/bullship/values.yaml)
 
+[Website](https://bullship.cc) ·
 [Install](#install-on-kubernetes) ·
 [Docker](#run-with-docker) ·
 [SDKs](#use-the-sdks) ·
