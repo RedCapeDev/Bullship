@@ -359,21 +359,45 @@ func (r *Repo) CreateRun(ctx context.Context, run Run) (Run, error) {
 }
 
 func (r *Repo) SetRun(ctx context.Context, id, status, errMsg string) error {
-	now := ms(r.now())
-	done := status == "succeeded" || status == "failed" || status == "cancelled"
-	res, err := r.db.ExecContext(ctx, `UPDATE runs SET status = ?, error = ?,
-		started_at = CASE WHEN ? = 'running' AND started_at IS NULL THEN ? ELSE started_at END,
-		finished_at = CASE WHEN ? THEN ? ELSE finished_at END WHERE id = ? AND status NOT IN ('succeeded','failed','cancelled')`,
-		status, errMsg, status, now, done, now, id)
+	n, err := r.setRun(ctx, r.db, id, status, errMsg)
 	if err != nil {
 		return err
 	}
-	if n, _ := res.RowsAffected(); n == 0 {
+	if n == 0 {
 		if _, err := r.GetRun(ctx, id); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+func (r *Repo) FinishRun(ctx context.Context, id, status, errMsg string, a Actor, typ string, data any) error {
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	n, err := r.setRun(ctx, tx, id, status, errMsg)
+	if err != nil || n == 0 {
+		return err
+	}
+	if err := r.record(ctx, tx, a, typ, id, data); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func (r *Repo) setRun(ctx context.Context, x execer, id, status, errMsg string) (int64, error) {
+	now := ms(r.now())
+	done := status == "succeeded" || status == "failed" || status == "cancelled"
+	res, err := x.ExecContext(ctx, `UPDATE runs SET status = ?, error = ?,
+		started_at = CASE WHEN ? = 'running' AND started_at IS NULL THEN ? ELSE started_at END,
+		finished_at = CASE WHEN ? THEN ? ELSE finished_at END WHERE id = ? AND status NOT IN ('succeeded','failed','cancelled')`,
+		status, errMsg, status, now, done, now, id)
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
 }
 
 func (r *Repo) PutStep(ctx context.Context, s Step) error {
