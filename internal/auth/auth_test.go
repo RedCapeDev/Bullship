@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/bullship-industries/bullship/internal/database"
+	"github.com/redcapedev/bullship/internal/database"
 )
 
 func TestAdminCredentialRequired(t *testing.T) {

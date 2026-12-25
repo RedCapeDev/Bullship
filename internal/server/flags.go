@@ -1,11 +1,13 @@
 package server
 
 import (
+	"database/sql"
+	"errors"
 	"fmt"
 	"net/http"
 
-	"github.com/bullship-industries/bullship/internal/auth"
-	"github.com/bullship-industries/bullship/internal/store"
+	"github.com/redcapedev/bullship/internal/auth"
+	"github.com/redcapedev/bullship/internal/store"
 )
 
 func (a *App) flagRoutes(mux *http.ServeMux) {
@@ -49,22 +51,7 @@ func (a *App) flagRoutes(mux *http.ServeMux) {
 		if d.Project == "" {
 			d.Project = "default"
 		}
-		if oldProject, exists := a.store.FlagProject(d.Key); exists {
-			if err := a.authorize(r, auth.PermFlagUpdate, oldProject, ""); err != nil {
-				reply(w, nil, err)
-				return
-			}
-			if oldProject != d.Project {
-				if err := a.authorize(r, auth.PermFlagCreate, d.Project, ""); err != nil {
-					reply(w, nil, err)
-					return
-				}
-			}
-		} else if err := a.authorize(r, auth.PermFlagCreate, d.Project, ""); err != nil {
-			reply(w, nil, err)
-			return
-		}
-		if err := a.store.PutFlag(r.Context(), d); err != nil {
+		if err := a.putFlag(r, d); err != nil {
 			reply(w, nil, err)
 			return
 		}
@@ -72,11 +59,72 @@ func (a *App) flagRoutes(mux *http.ServeMux) {
 	})))
 	mux.Handle("DELETE /api/flags/{key}", admin(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if project, exists := a.store.FlagProject(r.PathValue("key")); exists {
-			if err := a.authorize(r, auth.PermFlagDelete, project, ""); err != nil {
+			if err := a.authorizeFlag(r, auth.PermFlagDelete, project, "", r.PathValue("key")); err != nil {
 				reply(w, nil, err)
 				return
 			}
 		}
 		reply(w, map[string]bool{"ok": true}, a.store.DeleteFlag(r.Context(), r.PathValue("key")))
 	})))
+}
+
+func (a *App) putFlag(r *http.Request, d store.FlagDef) error {
+	var origin store.FlagOrigin
+	err := a.withTx(r.Context(), func(tx *sql.Tx) (err error) {
+		origin, err = a.store.FlagOriginTx(r.Context(), tx, d.Key)
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	if origin.Live {
+		err = a.mayUpdateFlag(r, d, origin.Project)
+	} else {
+		err = a.mayCreateFlag(r, d, origin.Project)
+	}
+	if err != nil {
+		return err
+	}
+	return a.withTx(r.Context(), func(tx *sql.Tx) error {
+		current, err := a.store.FlagOriginTx(r.Context(), tx, d.Key)
+		if err != nil {
+			return err
+		}
+		if current != origin {
+			return fmt.Errorf("%w: flag %s was created, moved or deleted at the same time", store.ErrConflict, d.Key)
+		}
+		return a.store.PutFlagTx(r.Context(), tx, d)
+	})
+}
+
+func (a *App) mayUpdateFlag(r *http.Request, d store.FlagDef, project string) error {
+	if err := a.authorizeFlag(r, auth.PermFlagUpdate, project, "", d.Key); err != nil {
+		return err
+	}
+	if project == d.Project {
+		return nil
+	}
+	for _, permission := range []auth.Permission{auth.PermFlagDelete, auth.PermStateWrite} {
+		if err := a.authorize(r, permission, project, ""); err != nil {
+			return fmt.Errorf("%w: moving flag %s needs flag.delete and state.write for every environment in project %s", auth.ErrForbidden, d.Key, project)
+		}
+	}
+	return a.authorize(r, auth.PermFlagCreate, d.Project, "")
+}
+
+func (a *App) mayCreateFlag(r *http.Request, d store.FlagDef, deletedFrom string) error {
+	if err := a.authorize(r, auth.PermFlagCreate, d.Project, ""); err != nil {
+		return err
+	}
+	if deletedFrom == d.Project || !a.store.HasProject(deletedFrom) {
+		return nil
+	}
+	err := a.authorize(r, auth.PermStateWrite, deletedFrom, "")
+	if errors.Is(err, store.ErrNotFound) {
+		return fmt.Errorf("%w: flag key %s is not available", store.ErrConflict, d.Key)
+	}
+	if err != nil {
+		return fmt.Errorf("%w: flag %s was deleted from another project; to create it here you need state.write for every environment there", auth.ErrForbidden, d.Key)
+	}
+	return nil
 }

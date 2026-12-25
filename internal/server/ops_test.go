@@ -15,8 +15,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bullship-industries/bullship/internal/config"
-	"github.com/bullship-industries/bullship/internal/store"
+	"github.com/redcapedev/bullship/internal/config"
+	"github.com/redcapedev/bullship/internal/store"
 )
 
 func TestProbesAndMetrics(t *testing.T) {

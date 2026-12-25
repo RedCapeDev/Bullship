@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bullship-industries/bullship/internal/config"
+	"github.com/redcapedev/bullship/internal/config"
 )
 
 type fakeProm struct {

@@ -15,7 +15,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bullship-industries/bullship/internal/store"
+	"github.com/redcapedev/bullship/internal/store"
 )
 
 func writeFile(t *testing.T, content string) string {

@@ -1,14 +1,15 @@
 package server
 
 import (
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"strings"
 
-	"github.com/bullship-industries/bullship/eval"
-	"github.com/bullship-industries/bullship/internal/auth"
-	"github.com/bullship-industries/bullship/internal/store"
+	"github.com/redcapedev/bullship/eval"
+	"github.com/redcapedev/bullship/internal/auth"
+	"github.com/redcapedev/bullship/internal/store"
 )
 
 func (a *App) envRoutes(mux *http.ServeMux) {
@@ -55,12 +56,6 @@ func (a *App) envRoutes(mux *http.ServeMux) {
 	})))
 	mux.Handle("PUT /api/environments/{env}/flags/{key}", admin(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		env, key := r.PathValue("env"), r.PathValue("key")
-		if project, exists := a.store.FlagProject(key); exists {
-			if err := a.authorize(r, auth.PermStateWrite, project, env); err != nil {
-				reply(w, nil, err)
-				return
-			}
-		}
 		var st *store.State
 		if err := decode(w, r, &st); err != nil {
 			reply(w, nil, err)
@@ -70,7 +65,20 @@ func (a *App) envRoutes(mux *http.ServeMux) {
 			reply(w, nil, fmt.Errorf("%w: a JSON body is required; an empty PUT would reset the flag", store.ErrInvalid))
 			return
 		}
-		if err := a.store.PutState(r.Context(), env, key, *st); err != nil {
+		project, exists := a.store.FlagProject(key)
+		if exists {
+			if err := a.authorizeFlag(r, auth.PermStateWrite, project, env, key); err != nil {
+				reply(w, nil, err)
+				return
+			}
+		}
+		err := a.withTx(r.Context(), func(tx *sql.Tx) error {
+			if current, ok := a.store.FlagProject(key); ok != exists || current != project {
+				return fmt.Errorf("%w: flag %s was created, moved or deleted at the same time", store.ErrConflict, key)
+			}
+			return a.store.PutStateTx(r.Context(), tx, env, key, *st)
+		})
+		if err != nil {
 			reply(w, nil, err)
 			return
 		}

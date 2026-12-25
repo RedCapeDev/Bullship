@@ -12,10 +12,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/bullship-industries/bullship/eval"
-	"github.com/bullship-industries/bullship/internal/audit"
-	"github.com/bullship-industries/bullship/internal/auth"
-	"github.com/bullship-industries/bullship/internal/store"
+	"github.com/redcapedev/bullship/eval"
+	"github.com/redcapedev/bullship/internal/audit"
+	"github.com/redcapedev/bullship/internal/auth"
+	"github.com/redcapedev/bullship/internal/store"
 )
 
 const (

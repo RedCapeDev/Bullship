@@ -7,7 +7,7 @@ description: What Bullship is, how its parts fit together and which page answers
 
 Bullship is a self-hosted feature flag server. It is one Go binary with an embedded web UI and one SQLite file. The server keeps all flags in memory, evaluates them without disk access and pushes each change to connected SDKs over server-sent events. It also runs deployment pipelines as Kubernetes Jobs.
 
-This documentation describes the code in the same commit. A released version can have fewer features than `main`.
+This documentation describes the code in the same commit. A released version can have fewer features than `develop`.
 
 ## Start here
 

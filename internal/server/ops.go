@@ -8,8 +8,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/bullship-industries/bullship/internal/audit"
-	"github.com/bullship-industries/bullship/internal/auth"
+	"github.com/redcapedev/bullship/internal/audit"
+	"github.com/redcapedev/bullship/internal/auth"
 )
 
 // ops is what an operator needs from a running server: probes, metrics, the access log.

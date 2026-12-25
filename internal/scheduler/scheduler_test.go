@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bullship-industries/bullship/internal/database"
-	"github.com/bullship-industries/bullship/internal/store"
+	"github.com/redcapedev/bullship/internal/database"
+	"github.com/redcapedev/bullship/internal/store"
 )
 
 type fakeClock struct {

@@ -13,8 +13,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bullship-industries/bullship/internal/auth"
-	"github.com/bullship-industries/bullship/internal/config"
+	"github.com/redcapedev/bullship/internal/auth"
+	"github.com/redcapedev/bullship/internal/config"
 )
 
 func createKey(t *testing.T, srv *httptest.Server, body string) string {

@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"math"
 
-	"github.com/bullship-industries/bullship/internal/store"
+	"github.com/redcapedev/bullship/internal/store"
 )
 
 type Graph struct {

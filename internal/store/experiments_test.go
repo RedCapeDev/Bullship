@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bullship-industries/bullship/eval"
-	"github.com/bullship-industries/bullship/internal/database"
+	"github.com/redcapedev/bullship/eval"
+	"github.com/redcapedev/bullship/internal/database"
 )
 
 func abState(percent float64) State {

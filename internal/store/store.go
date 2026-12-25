@@ -12,7 +12,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/bullship-industries/bullship/eval"
+	"github.com/redcapedev/bullship/eval"
 )
 
 type FlagDef struct {
@@ -438,19 +438,32 @@ func (s *Store) WithTx(ctx context.Context, fn func(*sql.Tx) error) error {
 	return nil
 }
 
-func (s *Store) checkRecreate(ctx context.Context, tx *sql.Tx, d FlagDef) error {
-	var project string
-	err := tx.QueryRowContext(ctx, `SELECT project FROM deleted_flags WHERE flag_key=?`, d.Key).Scan(&project)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil
+type FlagOrigin struct {
+	Project string
+	Live    bool
+}
+
+func (s *Store) FlagOriginTx(ctx context.Context, tx *sql.Tx, key string) (FlagOrigin, error) {
+	if project, ok := s.FlagProject(key); ok {
+		return FlagOrigin{Project: project, Live: true}, nil
 	}
-	if err != nil {
+	var origin FlagOrigin
+	err := tx.QueryRowContext(ctx, `SELECT project FROM deleted_flags WHERE flag_key=?`, key).Scan(&origin.Project)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return FlagOrigin{}, err
+	}
+	return origin, nil
+}
+
+func (s *Store) checkRecreate(ctx context.Context, tx *sql.Tx, d FlagDef) error {
+	origin, err := s.FlagOriginTx(ctx, tx, d.Key)
+	if err != nil || origin.Project == "" {
 		return err
 	}
-	if project != d.Project {
+	if origin.Project != d.Project {
 		for env := range s.envs {
-			if s.crProtected(project, env) {
-				return fmt.Errorf("%w: %s was deleted from project %s, which requires change requests in %s, so it can only be created there again", ErrConflict, d.Key, project, env)
+			if s.crProtected(origin.Project, env) {
+				return fmt.Errorf("%w: %s was deleted from project %s, which requires change requests in %s, so it can only be created there again", ErrConflict, d.Key, origin.Project, env)
 			}
 		}
 	}
@@ -461,14 +474,18 @@ func (s *Store) checkRecreate(ctx context.Context, tx *sql.Tx, d FlagDef) error 
 // PutFlag creates a flag or updates its description and project (empty means
 // "default"; unknown project is ErrNotFound); per-environment state is untouched.
 func (s *Store) PutFlag(ctx context.Context, d FlagDef) error {
+	return s.WithTx(ctx, func(tx *sql.Tx) error {
+		return s.PutFlagTx(ctx, tx, d)
+	})
+}
+
+func (s *Store) PutFlagTx(ctx context.Context, tx *sql.Tx, d FlagDef) error {
 	if !ValidKey(d.Key) {
 		return fmt.Errorf("%w: flag key %q", ErrInvalid, d.Key)
 	}
 	if d.Project == "" {
 		d.Project = "default"
 	}
-	s.wmu.Lock()
-	defer s.wmu.Unlock()
 	if _, ok := s.projects[d.Project]; !ok {
 		return fmt.Errorf("%w: project %s", ErrNotFound, d.Project)
 	}
@@ -492,54 +509,53 @@ func (s *Store) PutFlag(ctx context.Context, d FlagDef) error {
 			}
 		}
 	}
-	err := s.tx(ctx, func(tx *sql.Tx) error {
-		var count int
-		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM flags WHERE key=?`, d.Key).Scan(&count); err != nil {
+	var count int
+	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM flags WHERE key=?`, d.Key).Scan(&count); err != nil {
+		return err
+	}
+	var before json.RawMessage
+	if count > 0 {
+		var old FlagDef
+		if err := tx.QueryRowContext(ctx, `SELECT key,description,project FROM flags WHERE key=?`, d.Key).
+			Scan(&old.Key, &old.Description, &old.Project); err != nil {
 			return err
 		}
-		var before json.RawMessage
-		if count > 0 {
-			var old FlagDef
-			if err := tx.QueryRowContext(ctx, `SELECT key,description,project FROM flags WHERE key=?`, d.Key).
-				Scan(&old.Key, &old.Description, &old.Project); err != nil {
-				return err
-			}
-			encoded, err := json.Marshal(old)
-			if err != nil {
-				return err
-			}
-			before = encoded
-		} else if err := s.checkRecreate(ctx, tx, d); err != nil {
-			return err
-		}
-		if old, ok := s.defs[d.Key]; ok && old.Project != d.Project {
-			if err := s.endReleasePlans(ctx, tx, "flag=?", d.Key, "flag moved to another project"); err != nil {
-				return err
-			}
-		}
-		_, err := tx.ExecContext(ctx, `INSERT INTO flags(key,description,project,created_at) VALUES(?,?,?,?)
-			ON CONFLICT(key) DO UPDATE SET description=excluded.description, project=excluded.project`, d.Key, d.Description, d.Project, s.crNow().Unix())
+		encoded, err := json.Marshal(old)
 		if err != nil {
 			return err
 		}
-		data, err := json.Marshal(d)
-		if err != nil {
+		before = encoded
+	} else if err := s.checkRecreate(ctx, tx, d); err != nil {
+		return err
+	}
+	if old, ok := s.defs[d.Key]; ok && old.Project != d.Project {
+		if err := s.endReleasePlans(ctx, tx, "flag=?", d.Key, "flag moved to another project"); err != nil {
 			return err
 		}
-		typ := "flag.updated"
-		if count == 0 {
-			typ = "flag.created"
-		}
-		return recordEvent(ctx, tx, Event{Type: typ, Project: d.Project, Flag: d.Key, Before: before, Data: data})
-	})
+	}
+	_, err := tx.ExecContext(ctx, `INSERT INTO flags(key,description,project,created_at) VALUES(?,?,?,?)
+		ON CONFLICT(key) DO UPDATE SET description=excluded.description, project=excluded.project`, d.Key, d.Description, d.Project, s.crNow().Unix())
 	if err != nil {
 		return err
 	}
-	s.mu.Lock()
-	s.defs[d.Key] = d
-	s.rebuildAll()
-	s.mu.Unlock()
-	s.Broker.PublishAll()
+	data, err := json.Marshal(d)
+	if err != nil {
+		return err
+	}
+	typ := "flag.updated"
+	if count == 0 {
+		typ = "flag.created"
+	}
+	if err := recordEvent(ctx, tx, Event{Type: typ, Project: d.Project, Flag: d.Key, Before: before, Data: data}); err != nil {
+		return err
+	}
+	s.deferAfterCommit(tx, func() {
+		s.mu.Lock()
+		s.defs[d.Key] = d
+		s.rebuildAll()
+		s.mu.Unlock()
+		s.Broker.PublishAll()
+	})
 	return nil
 }
 

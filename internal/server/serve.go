@@ -7,7 +7,7 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/bullship-industries/bullship/internal/config"
+	"github.com/redcapedev/bullship/internal/config"
 )
 
 // shutdownTimeout is how long in-flight requests get to finish. Keep it below the

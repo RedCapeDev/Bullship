@@ -8,7 +8,7 @@ import (
 	"reflect"
 	"sort"
 
-	"github.com/bullship-industries/bullship/eval"
+	"github.com/redcapedev/bullship/eval"
 )
 
 type SegmentDef struct {

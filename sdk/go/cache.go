@@ -13,7 +13,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/bullship-industries/bullship/eval"
+	"github.com/redcapedev/bullship/eval"
 )
 
 var (

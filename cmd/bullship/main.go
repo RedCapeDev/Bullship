@@ -16,9 +16,9 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/bullship-industries/bullship/internal/config"
-	"github.com/bullship-industries/bullship/internal/database"
-	"github.com/bullship-industries/bullship/internal/server"
+	"github.com/redcapedev/bullship/internal/config"
+	"github.com/redcapedev/bullship/internal/database"
+	"github.com/redcapedev/bullship/internal/server"
 )
 
 func main() {

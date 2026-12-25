@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/bullship-industries/bullship/internal/store"
+	"github.com/redcapedev/bullship/internal/store"
 )
 
 func n(id, typ string, params map[string]any) Node { return Node{ID: id, Type: typ, Params: params} }

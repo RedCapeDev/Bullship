@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/bullship-industries/bullship/internal/config"
-	"github.com/bullship-industries/bullship/internal/store"
+	"github.com/redcapedev/bullship/internal/config"
+	"github.com/redcapedev/bullship/internal/store"
 )
 
 func TestProjectsSeededWithDefault(t *testing.T) {

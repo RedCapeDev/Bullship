@@ -11,8 +11,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/bullship-industries/bullship/eval"
-	"github.com/bullship-industries/bullship/internal/auth"
+	"github.com/redcapedev/bullship/eval"
+	"github.com/redcapedev/bullship/internal/auth"
 )
 
 const ofrepFlagsPath = "/ofrep/v1/evaluate/flags"

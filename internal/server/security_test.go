@@ -14,7 +14,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/bullship-industries/bullship/internal/auth"
+	"github.com/redcapedev/bullship/internal/auth"
 )
 
 // The UI and the API both carry the browser protections.

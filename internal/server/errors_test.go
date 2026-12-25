@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/bullship-industries/bullship/internal/store"
+	"github.com/redcapedev/bullship/internal/store"
 )
 
 func TestReplyStatus(t *testing.T) {

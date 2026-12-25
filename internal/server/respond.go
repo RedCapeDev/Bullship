@@ -9,8 +9,8 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/bullship-industries/bullship/internal/auth"
-	"github.com/bullship-industries/bullship/internal/store"
+	"github.com/redcapedev/bullship/internal/auth"
+	"github.com/redcapedev/bullship/internal/store"
 )
 
 const replyWriteTimeout = 30 * time.Second

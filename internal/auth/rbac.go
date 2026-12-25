@@ -11,8 +11,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/bullship-industries/bullship/internal/audit"
-	"github.com/bullship-industries/bullship/internal/store"
+	"github.com/redcapedev/bullship/internal/audit"
+	"github.com/redcapedev/bullship/internal/store"
 )
 
 type Permission string

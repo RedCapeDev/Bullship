@@ -8,9 +8,9 @@ import (
 	"slices"
 	"time"
 
-	"github.com/bullship-industries/bullship/internal/auth"
-	"github.com/bullship-industries/bullship/internal/monitor"
-	"github.com/bullship-industries/bullship/internal/store"
+	"github.com/redcapedev/bullship/internal/auth"
+	"github.com/redcapedev/bullship/internal/monitor"
+	"github.com/redcapedev/bullship/internal/store"
 )
 
 func upstream(w http.ResponseWriter, name string, err error) {

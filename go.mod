@@ -1,4 +1,4 @@
-module github.com/bullship-industries/bullship
+module github.com/redcapedev/bullship
 
 go 1.27.5
 

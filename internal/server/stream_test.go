@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bullship-industries/bullship/eval"
+	"github.com/redcapedev/bullship/eval"
 )
 
 func TestStorePublishesOnWrites(t *testing.T) {

@@ -11,9 +11,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/bullship-industries/bullship/internal/auth"
-	"github.com/bullship-industries/bullship/internal/store"
 	"github.com/coreos/go-oidc/v3/oidc"
+	"github.com/redcapedev/bullship/internal/auth"
+	"github.com/redcapedev/bullship/internal/store"
 	"golang.org/x/oauth2"
 )
 

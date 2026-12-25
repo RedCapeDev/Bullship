@@ -21,7 +21,7 @@ A check on each pull request fails when a commit has no sign-off. To fix the
 commits of a branch:
 
 ```bash
-git rebase --signoff main
+git rebase --signoff develop
 ```
 
 ## Repository layout
@@ -57,12 +57,29 @@ CI runs all of them on each pull request, except `make build` and `make run`.
 
 ## Pull requests
 
+- Branch from `develop` and open the pull request against `develop`.
 - One change per pull request, with a test that fails without it.
 - Use [Conventional Commits](https://www.conventionalcommits.org/) for the
   title: `feat:`, `fix:`, `docs:`, `chore:`.
 - No new Go dependency without an issue that agrees on it first. The server uses
   the standard library and SQLite only.
 - Run `gofmt` on Go code.
+
+## Releases
+
+A merge to `main` publishes the version in `charts/bullship/Chart.yaml` when it
+has no tag yet and all checks pass. A merge with an unchanged version publishes
+nothing.
+
+1. In a pull request to `develop`, set the new version in `Chart.yaml`
+   (`version` and `appVersion`), the SDK packages and the install commands in the
+   docs. Add a `## X.Y.Z` section to `CHANGELOG.md`: it becomes the text of the
+   release.
+2. Open a pull request from `develop` to `main` and merge it with a merge commit.
+3. If a check or the publishing fails, run the failed jobs of the `release`
+   workflow again, or merge a fix.
+
+The SDK packages are not published to registries.
 
 ## Security problems
 

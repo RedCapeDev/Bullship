@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/bullship-industries/bullship/internal/config"
+	"github.com/redcapedev/bullship/internal/config"
 )
 
 const monitorPods = `{"items":[

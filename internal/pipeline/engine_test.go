@@ -13,9 +13,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bullship-industries/bullship/eval"
-	"github.com/bullship-industries/bullship/internal/database"
-	"github.com/bullship-industries/bullship/internal/store"
+	"github.com/redcapedev/bullship/eval"
+	"github.com/redcapedev/bullship/internal/database"
+	"github.com/redcapedev/bullship/internal/store"
 )
 
 type fakeFlags struct {

@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/bullship-industries/bullship/internal/database"
-	"github.com/bullship-industries/bullship/internal/store"
+	"github.com/redcapedev/bullship/internal/database"
+	"github.com/redcapedev/bullship/internal/store"
 	"golang.org/x/crypto/bcrypt"
 )
 

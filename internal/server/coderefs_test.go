@@ -3,13 +3,16 @@ package server
 import (
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
-	"github.com/bullship-industries/bullship/internal/config"
-	"github.com/bullship-industries/bullship/internal/database"
+	"github.com/redcapedev/bullship/internal/config"
+	"github.com/redcapedev/bullship/internal/database"
 )
 
 func codeUploadBody(t *testing.T, branch string, flags map[string][]string) string {
@@ -267,4 +270,34 @@ func TestCodeRefsStaleAndBackupRestore(t *testing.T) {
 	if after := want(t, other, 200, "GET", "/api/flags/used/code-references", ""); after != before {
 		t.Fatalf("before %s\nafter %s", before, after)
 	}
+}
+
+func TestCodeRefsUploadDuringAccessChanges(t *testing.T) {
+	_, srv := newTestApp(t)
+	srv.Client().Timeout = 10 * time.Second
+	put(t, srv, "/api/flags/one", `{}`)
+	upload := codeUploadBody(t, "main", map[string][]string{"one": {"a.go"}})
+	var wg sync.WaitGroup
+	for _, call := range [][2]string{{"/api/code-references/web", upload}, {"/api/projects/default/access", `[]`}} {
+		wg.Go(func() {
+			for range 200 {
+				req, err := http.NewRequest("PUT", srv.URL+call[0], strings.NewReader(call[1]))
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				req.Header.Set("Authorization", "Bearer "+testAdminToken)
+				res, err := srv.Client().Do(req)
+				if err != nil {
+					t.Errorf("PUT %s: %v", call[0], err)
+					return
+				}
+				res.Body.Close()
+				if res.StatusCode != 200 {
+					t.Errorf("PUT %s = %d", call[0], res.StatusCode)
+				}
+			}
+		})
+	}
+	wg.Wait()
 }

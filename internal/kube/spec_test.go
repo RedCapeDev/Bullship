@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bullship-industries/bullship/internal/store"
+	"github.com/redcapedev/bullship/internal/store"
 )
 
 var defs = JobDefaults{Namespace: "steps", ServiceAccount: "deployer"}

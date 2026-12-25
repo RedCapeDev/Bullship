@@ -73,7 +73,7 @@ Run this once before you need it. It deletes the volume, so use a test install.
 kubectl exec bullship-0 -c bullship -- /bullship backup - > drill.db
 helm uninstall bullship --wait
 kubectl delete pvc data-bullship-0
-helm install bullship oci://ghcr.io/bullship-industries/charts/bullship --version 0.1.1 -f values.yaml --wait
+helm install bullship oci://ghcr.io/redcapedev/charts/bullship --version 0.2.0 -f values.yaml --wait
 kubectl exec -i bullship-0 -c bullship -- /bullship restore - < drill.db
 kubectl delete pod bullship-0
 ```

@@ -12,7 +12,7 @@ nameOverride: ""
 fullnameOverride: ""
 
 image:
-  repository: ghcr.io/bullship-industries/bullship
+  repository: ghcr.io/redcapedev/bullship
   # -- Empty means the chart's appVersion.
   tag: ""
   # -- For example sha256:abc... When set, it is used instead of the tag.

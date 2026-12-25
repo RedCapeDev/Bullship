@@ -5,11 +5,11 @@ description: Every value of the Bullship Helm chart with its type, default and e
 
 # Helm chart
 
-The Bullship Helm chart is `oci://ghcr.io/bullship-industries/charts/bullship`, version `0.1.1`. It needs Kubernetes 1.25 or later. Its source is `charts/bullship/`. The file `values.schema.json` rejects unknown keys at the top level and in most objects.
+The Bullship Helm chart is `oci://ghcr.io/redcapedev/charts/bullship`, version `0.2.0`. It needs Kubernetes 1.25 or later. Its source is `charts/bullship/`. The file `values.schema.json` rejects unknown keys at the top level and in most objects.
 
 ```bash
-helm install bullship oci://ghcr.io/bullship-industries/charts/bullship \
-  --version 0.1.1 --set auth.existingSecret=bullship-admin
+helm install bullship oci://ghcr.io/redcapedev/charts/bullship \
+  --version 0.2.0 --set auth.existingSecret=bullship-admin
 ```
 
 ## Objects the chart creates
@@ -38,7 +38,7 @@ Set `nameOverride` and `fullnameOverride` before the first install and do not ch
 |---|---|---|---|
 | `nameOverride` | string | `""` | Replaces the chart name in resource names. |
 | `fullnameOverride` | string | `""` | Replaces the full resource name. Names are cut to 52 characters. |
-| `image.repository` | string | `ghcr.io/bullship-industries/bullship` | Image repository. |
+| `image.repository` | string | `ghcr.io/redcapedev/bullship` | Image repository. |
 | `image.tag` | string | `""` | Image tag. Empty means the chart `appVersion`. |
 | `image.digest` | string | `""` | `sha256:` and 64 hex digits. When set, the chart uses it and ignores the tag. |
 | `image.pullPolicy` | `Always`, `IfNotPresent` or `Never` | `IfNotPresent` | Pull policy of the server, test and Git export containers. |

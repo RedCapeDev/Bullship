@@ -9,8 +9,9 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
-	"github.com/bullship-industries/bullship/internal/auth"
+	"github.com/redcapedev/bullship/internal/auth"
 )
 
 func doSession(t *testing.T, srv *httptest.Server, token, method, path, body string) (int, string) {
@@ -334,5 +335,154 @@ func TestProjectManagerGrantsOnlyItsOwnRights(t *testing.T) {
 	put(t, srv, "/api/roles/owner", `{"name":"Owner","type":"project","grants":[{"perm":"project.manage"},{"perm":"flag.create"},{"perm":"flag.update"},{"perm":"flag.delete"},{"perm":"state.write"},{"perm":"segment.manage"}]}`)
 	if code, body := doSession(t, srv, owner, "PUT", "/api/projects/shop", `{"visibility":"open"}`); code != 200 {
 		t.Errorf("open the project with all rights of the root roles: %d %s", code, body)
+	}
+}
+
+func TestMovedFlagGivesNoNewRights(t *testing.T) {
+	a, srv := newTestApp(t)
+	put(t, srv, "/api/environments/staging", `{"name":"Staging"}`)
+	roles := map[string]string{
+		"updater":  `{"perm":"flag.update"}`,
+		"writer":   `{"perm":"flag.update"},{"perm":"state.write"}`,
+		"remover":  `{"perm":"flag.update"},{"perm":"flag.delete"}`,
+		"staging":  `{"perm":"flag.update"},{"perm":"flag.delete"},{"perm":"state.write","envs":["staging"]}`,
+		"complete": `{"perm":"flag.update"},{"perm":"flag.delete"},{"perm":"state.write"}`,
+		"target":   `{"perm":"flag.create"},{"perm":"state.write"}`,
+	}
+	for key, grants := range roles {
+		put(t, srv, "/api/roles/"+key, fmt.Sprintf(`{"name":"R","type":"project","grants":[%s]}`, grants))
+	}
+	put(t, srv, "/api/projects/source", `{"visibility":"protected"}`)
+	put(t, srv, "/api/projects/target", `{"visibility":"protected"}`)
+	put(t, srv, "/api/projects/open", `{}`)
+	viewer, viewerID := sessionToken(t, a, "viewer")
+	editor, _ := sessionToken(t, a, "editor")
+	serverKey := mkKey(t, srv, `{"name":"app","type":"server","env":"production"}`)
+	assign := func(t *testing.T, project, role string) {
+		t.Helper()
+		put(t, srv, "/api/projects/"+project+"/access", fmt.Sprintf(`[{"principal_type":"user","principal_id":"%d","role":"%s"}]`, viewerID, role))
+	}
+	assign(t, "target", "target")
+
+	for _, tc := range []struct {
+		role string
+		want int
+	}{{"updater", 403}, {"writer", 403}, {"remover", 403}, {"staging", 403}, {"complete", 200}} {
+		t.Run("move as "+tc.role, func(t *testing.T) {
+			flag := "/api/flags/move-" + tc.role
+			put(t, srv, flag, `{"project":"source"}`)
+			assign(t, "source", tc.role)
+			if code, body := doSession(t, srv, viewer, "PUT", flag, `{"project":"target"}`); code != tc.want {
+				t.Errorf("move: %d %s, want %d", code, body, tc.want)
+			}
+			doSession(t, srv, viewer, "PUT", "/api/environments/production/flags/move-"+tc.role, `{"default":"taken"}`)
+			_, value := doAs(t, srv, serverKey, "POST", "/api/environments/production/evaluate/move-"+tc.role, `{}`)
+			if tc.want == 403 && strings.Contains(value, "taken") && tc.role != "writer" {
+				t.Errorf("served value changed: %s", value)
+			}
+		})
+	}
+
+	for _, tc := range []struct {
+		role string
+		want int
+	}{{"remover", 403}, {"staging", 403}, {"complete", 200}} {
+		t.Run("delete and create again as "+tc.role, func(t *testing.T) {
+			flag := "/api/flags/again-" + tc.role
+			put(t, srv, flag, `{"project":"source"}`)
+			assign(t, "source", tc.role)
+			if code, body := doSession(t, srv, viewer, "DELETE", flag, ""); code != 200 {
+				t.Fatalf("delete: %d %s", code, body)
+			}
+			if code, body := doSession(t, srv, viewer, "PUT", flag, `{"project":"target"}`); code != tc.want {
+				t.Errorf("create: %d %s, want %d", code, body, tc.want)
+			}
+			if code, body := do(t, srv, "PUT", flag, `{"project":"target"}`); code != 200 {
+				t.Errorf("create as admin: %d %s", code, body)
+			}
+		})
+	}
+
+	t.Run("editor between open projects", func(t *testing.T) {
+		put(t, srv, "/api/flags/free", `{}`)
+		if code, body := doSession(t, srv, editor, "PUT", "/api/flags/free", `{"project":"open"}`); code != 200 {
+			t.Errorf("move: %d %s", code, body)
+		}
+		if code, body := doSession(t, srv, editor, "DELETE", "/api/flags/free", ""); code != 200 {
+			t.Fatalf("delete: %d %s", code, body)
+		}
+		if code, body := doSession(t, srv, editor, "PUT", "/api/flags/free", `{}`); code != 200 {
+			t.Errorf("create again: %d %s", code, body)
+		}
+	})
+
+	t.Run("key of a deleted project", func(t *testing.T) {
+		put(t, srv, "/api/projects/gone", `{"visibility":"private"}`)
+		put(t, srv, "/api/flags/orphan", `{"project":"gone"}`)
+		for _, path := range []string{"/api/flags/orphan", "/api/projects/gone"} {
+			if code, body := do(t, srv, "DELETE", path, ""); code != 200 {
+				t.Fatalf("DELETE %s: %d %s", path, code, body)
+			}
+		}
+		if code, body := doSession(t, srv, viewer, "PUT", "/api/flags/orphan", `{"project":"target"}`); code != 200 {
+			t.Errorf("create: %d %s", code, body)
+		}
+	})
+}
+
+func TestFlagKeyHidesPrivateProject(t *testing.T) {
+	a, srv := newTestApp(t)
+	put(t, srv, "/api/projects/hidden", `{"visibility":"private"}`)
+	put(t, srv, "/api/flags/live", `{"project":"hidden"}`)
+	put(t, srv, "/api/flags/deleted", `{"project":"hidden"}`)
+	if code, body := do(t, srv, "DELETE", "/api/flags/deleted", ""); code != 200 {
+		t.Fatalf("delete: %d %s", code, body)
+	}
+	editor, _ := sessionToken(t, a, "editor")
+	for _, tc := range []struct {
+		method, path string
+		want         int
+	}{
+		{"PUT", "/api/flags/live", 404},
+		{"DELETE", "/api/flags/live", 404},
+		{"PUT", "/api/environments/production/flags/live", 404},
+		{"PUT", "/api/flags/deleted", 409},
+	} {
+		code, body := doSession(t, srv, editor, tc.method, tc.path, `{}`)
+		if code != tc.want || strings.Contains(body, "hidden") {
+			t.Errorf("%s %s: %d %s, want %d without the project", tc.method, tc.path, code, body, tc.want)
+		}
+	}
+}
+
+func TestStateWriteChecksRightsAfterTheBody(t *testing.T) {
+	a, srv := newTestApp(t)
+	viewer, _ := sessionToken(t, a, "viewer")
+	body, send := io.Pipe()
+	req, err := http.NewRequest("PUT", srv.URL+"/api/environments/production/flags/late", body)
+	mustNil(t, err)
+	req.AddCookie(&http.Cookie{Name: sessionCookie, Value: viewer})
+	done := make(chan int, 1)
+	go func() {
+		res, err := srv.Client().Do(req)
+		if err != nil {
+			done <- 0
+			return
+		}
+		res.Body.Close()
+		done <- res.StatusCode
+	}()
+	_, err = send.Write([]byte(`{"default":`))
+	mustNil(t, err)
+	time.Sleep(100 * time.Millisecond)
+	put(t, srv, "/api/flags/late", `{}`)
+	_, err = send.Write([]byte(`"taken"}`))
+	mustNil(t, err)
+	mustNil(t, send.Close())
+	if code := <-done; code != 403 {
+		t.Errorf("late write = %d, want 403", code)
+	}
+	if st, _ := a.store.StateOf("production", "late"); st.Version != 0 {
+		t.Errorf("a viewer wrote the state: %s", st.Default)
 	}
 }

@@ -26,7 +26,7 @@ Run the narrowest test while you work and the full set for the areas you touched
 - **Evaluation never touches the disk.** The evaluate and stream paths read memory only. `eval/` stays pure: no I/O, no clock, no imports from `internal/`.
 - **There is one SQLite connection.** A query made while `rows` is open, or outside `tx` while a transaction is open, blocks forever. Read all rows, close them, then query again. Inside a transaction use only `tx`.
 - **Commit first, then memory.** Write the change and its audit event in one transaction. Update the maps and publish to the broker only after the commit.
-- **Migrations are append-only.** Never edit or reorder a step in `internal/database/migrate.go` that is on `main`. Add the next one.
+- **Migrations are append-only.** Never edit or reorder a step in `internal/database/migrate.go` that is on `develop` or `main`. Add the next one.
 - **Flag state changes go through `Store`**, never through direct SQL in a handler. Set the change request bypass only in trusted internal code, never from request data.
 - **Every management route checks permission on the server.** Lists, counts, exports and streams must hide private projects too. Test it as the weakest principal that should fail.
 - **Secrets are stored as hashes** and never appear in logs, URLs, audit events or error messages.
@@ -55,7 +55,7 @@ Slop is output that looks finished but costs the reader more than it cost to wri
 - Read the code before you change it. Check that a function, flag or field exists in the installed version before you use it.
 - Fix the cause. Do not swallow an error, add a sleep or retry, cast to `any`, silence a check, or special-case a test input.
 - Validate at the boundary, then trust the types. No checks for states that cannot happen and no fallback that hides a failure.
-- Never say that something works unless you ran it. Name what failed and what you skipped. Do not call a failure pre-existing until you have seen it on a clean `main`.
+- Never say that something works unless you ran it. Name what failed and what you skipped. Do not call a failure pre-existing until you have seen it on a clean `develop`.
 - After two failed attempts at the same approach, stop and rethink the cause.
 
 **Tests**
@@ -72,6 +72,7 @@ Slop is output that looks finished but costs the reader more than it cost to wri
 
 ## Commits and pull requests
 
+- Branch from `develop` and open the pull request against `develop`. A merge to `main` publishes a release, see [CONTRIBUTING.md](CONTRIBUTING.md#releases).
 - Commit with the git identity of the person you work for, signed off with `git commit -s`. CI rejects commits without a sign-off. Add no AI co-author and no session link to a commit message.
 - Use Conventional Commits: `feat(signals): add endpoint tokens`. One logical change per commit and per pull request.
 - In the description say what changes for the user, why, and what a reviewer should look at first. List only the checks you ran.

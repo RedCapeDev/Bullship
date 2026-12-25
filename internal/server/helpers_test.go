@@ -11,7 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/bullship-industries/bullship/internal/config"
+	"github.com/redcapedev/bullship/internal/config"
 )
 
 const testAdminToken = "bs_admin_testtoken0000000000000000"
