@@ -61,13 +61,13 @@ in keyless mode by the release workflow of this repository, and the image has an
 SBOM attestation.
 
 ```bash
-cosign verify ghcr.io/redcapedev/bullship:0.3.0 \
+cosign verify ghcr.io/redcapedev/bullship:0.4.0 \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
   --certificate-identity-regexp '^https://github\.com/(?i)redcapedev/bullship/\.github/workflows/release\.yml@refs/heads/main$'
 ```
 
 ```bash
-cosign verify ghcr.io/redcapedev/charts/bullship:0.3.0 \
+cosign verify ghcr.io/redcapedev/charts/bullship:0.4.0 \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
   --certificate-identity-regexp '^https://github\.com/(?i)redcapedev/bullship/\.github/workflows/release\.yml@refs/heads/main$'
 ```

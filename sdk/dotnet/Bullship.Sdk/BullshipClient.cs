@@ -9,7 +9,7 @@ namespace Bullship.Sdk;
 
 public sealed class BullshipClient : IAsyncDisposable
 {
-    private const string Version = "0.3.0";
+    private const string Version = "0.4.0";
     private const int MaxEventBytes = 16 << 20;
     private static readonly TimeSpan CloseLimit = TimeSpan.FromSeconds(5);
     private static readonly IReadOnlyDictionary<string, Assignment> NoAssignments = new Dictionary<string, Assignment>();
