@@ -15,7 +15,7 @@ from urllib.request import HTTPHandler, HTTPRedirectHandler, HTTPSHandler, Reque
 
 from .experiments import ExperimentReporter
 
-_VERSION = "0.2.0"
+_VERSION = "0.3.0"
 _MAX_EVENT_BYTES = 16 << 20
 _CLOSE_SECONDS = 2
 _LOG = logging.getLogger("bullship")

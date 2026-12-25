@@ -50,7 +50,7 @@ client.close()
 
 ## Python SDK
 
-The package `bullship-sdk` 0.2.0 (import name `bullship`) needs Python 3.10 and only the standard library. Install it from a checkout:
+The package `bullship-sdk` 0.3.0 (import name `bullship`) needs Python 3.10 and only the standard library. Install it from a checkout:
 
 ```bash
 pip install /path/to/bullship/sdk/python
@@ -97,7 +97,7 @@ The client is thread safe. The worker is a daemon thread. The reconnect wait is 
 
 ## Java SDK
 
-The artifact `io.bullship:bullship-sdk:0.2.0` needs Java 11 and depends on `jackson-databind`. Install it into your local Maven repository:
+The artifact `io.bullship:bullship-sdk:0.3.0` needs Java 11 and depends on `jackson-databind`. Install it into your local Maven repository:
 
 ```bash
 mvn --file /path/to/bullship/sdk/java/pom.xml install
@@ -107,7 +107,7 @@ mvn --file /path/to/bullship/sdk/java/pom.xml install
 <dependency>
   <groupId>io.bullship</groupId>
   <artifactId>bullship-sdk</artifactId>
-  <version>0.2.0</version>
+  <version>0.3.0</version>
 </dependency>
 ```
 
@@ -155,7 +155,7 @@ The client is thread safe and uses daemon threads. The connect timeout is 10 s. 
 
 ## .NET SDK
 
-The project `Bullship.Sdk` 0.2.0 targets `net8.0` and has no package dependencies. Reference it from a checkout:
+The project `Bullship.Sdk` 0.3.0 targets `net8.0` and has no package dependencies. Reference it from a checkout:
 
 ```bash
 dotnet add YourApp.csproj reference /path/to/bullship/sdk/dotnet/Bullship.Sdk/Bullship.Sdk.csproj
@@ -198,7 +198,7 @@ Reads are thread safe.
 
 ## Rust SDK
 
-The crate `bullship-sdk` 0.2.0 (library `bullship_sdk`) is asynchronous and needs a Tokio runtime. Use it as a path dependency:
+The crate `bullship-sdk` 0.3.0 (library `bullship_sdk`) is asynchronous and needs a Tokio runtime. Use it as a path dependency:
 
 ```toml
 [dependencies]
@@ -303,7 +303,7 @@ The PHP client has no `ready` method. The first `onChange` call is the readiness
 
 ## Ruby SDK
 
-The gem `bullship-sdk` 0.2.0 needs Ruby 3.1 and the `base64` library. Add it from a checkout. Ruby 3.4 and later need `base64` in your Gemfile.
+The gem `bullship-sdk` 0.3.0 needs Ruby 3.1 and the `base64` library. Add it from a checkout. Ruby 3.4 and later need `base64` in your Gemfile.
 
 ```ruby
 gem "bullship-sdk", path: "../bullship/sdk/ruby", require: "bullship"

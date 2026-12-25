@@ -9,7 +9,7 @@ require_relative "bullship/experiments"
 
 module Bullship
   class Client
-    VERSION = "0.2.0"
+    VERSION = "0.3.0"
     MAX_EVENT_BYTES = 16 * 1024 * 1024
 
     def initialize(url:, key:, env:, context: {}, reconnect_max: 30, idle_timeout: 50, experiments: false, on_change: nil, on_error: nil)
