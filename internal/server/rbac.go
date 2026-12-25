@@ -1,6 +1,7 @@
 package server
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 
@@ -115,6 +116,14 @@ func (a *App) authorize(r *http.Request, permission auth.Permission, project, en
 		return auth.ErrUnauthorized
 	}
 	return a.authz.Authorize(principal, permission, project, env)
+}
+
+func (a *App) authorizeFlag(r *http.Request, permission auth.Permission, project, env, flag string) error {
+	err := a.authorize(r, permission, project, env)
+	if errors.Is(err, store.ErrNotFound) {
+		return fmt.Errorf("%w: flag %s", store.ErrNotFound, flag)
+	}
+	return err
 }
 
 func (a *App) requireVisible(r *http.Request, project string) error {
