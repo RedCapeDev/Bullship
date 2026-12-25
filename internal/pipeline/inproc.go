@@ -14,7 +14,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/bullship-industries/bullship/internal/store"
+	"github.com/redcapedev/bullship/internal/store"
 )
 
 // maxGateSeconds bounds a metric gate's hold time and poll interval (one day); larger values overflow time.Duration or never poll sensibly.

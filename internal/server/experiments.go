@@ -9,9 +9,9 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/bullship-industries/bullship/internal/auth"
-	"github.com/bullship-industries/bullship/internal/experiment"
-	"github.com/bullship-industries/bullship/internal/store"
+	"github.com/redcapedev/bullship/internal/auth"
+	"github.com/redcapedev/bullship/internal/experiment"
+	"github.com/redcapedev/bullship/internal/store"
 )
 
 const (

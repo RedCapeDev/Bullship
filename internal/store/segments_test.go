@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/bullship-industries/bullship/eval"
+	"github.com/redcapedev/bullship/eval"
 )
 
 func TestPutSegmentValidation(t *testing.T) {

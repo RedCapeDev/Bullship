@@ -10,8 +10,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/bullship-industries/bullship/internal/auth"
-	"github.com/bullship-industries/bullship/internal/store"
+	"github.com/redcapedev/bullship/internal/auth"
+	"github.com/redcapedev/bullship/internal/store"
 )
 
 var exportBatch = 500

@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/bullship-industries/bullship/internal/config"
+	"github.com/redcapedev/bullship/internal/config"
 )
 
 func ofrepDo(t *testing.T, srv *httptest.Server, path, body string, hdr map[string]string) (int, http.Header, string) {

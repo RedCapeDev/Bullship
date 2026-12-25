@@ -12,8 +12,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/bullship-industries/bullship/eval"
-	"github.com/bullship-industries/bullship/internal/store"
+	"github.com/redcapedev/bullship/eval"
+	"github.com/redcapedev/bullship/internal/store"
 )
 
 const mcpMaxResult = 256 << 10

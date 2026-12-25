@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/bullship-industries/bullship/internal/kube"
-	"github.com/bullship-industries/bullship/internal/store"
+	"github.com/redcapedev/bullship/internal/kube"
+	"github.com/redcapedev/bullship/internal/store"
 )
 
 func TestExpand(t *testing.T) {

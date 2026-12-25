@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/bullship-industries/bullship/internal/config"
-	"github.com/bullship-industries/bullship/internal/database"
+	"github.com/redcapedev/bullship/internal/config"
+	"github.com/redcapedev/bullship/internal/database"
 )
 
 func codeUploadBody(t *testing.T, branch string, flags map[string][]string) string {

@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/bullship-industries/bullship/internal/store"
+	"github.com/redcapedev/bullship/internal/store"
 )
 
 type JobDefaults struct{ Namespace, ServiceAccount string }

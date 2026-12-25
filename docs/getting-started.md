@@ -15,7 +15,7 @@ The Helm chart needs Kubernetes 1.25 or later. The chart does not create the adm
 
 ```bash
 kubectl create secret generic bullship-admin --from-literal=admin-token=$(openssl rand -hex 32)
-helm install bullship oci://ghcr.io/bullship-industries/charts/bullship --version 0.2.0 --set auth.existingSecret=bullship-admin
+helm install bullship oci://ghcr.io/redcapedev/charts/bullship --version 0.2.0 --set auth.existingSecret=bullship-admin
 ```
 
 Forward the Service to your machine and read the admin token:
@@ -37,7 +37,7 @@ openssl rand -hex 32 > admin-token
 docker run -d --name bullship -p 127.0.0.1:8080:8080 -v bullship-data:/data \
   -v "$PWD/admin-token:/run/secrets/admin-token:ro" \
   -e BULLSHIP_ADMIN_TOKEN_FILE=/run/secrets/admin-token \
-  ghcr.io/bullship-industries/bullship:0.2.0
+  ghcr.io/redcapedev/bullship:0.2.0
 ```
 
 The server reads its settings from [environment variables](reference/configuration.md). The data is in the `bullship-data` volume.

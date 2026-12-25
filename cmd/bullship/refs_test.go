@@ -14,9 +14,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bullship-industries/bullship/internal/config"
-	"github.com/bullship-industries/bullship/internal/server"
-	"github.com/bullship-industries/bullship/internal/store"
+	"github.com/redcapedev/bullship/internal/config"
+	"github.com/redcapedev/bullship/internal/server"
+	"github.com/redcapedev/bullship/internal/store"
 )
 
 const refsToken = "bs_admin_refstoken000000000000000"

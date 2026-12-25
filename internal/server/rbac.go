@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"net/http"
 
-	"github.com/bullship-industries/bullship/internal/auth"
-	"github.com/bullship-industries/bullship/internal/store"
+	"github.com/redcapedev/bullship/internal/auth"
+	"github.com/redcapedev/bullship/internal/store"
 )
 
 func (a *App) rbacRoutes(mux *http.ServeMux) {

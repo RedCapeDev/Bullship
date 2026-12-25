@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/bullship-industries/bullship/internal/pipeline"
+	"github.com/redcapedev/bullship/internal/pipeline"
 )
 
 const approvalGraph = `{"nodes":[{"id":"start","type":"start"},{"id":"ok","type":"approval"}],

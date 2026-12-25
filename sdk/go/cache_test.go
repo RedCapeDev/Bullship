@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bullship-industries/bullship/eval"
+	"github.com/redcapedev/bullship/eval"
 )
 
 func cacheTiming(t *testing.T, wait, interval time.Duration) {

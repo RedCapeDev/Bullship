@@ -12,10 +12,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bullship-industries/bullship/internal/config"
-	"github.com/bullship-industries/bullship/internal/database"
-	"github.com/bullship-industries/bullship/internal/store"
-	bullship "github.com/bullship-industries/bullship/sdk/go"
+	"github.com/redcapedev/bullship/internal/config"
+	"github.com/redcapedev/bullship/internal/database"
+	"github.com/redcapedev/bullship/internal/store"
+	bullship "github.com/redcapedev/bullship/sdk/go"
 )
 
 const (

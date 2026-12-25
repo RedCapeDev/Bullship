@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/bullship-industries/bullship/eval"
-	"github.com/bullship-industries/bullship/internal/database"
+	"github.com/redcapedev/bullship/eval"
+	"github.com/redcapedev/bullship/internal/database"
 )
 
 func testStore(t *testing.T) (*Store, string) {

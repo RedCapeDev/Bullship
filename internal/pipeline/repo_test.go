@@ -10,8 +10,8 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/bullship-industries/bullship/internal/database"
-	"github.com/bullship-industries/bullship/internal/store"
+	"github.com/redcapedev/bullship/internal/database"
+	"github.com/redcapedev/bullship/internal/store"
 )
 
 var tester = Actor{ID: "u1", Name: "tester"}

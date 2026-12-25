@@ -9,7 +9,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/bullship-industries/bullship/internal/store"
+	"github.com/redcapedev/bullship/internal/store"
 )
 
 type Handler = func(context.Context, *sql.Tx, string) error

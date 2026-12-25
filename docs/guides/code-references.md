@@ -21,7 +21,7 @@ In GitHub Actions, run the image on each push to `main`. Replace `VERSION` with 
 ```yaml
 - uses: actions/checkout@v4
 - run: |
-    docker run --rm -e BULLSHIP_API_KEY -v "$PWD:/src:ro" ghcr.io/bullship-industries/bullship:VERSION \
+    docker run --rm -e BULLSHIP_API_KEY -v "$PWD:/src:ro" ghcr.io/redcapedev/bullship:VERSION \
       refs --repo web-app --dir /src --url https://flags.example.com \
       --branch "$GITHUB_REF_NAME" --commit "$GITHUB_SHA"
   env:

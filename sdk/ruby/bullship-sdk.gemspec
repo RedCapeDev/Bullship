@@ -2,7 +2,7 @@ Gem::Specification.new do |spec|
   spec.name = "bullship-sdk"
   spec.version = "0.2.0"
   spec.summary = "Ruby SDK for Bullship feature flags"
-  spec.authors = ["Bullship Industries"]
+  spec.authors = ["RedCapeDev"]
   spec.license = "Apache-2.0"
   spec.required_ruby_version = ">= 3.1"
   spec.files = Dir["lib/**/*.rb"]

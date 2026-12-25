@@ -4,7 +4,7 @@ import (
 	"context"
 	"database/sql"
 
-	"github.com/bullship-industries/bullship/internal/audit"
+	"github.com/redcapedev/bullship/internal/audit"
 )
 
 type Event = audit.Event

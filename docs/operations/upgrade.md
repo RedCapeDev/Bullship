@@ -11,7 +11,7 @@ The commands use the Helm release name `bullship`. Add `-n <namespace>` to each 
 
 ```bash
 kubectl exec bullship-0 -c bullship -- /bullship backup - > before-upgrade.db
-helm upgrade bullship oci://ghcr.io/bullship-industries/charts/bullship --version NEW_VERSION -f values.yaml --wait
+helm upgrade bullship oci://ghcr.io/redcapedev/charts/bullship --version NEW_VERSION -f values.yaml --wait
 ```
 
 - A new version changes the database schema when it starts. It runs all pending migration steps in order, in one transaction, so an upgrade from any older version works.
@@ -43,3 +43,12 @@ helm rollback bullship
 The old version applies the backup when it starts. Changes made after the upgrade are lost. The old version must have `bullship restore`, which every release from `0.1.0` has. With an older one, delete the volume, install the old version and restore into it as in the [restore drill](backup-restore.md#restore-drill).
 
 The restore step has an automated test in `hack/chart-e2e.sh`. A roll back across a schema change does not. Keep the backup until you trust the new version.
+
+### Roll back to 0.1.0 or 0.1.1
+
+The charts `0.1.0` and `0.1.1` pull the image from `ghcr.io/bullship-industries`, which no longer exists. `helm rollback` then works only on a node that still has the image. Use the new address instead of `helm rollback`:
+
+```bash
+helm upgrade bullship oci://ghcr.io/redcapedev/charts/bullship --version 0.1.1 -f values.yaml \
+  --set image.repository=ghcr.io/redcapedev/bullship --wait
+```

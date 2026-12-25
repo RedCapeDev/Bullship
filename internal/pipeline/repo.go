@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/bullship-industries/bullship/internal/store"
+	"github.com/redcapedev/bullship/internal/store"
 )
 
 const maxLog = 1 << 20

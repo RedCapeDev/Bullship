@@ -5,7 +5,7 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/bullship-industries/bullship/internal/auth"
+	"github.com/redcapedev/bullship/internal/auth"
 )
 
 // require returns middleware that enforces key type and environment binding.

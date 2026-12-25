@@ -10,8 +10,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/bullship-industries/bullship/internal/kube"
-	"github.com/bullship-industries/bullship/internal/store"
+	"github.com/redcapedev/bullship/internal/kube"
+	"github.com/redcapedev/bullship/internal/store"
 )
 
 const maxAPIErrors = 5

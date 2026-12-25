@@ -4,7 +4,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/bullship-industries/bullship/internal/config"
+	"github.com/redcapedev/bullship/internal/config"
 )
 
 func TestNewAppReopensSameDB(t *testing.T) {

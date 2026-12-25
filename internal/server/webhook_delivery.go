@@ -23,8 +23,8 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/bullship-industries/bullship/internal/audit"
-	"github.com/bullship-industries/bullship/internal/outbound"
+	"github.com/redcapedev/bullship/internal/audit"
+	"github.com/redcapedev/bullship/internal/outbound"
 )
 
 const (

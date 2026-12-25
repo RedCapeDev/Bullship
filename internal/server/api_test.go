@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/bullship-industries/bullship/internal/store"
+	"github.com/redcapedev/bullship/internal/store"
 )
 
 func TestFlagAndEnvCRUD(t *testing.T) {

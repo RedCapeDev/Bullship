@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/bullship-industries/bullship/internal/auth"
+	"github.com/redcapedev/bullship/internal/auth"
 )
 
 func doSession(t *testing.T, srv *httptest.Server, token, method, path, body string) (int, string) {

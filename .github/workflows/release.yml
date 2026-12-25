@@ -13,8 +13,8 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  IMAGE: ghcr.io/bullship-industries/bullship
-  CHARTS: ghcr.io/bullship-industries/charts
+  IMAGE: ghcr.io/redcapedev/bullship
+  CHARTS: ghcr.io/redcapedev/charts
 
 jobs:
   release:

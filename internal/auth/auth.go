@@ -13,7 +13,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/bullship-industries/bullship/internal/audit"
+	"github.com/redcapedev/bullship/internal/audit"
 )
 
 // Principal is the authenticated caller placed in the request context.

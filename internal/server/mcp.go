@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/bullship-industries/bullship/internal/auth"
+	"github.com/redcapedev/bullship/internal/auth"
 )
 
 const (

@@ -4,7 +4,7 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/bullship-industries/bullship/internal/outbound"
+	"github.com/redcapedev/bullship/internal/outbound"
 )
 
 const outboundTimeout = 30 * time.Second

@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bullship-industries/bullship/internal/config"
-	bullship "github.com/bullship-industries/bullship/sdk/go"
+	"github.com/redcapedev/bullship/internal/config"
+	bullship "github.com/redcapedev/bullship/sdk/go"
 )
 
 // streamClock is a client's transport. It records when the client asked for each
