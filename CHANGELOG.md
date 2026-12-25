@@ -1,5 +1,52 @@
 # Changelog
 
+## 0.3.0
+
+Bullship 0.3.0 adds flags as code, a way back to an earlier flag state and A/B test events in all SDKs, and closes several gaps in sign-in and access checks.
+
+**Set `BULLSHIP_TRUSTED_PROXIES` before you update if users sign in with a password through a proxy.** Without it, all users share the new sign-in limit. See "Changes that can affect you".
+
+### New
+
+- **Flags as code:** `bullship export`, `diff` and `apply` keep the flags and segments of a project in a JSON file in Git. `apply` opens a change request where approval is required, and deletes nothing.
+- **Restore and copy:** load an earlier version of a flag state, or the state of another environment, into the editor, compare it with the live state and save it.
+- **No lost edits:** the UI refuses to save a flag state that somebody else changed in the meantime. API clients can do the same with `If-Match`, and with `expected_version` in a change request.
+- **Single sign-on:** the sign-in page links to OIDC sign-in when it is configured.
+- **Experiments in all SDKs:** Python, Java, .NET, Rust, PHP and Ruby can now report A/B test events, with the option `experiments`.
+- **SDKs:** all eight pass the same contract tests. All wait as long as `Retry-After` asks, up to their longest reconnect wait, and all except TypeScript show their name and version in Insights. Rust has options. All SDKs now have version 0.3.0.
+
+### Security
+
+- A new password now ends all sessions of the user. In 0.2.0 and older they stayed valid for up to 12 hours. Disabling a user now deletes the sessions. Before, they could work again after a restart if the user was enabled again.
+- Password sign-in is limited to 10 attempts in 15 minutes per email and client address. The answer time no longer shows which emails have an account.
+- Deleting a flag, and changing or deleting a segment, now check the project again when the write happens. In 0.2.0 and older, a move to another project at the same moment could avoid the check.
+- An error of a change request no longer names the private project that a flag moved to. Version 0.2.0 is affected.
+- The TypeScript SDK no longer follows redirects, which could send the evaluation context to another address.
+
+### Fixes
+
+- With many streams the server uses less memory. With 1000 flags and 1000 config streams, 0.2.0 needed more than the 256 MiB limit of the chart.
+- Saving rules in an environment that requires change requests now works in the UI. In 0.2.0 it failed.
+- The rule editor has a readable layout, and adding variants to a rule no longer makes the save fail.
+- The UI refuses rule, variant and default values that are not valid JSON. Before, it kept the old value and reported success.
+- Pipeline changes and their audit events are stored together, so a crash cannot lose the event.
+- The Go SDK no longer counts evaluations twice when `Close` meets a running report.
+
+### Changes that can affect you
+
+- **Sign-in behind a proxy:** without `BULLSHIP_TRUSTED_PROXIES` all users have the address of the proxy. Ten attempts with one email then block that email for everyone, and only 4 sign-ins can run at once. Tokens and OIDC are not limited.
+- `bullship apply` needs a server of version 0.3.0 or newer. An older server ignores the checks against moving a flag from another project and overwriting a newer edit.
+- The TypeScript SDK needs the final server address. A URL that redirects, for example from `http` to `https`, no longer works.
+- The .NET SDK now calls `onError` for every failed status that it retries, so you can see more reports.
+
+### Before you update
+
+Make a backup and update as described in `docs/operations/upgrade.md`. The server is down for a short time while it restarts. SDKs keep the last flags. If you update from 0.1.0 or 0.1.1, also read "Before you update" of 0.2.0: that update changes the database and deletes entries older than 365 days.
+
+**To go back to 0.2.0:** run `helm rollback bullship`. The database schema is the same, so changes made after the update stay.
+
+Install and verify: see README.md and SECURITY.md.
+
 ## 0.2.0
 
 Bullship 0.2.0 adds approvals, staged releases, A/B tests, usage insights, webhooks and an MCP server, and fixes several access problems.
