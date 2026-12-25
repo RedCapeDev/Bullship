@@ -98,8 +98,3 @@
     </div>
   </div>
 </div>
-
-<style>
-  .check { flex-direction: row; align-items: center; align-self: end; min-height: 42px; }
-  .check input { width: auto; height: auto; accent-color: var(--accent); }
-</style>

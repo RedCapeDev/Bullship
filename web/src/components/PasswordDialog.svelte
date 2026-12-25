@@ -46,14 +46,9 @@
 </dialog>
 
 <style>
-  h2 { margin: 0 0 8px; color: var(--strong); font-size: 17px; }
+  h2 { margin: 0 0 8px; color: var(--strong); font-size: var(--text-lg); }
   form, label { display: flex; flex-direction: column; }
   form { gap: 16px; }
-  label { gap: 7px; color: var(--label); font-size: 12px; }
-  input {
-    height: 42px; padding: 0 12px; border: 1px solid var(--input-line); border-radius: var(--r-field);
-    background: var(--field); color: var(--text); font: inherit; outline: none;
-  }
-  input:focus-visible { border-color: var(--accent); }
-  .error { color: var(--danger); font-size: 13px; }
+  label { gap: 7px; color: var(--label); font-size: var(--text-xs); }
+  .error { color: var(--danger); font-size: var(--text-sm); }
 </style>

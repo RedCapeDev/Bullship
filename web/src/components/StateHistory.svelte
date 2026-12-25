@@ -86,10 +86,10 @@
 <style>
   section { margin-top: 16px; }
   h3 { margin: 0 0 10px; }
-  p { margin: 0; color: var(--muted); font-size: 12.5px; }
+  p { margin: 0; color: var(--muted); font-size: var(--text-sm); }
   ol { display: grid; gap: 6px; margin: 0 0 10px; padding: 0; list-style: none; }
-  li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px; border: 1px solid var(--line); border-radius: 10px; }
-  li > div { display: grid; gap: 3px; min-width: 0; font-size: 12.5px; }
+  li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px; border: 1px solid var(--line); border-radius: var(--r-field); }
+  li > div { display: grid; gap: 3px; min-width: 0; font-size: var(--text-sm); }
   .summary { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--soft); }
   small { color: var(--muted); }
   li button { flex: none; }

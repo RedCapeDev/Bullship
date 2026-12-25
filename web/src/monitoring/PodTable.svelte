@@ -90,7 +90,7 @@
     width: 100%;
     min-width: 980px;
     border-collapse: collapse;
-    font-size: 13px;
+    font-size: var(--text-sm);
   }
   th,
   td {
@@ -103,10 +103,8 @@
     height: 40px;
     padding-top: 0;
     padding-bottom: 0;
-    font-size: 11px;
+    font-size: var(--text-xs);
     font-weight: 600;
-    letter-spacing: 0.07em;
-    text-transform: uppercase;
     color: var(--faint);
     border-bottom-color: var(--line);
   }
@@ -130,7 +128,7 @@
     max-width: 180px;
   }
   .link {
-    font-size: 12.5px;
+    font-size: var(--text-sm);
   }
   .warn {
     color: var(--warn);
@@ -189,7 +187,7 @@
   }
   .meter small {
     font-family: var(--mono);
-    font-size: 11.5px;
+    font-size: var(--text-xs);
     color: var(--soft);
   }
   .sr {

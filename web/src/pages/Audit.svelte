@@ -240,7 +240,7 @@
     display: grid;
     gap: 5px;
     color: var(--soft);
-    font-size: 12px;
+    font-size: var(--text-xs);
   }
   .filters input,
   .filters select {
@@ -253,7 +253,7 @@
     padding: 10px 18px;
     background: var(--panel);
     border-bottom: 1px solid var(--line-soft);
-    font-size: 12px;
+    font-size: var(--text-xs);
     color: var(--soft);
   }
   .detail p {
@@ -263,7 +263,7 @@
     margin: 0;
     white-space: pre-wrap;
     overflow-wrap: anywhere;
-    font: 12px var(--mono);
+    font: var(--text-xs) var(--mono);
   }
   @media (max-width: 640px) {
     .head-actions {

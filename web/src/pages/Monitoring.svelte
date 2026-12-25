@@ -593,11 +593,11 @@
     align-items: center;
     justify-content: center;
     gap: 10px;
-    border-radius: 20px;
+    border-radius: var(--r-card);
     border: 1px solid var(--line);
     background: var(--surface);
     color: var(--soft);
-    font-size: 12.5px;
+    font-size: var(--text-sm);
     font-weight: 600;
     transition: background-color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out), transform var(--dur) var(--ease-out);
   }
@@ -663,7 +663,7 @@
     gap: 10px;
   }
   .stat small {
-    font-size: 12px;
+    font-size: var(--text-xs);
     font-weight: 500;
     color: var(--label);
   }
@@ -676,7 +676,7 @@
     white-space: nowrap;
   }
   .stat b span {
-    font-size: 16px;
+    font-size: var(--text-lg);
     font-weight: 500;
     color: var(--faint);
   }
@@ -702,7 +702,7 @@
     align-items: center;
     gap: 12px;
     padding: 10px 12px;
-    border-radius: 14px;
+    border-radius: var(--r-card);
     background: var(--panel);
     min-width: 0;
   }
@@ -721,7 +721,7 @@
   }
   .feed p {
     margin: 0;
-    font-size: 13px;
+    font-size: var(--text-sm);
     color: var(--soft);
     overflow-wrap: anywhere;
   }
@@ -730,7 +730,7 @@
     font-weight: 600;
   }
   .feed small {
-    font-size: 11.5px;
+    font-size: var(--text-xs);
     color: var(--muted);
     overflow: hidden;
     text-overflow: ellipsis;
@@ -738,14 +738,14 @@
   }
   .feed time {
     flex: none;
-    font-size: 11.5px;
+    font-size: var(--text-xs);
     color: var(--muted);
     font-variant-numeric: tabular-nums;
   }
   .feed li.none,
   .none {
     margin: 0;
-    font-size: 13px;
+    font-size: var(--text-sm);
     color: var(--muted);
   }
   .feed li.none {
@@ -779,7 +779,7 @@
     padding-bottom: 6px;
   }
   .trend small {
-    font-size: 12px;
+    font-size: var(--text-xs);
     color: var(--muted);
   }
   .trend .lbl {
@@ -801,14 +801,14 @@
     display: flex;
     justify-content: space-between;
     gap: 8px;
-    font-size: 12.5px;
+    font-size: var(--text-sm);
     font-variant-numeric: tabular-nums;
   }
   .seg {
     display: flex;
     gap: 2px;
     height: 34px;
-    border-radius: 10px;
+    border-radius: var(--r-field);
     overflow: hidden;
   }
   .seg span {
@@ -816,7 +816,7 @@
     min-width: 6px;
     display: grid;
     place-items: center;
-    font-size: 11.5px;
+    font-size: var(--text-xs);
     font-weight: 600;
     font-variant-numeric: tabular-nums;
   }
@@ -857,7 +857,7 @@
     border-radius: 3px;
   }
   .legend span {
-    font-size: 12px;
+    font-size: var(--text-xs);
     color: var(--label);
   }
   .legend b {
@@ -870,7 +870,7 @@
   }
   .legend small {
     grid-column: 1 / -1;
-    font-size: 11.5px;
+    font-size: var(--text-xs);
     color: var(--muted);
   }
   .release {
@@ -889,7 +889,7 @@
   }
   .release p {
     margin: 0;
-    font-size: 14px;
+    font-size: var(--text-md);
     color: var(--on-steel);
   }
   .release .env {
@@ -900,11 +900,11 @@
     border-radius: 999px;
     background: var(--accent);
     color: var(--on-accent);
-    font-size: 12px;
+    font-size: var(--text-xs);
     font-weight: 600;
   }
   .release small {
-    font-size: 12px;
+    font-size: var(--text-xs);
     color: var(--on-steel);
   }
   .older {
@@ -921,14 +921,14 @@
     grid-template-columns: auto minmax(0, 1fr) auto;
     gap: 10px;
     align-items: baseline;
-    font-size: 12.5px;
+    font-size: var(--text-sm);
     color: var(--on-steel);
   }
   .filter {
     display: flex;
     align-items: center;
     gap: 6px;
-    font-size: 12.5px;
+    font-size: var(--text-sm);
     color: var(--muted);
   }
   .filter b {
