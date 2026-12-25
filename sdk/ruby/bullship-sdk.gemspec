@@ -1,6 +1,6 @@
 Gem::Specification.new do |spec|
   spec.name = "bullship-sdk"
-  spec.version = "0.4.0"
+  spec.version = "0.5.0"
   spec.summary = "Ruby SDK for Bullship feature flags"
   spec.authors = ["RedCapeDev"]
   spec.license = "Apache-2.0"
