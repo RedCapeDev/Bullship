@@ -509,6 +509,7 @@ export const createCR = (body: {
   env: string
   title: string
   changes: Array<Omit<Change, 'base_version'>>
+  scheduled_at?: string
 }) =>
   call<ChangeRequest>('POST', '/api/change-requests', body)
 export const updateCR = (id: number, body: { title: string; changes: Change[] }) =>
