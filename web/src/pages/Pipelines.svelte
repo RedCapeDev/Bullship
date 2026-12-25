@@ -34,6 +34,7 @@
 
   let pipe = $state<Pipeline | null>(null)
   let graph: Graph = $state({ nodes: [], edges: [] })
+  let pipeError = $state('')
   let version = $state(0)
   let sel: { node?: string; edge?: string } | null = $state(null)
   let mode: 'edit' | 'plan' = $state('edit')
@@ -75,11 +76,16 @@
   $effect(() => {
     const id = ui.pipeline
     pipe = null
+    pipeError = ''
     sel = null
     mode = 'edit'
     asking = null
     ui.dirty = false
-    if (id) attempt(() => getPipeline(id)).then((p) => p && ui.pipeline === id && show(p))
+    if (id)
+      getPipeline(id).then(
+        (p) => ui.pipeline === id && show(p),
+        (e) => ui.pipeline === id && (pipeError = errMsg(e)),
+      )
   })
 
   function show(p: Pipeline) {
@@ -235,7 +241,7 @@
     </div>
   </div>
 {:else}
-  <div class="page editor-page" in:rise aria-busy={!pipe}>
+  <div class="page editor-page" in:rise aria-busy={!pipe && !pipeError}>
     <header class="head">
       <div>
         <button class="link" type="button" onclick={() => leave() && (ui.pipeline = '')}><ArrowLeft size={14} />Pipelines</button>
@@ -246,6 +252,9 @@
             ? ', preview'
             : ''}
         </p>
+        {:else if pipeError}
+          <h1>Pipeline {ui.pipeline}</h1>
+          <p class="error" role="alert">{pipeError}</p>
         {:else}
           <h1><Skeleton h="22px" w="200px" /></h1>
           <p><Skeleton w="140px" label="" /></p>
@@ -267,10 +276,10 @@
         {#if mode === 'plan'}
           <button class="secondary" type="button" onclick={() => (mode = 'edit')}>Back to editor</button>
         {/if}
-        <button class="secondary" type="button" disabled={ui.dirty} title={ui.dirty ? 'Save first' : undefined} onclick={() => ask('preview')}
+        <button class="secondary" type="button" disabled={!pipe || ui.dirty} title={ui.dirty ? 'Save first' : undefined} onclick={() => ask('preview')}
           ><Eye size={15} />Preview</button
         >
-        <button class="secondary" type="button" disabled={ui.dirty} title={ui.dirty ? 'Save first' : undefined} onclick={() => ask('run')}
+        <button class="secondary" type="button" disabled={!pipe || ui.dirty} title={ui.dirty ? 'Save first' : undefined} onclick={() => ask('run')}
           ><Play size={15} />Run</button
         >
         <button class="primary" type="button" disabled={readonly || !ui.dirty || busy === 'save'} aria-busy={busy === 'save'} onclick={save}
@@ -327,7 +336,7 @@
           <ParamPanel {graph} {sel} pipelines={list.filter((p) => p.id !== pipe?.id)} readonly={readonly || mode !== 'edit'} onchange={change} />
         {/key}
       </div>
-    {:else}
+    {:else if !pipeError}
       <div class="editor-skel"><Skeleton h="100%" label="" /></div>
     {/if}
   </div>

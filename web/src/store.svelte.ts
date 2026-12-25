@@ -1,22 +1,60 @@
 import { listEnvs, listFlags, listKeys, listProjects, listSegments, type ApiKey, type Env, type FlagView, type Project, type StoredSegment } from './api'
 
-export type Page = 'flags' | 'experiments' | 'segments' | 'playground' | 'projects' | 'environments' | 'change-requests' | 'insights' | 'release-templates' | 'signals' | 'webhooks' | 'apikeys' | 'users' | 'service-accounts' | 'roles' | 'pipelines' | 'runs' | 'releases' | 'audit' | 'monitoring'
+const pages = ['flags', 'experiments', 'segments', 'playground', 'projects', 'environments', 'change-requests', 'insights', 'release-templates', 'signals', 'webhooks', 'apikeys', 'users', 'service-accounts', 'roles', 'pipelines', 'runs', 'releases', 'audit', 'monitoring'] as const
+export type Page = (typeof pages)[number]
 
-export const ui = $state({ page: 'monitoring' as Page, project: 'all', pipeline: '', run: '', cr: '', auditFlag: '', experiment: '', dirty: false, create: '' as '' | 'flag' | 'pipeline' })
+export const ui = $state({ page: 'monitoring' as Page, project: 'all', flag: '', pipeline: '', run: '', cr: '', auditFlag: '', experiment: '', dirty: false, create: '' as '' | 'flag' | 'pipeline' })
 export const leave = () => !ui.dirty || confirm('Discard unsaved pipeline changes?')
 export function go(page: Page, create: typeof ui.create = '') {
-  if (!leave()) return
+  if (!leave()) return false
   ui.dirty = false
   ui.page = page
   ui.project = 'all'
+  ui.flag = ''
   ui.pipeline = ''
   ui.run = ''
   ui.cr = ''
   ui.auditFlag = ''
   ui.experiment = ''
   ui.create = create
+  return true
 }
-export const db = $state({ flags: [] as FlagView[], projects: [] as Project[], segments: [] as StoredSegment[], envs: [] as Env[], keys: [] as ApiKey[], keysReadable: true, loaded: false })
+
+const openObject: Partial<Record<Page, 'flag' | 'experiment' | 'pipeline' | 'run' | 'cr'>> = {
+  flags: 'flag',
+  experiments: 'experiment',
+  pipelines: 'pipeline',
+  runs: 'run',
+  'change-requests': 'cr',
+}
+
+export function link() {
+  const field = openObject[ui.page]
+  const id = field && ui[field]
+  return `#/${ui.page}${id ? '/' + encodeURIComponent(id) : ''}`
+}
+
+function decode(text: string) {
+  try {
+    return decodeURIComponent(text)
+  } catch {
+    return ''
+  }
+}
+
+export function openLink(hash: string) {
+  const [, name = '', id = ''] = hash.split('/')
+  const page = pages.find((p) => p === name)
+  if (page && hash !== link()) {
+    const project = page === ui.page ? ui.project : 'all'
+    if (!go(page)) return history.pushState(null, '', link())
+    ui.project = project
+    const field = openObject[page]
+    if (field) ui[field] = decode(id)
+  }
+  history.replaceState(null, '', link())
+}
+export const db = $state({ flags: [] as FlagView[], projects: [] as Project[], segments: [] as StoredSegment[], envs: [] as Env[], keys: [] as ApiKey[], keysReadable: true, loaded: false, failed: false })
 export const onInProduction = (flag: FlagView) => db.envs.some((e) => e.production && flag.environments[e.key]?.enabled)
 export const toast = $state({ msg: '', tone: 'on' as 'on' | 'off' | 'err' })
 
@@ -43,6 +81,7 @@ export async function refresh() {
     db.projects = p
     db.segments = s
     db.envs = e
+    db.failed = false
     try {
       db.keys = (await listKeys()).filter((x) => !x.revoked_at)
       db.keysReadable = true
@@ -52,6 +91,7 @@ export async function refresh() {
       db.keysReadable = false
     }
   } catch (e) {
+    db.failed = true
     notify(errMsg(e), 'err')
   }
   db.loaded = true

@@ -77,6 +77,13 @@
     else dialog?.close()
   })
 
+  $effect(() => {
+    ui.experiment
+    form = null
+    confirming = null
+    actionError = ''
+  })
+
   let shown = ''
   $effect(() => {
     const e = current
@@ -197,7 +204,6 @@
   function open(key: string) {
     ui.experiment = key
     form = null
-    actionError = ''
   }
 
   function newForm() {
