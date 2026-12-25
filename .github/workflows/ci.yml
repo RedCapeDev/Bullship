@@ -141,8 +141,15 @@ jobs:
         with:
           version: v4.3.2
       - run: go install github.com/yannh/kubeconform/cmd/kubeconform@v0.8.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: yannh/kubernetes-json-schema
+          ref: d1c4696e4196b30341bd6831f1eaead0585ce936
+          path: .kubernetes-json-schema
+          sparse-checkout: master-standalone-strict
+          persist-credentials: false
       - name: lint and check the rendered objects
-        run: make chart
+        run: make chart KUBECONFORM="kubeconform -schema-location .kubernetes-json-schema"
 
   # Installs the chart on a kind cluster: Pod Security "restricted", helm test,
   # SIGKILL and forced delete, upgrade, static keys, the restore drill.
