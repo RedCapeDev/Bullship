@@ -46,7 +46,7 @@ Identity headers feed the connected clients list in [insights](../guides/insight
 
 | Header | Meaning | Stored length |
 |---|---|---|
-| `User-Agent` | SDK name and version, for example `bullship-go/0.5.0` | first 64 bytes |
+| `User-Agent` | SDK name and version, for example `bullship-go/0.6.0` | first 64 bytes |
 | `X-Bullship-App` | name of your application | first 64 bytes |
 | `X-Bullship-Instance` | random ID of one client; the SDKs send 16 hex characters | first 64 bytes |
 

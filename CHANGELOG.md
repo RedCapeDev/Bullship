@@ -1,14 +1,25 @@
 # Changelog
 
-## Unreleased
+## 0.6.0
+
+Bullship 0.6.0 gives the web UI a new look with a night mode, and adds pictures to the documentation.
 
 ### New
 
 - **Night mode:** a switch next to the logo and on the sign-in page changes between the day and the night colours. The browser remembers the choice. Before you use the switch, the UI follows the setting of your system.
+- **Pictures in the documentation:** 13 pages show the matching screen of the web UI as a screenshot or a short animation.
 
 ### Changed
 
 - **New look of the web UI:** forms, tables and buttons share one set of sizes, colours and states. Orange marks the main action and what is on, blue marks the field in focus.
+
+### Before you update
+
+Make a backup and update as described in `docs/operations/upgrade.md`. The API, the SDK protocol and the database schema are the same as in 0.5.0. The server is down for a short time while it restarts. SDKs keep the last flags. If you update from an older version than 0.5.0, also read "Before you update" of the versions in between.
+
+**To go back to 0.5.0:** `helm rollback bullship` is enough.
+
+Install and verify: see README.md and SECURITY.md.
 
 ## 0.5.0
 

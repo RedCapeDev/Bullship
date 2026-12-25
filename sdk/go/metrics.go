@@ -13,7 +13,7 @@ import (
 )
 
 const (
-	sdkVersion      = "0.5.0"
+	sdkVersion      = "0.6.0"
 	metricsPath     = "/api/metrics"
 	maxBuckets      = 1000
 	maxBucketCount  = 1_000_000_000
