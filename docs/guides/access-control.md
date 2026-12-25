@@ -72,7 +72,7 @@ curl -c cookies.txt -X POST "$BULLSHIP_URL/api/auth/login" \
 
 The response is the user object and a session cookie. A wrong email, a wrong password, a disabled user and a user without a password all get 401 `unauthorized: invalid email or password`.
 
-After 10 attempts for one email from one client address within 15 minutes, further attempts get 429 with a `Retry-After` header until the 15 minutes end, also with the right password. A successful sign-in resets the count, and so does a server restart. IPv6 addresses count per /64 network. More than 4 sign-ins at the same time from one address also get 429. The limit covers password sign-in only. Set [`BULLSHIP_TRUSTED_PROXIES`](../reference/configuration.md), or all users share the address of the proxy and one of them can block an email for the others.
+After 10 attempts for one email from one client address within 15 minutes, further attempts get 429 with a `Retry-After` header until the 15 minutes end, also with the right password. A successful sign-in resets the count, and so does a server restart. IPv6 addresses count per /64 network. More than 4 sign-ins at the same time from one address also get 429. The limit covers password sign-in and [changing your own password](#change-your-own-password), which share one count. Set [`BULLSHIP_TRUSTED_PROXIES`](../reference/configuration.md), or all users share the address of the proxy and one of them can block an email for the others.
 
 | Session property | Value |
 |---|---|
@@ -81,6 +81,19 @@ After 10 attempts for one email from one client address within 15 minutes, furth
 | Attributes | `HttpOnly`, `SameSite=Lax`, `Path=/`. `Secure` when `X-Forwarded-Proto` is `https` |
 | Storage | SQLite keeps a hash of the token. Sessions survive a restart |
 | Ends early | Sign-out, a new password, or the user is disabled or deleted |
+
+### Change your own password
+
+In the UI, select your name below the menu. Over the API, with the session cookie:
+
+```bash
+curl -b cookies.txt -c cookies.txt -X POST "$BULLSHIP_URL/api/auth/password" \
+  -d '{"current_password":"correct horse","new_password":"another horse"}'
+```
+
+All sessions of the user end, and the answer sets a cookie for a new one. A new password has 8 to 72 bytes. A wrong current password returns 403, counts as a sign-in attempt and is in the sign-in history. A user without a password gets 400, and a caller with a key gets 403.
+
+### Show the caller
 
 `GET /api/auth/me` returns the caller of any credential:
 
@@ -341,6 +354,7 @@ An unknown principal, a root role or a duplicate returns 400. An unknown project
 | `POST /api/auth/setup` | Setup token | Create the first admin user |
 | `POST /api/auth/login` | None | Sign in with email and password |
 | `POST /api/auth/logout` | None | End the session |
+| `POST /api/auth/password` | A signed-in user | Change your own password |
 | `GET /api/auth/me` | Any credential | Show the caller |
 | `GET /api/auth/methods` | None | Show if OIDC sign-in is on: `{"oidc":true}` |
 | `GET /api/auth/oidc/start` | None | Start OIDC sign-in |

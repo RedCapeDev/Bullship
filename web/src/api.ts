@@ -492,6 +492,8 @@ export const revokeKey = async (id: string) => {
 export const login = (email: string, password: string) =>
   call<{ id: number; email: string; name: string; root_role: string }>('POST', '/api/auth/login', { email, password })
 export const authMethods = () => call<{ oidc: boolean }>('GET', '/api/auth/methods')
+export const changePassword = (current_password: string, new_password: string) =>
+  call<{ ok: boolean }>('POST', '/api/auth/password', { current_password, new_password })
 export const logout = () => call<{ ok: boolean }>('POST', '/api/auth/logout')
 export const me = () => call<{ id: string; name: string; root_role: string }>('GET', '/api/auth/me')
 

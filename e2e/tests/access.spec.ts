@@ -163,3 +163,22 @@ test('an action set is checked with a payload and shows that it is broken', asyn
   await expect(row(page, 'stop')).toContainText('Broken')
   await expect(row(page, 'stop')).toContainText('default/production/checkout: not found')
 })
+
+test('a viewer changes their own password', async ({ page, server }) => {
+  const user = { email: 'viewer@example.com', password: 'first password' }
+  await server.api('POST', '/api/users', { ...user, name: 'Vera', root_role: 'viewer' })
+  await signIn(page, user)
+  await page.getByRole('button', { name: 'Your account, Vera' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Change password' })
+  await dialog.getByLabel('Current password').fill('wrong password')
+  await dialog.getByLabel('New password').fill('second password')
+  await dialog.getByRole('button', { name: 'Change password' }).click()
+  await expect(dialog.getByRole('alert')).toContainText('the current password is wrong')
+  await dialog.getByLabel('Current password').fill(user.password)
+  await dialog.getByRole('button', { name: 'Change password' }).click()
+  await expect(dialog).toBeHidden()
+  await page.reload()
+  await expect(page.getByRole('button', { name: 'Your account, Vera' })).toBeVisible()
+  await page.getByRole('button', { name: 'Sign out' }).click()
+  await signIn(page, { ...user, password: 'second password' })
+})

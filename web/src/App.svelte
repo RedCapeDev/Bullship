@@ -48,11 +48,14 @@
   import Signals from './pages/Signals.svelte'
   import Webhooks from './pages/Webhooks.svelte'
   import ReleaseTemplates from './pages/ReleaseTemplates.svelte'
+  import PasswordDialog from './components/PasswordDialog.svelte'
   import Progress from './Progress.svelte'
   import Spinner from './Spinner.svelte'
   import { DUR, ms, rise } from './motion'
 
   let authed = $state(false)
+  let account = $state('')
+  let changingPassword = $state(false)
   let nav: HTMLElement | undefined = $state()
   let ind = $state<{ x: number; y: number; w: number; h: number } | null>(null)
   let indReady = $state(false)
@@ -98,11 +101,16 @@
   onMount(() => {
     if (getToken()) authed = true
     else me().then(() => authed = true).catch(() => authed = false)
-    return onUnauthorized(() => (authed = false))
+    return onUnauthorized(() => {
+      authed = false
+      changingPassword = false
+    })
   })
 
   $effect(() => {
-    if (authed) refresh()
+    if (!authed) return
+    refresh()
+    me().then((p) => (account = p.name || 'Account'), () => (account = ''))
   })
 
   function place() {
@@ -129,6 +137,10 @@
 <svelte:window onresize={place} />
 
 <Progress />
+
+{#if changingPassword}
+  <PasswordDialog onchanged={() => (authed = true)} onclose={() => (changingPassword = false)} />
+{/if}
 
 {#if !authed}
   <Login onsuccess={() => (authed = true)} />
@@ -159,8 +171,12 @@
         {/each}
       </nav>
       <div class="user">
-        <div class="avatar">AD</div>
-        <span>admin</span>
+        <div class="avatar" aria-hidden="true">{account.slice(0, 2).toUpperCase()}</div>
+        {#if getToken()}
+          <span class="clip" title={account}>{account}</span>
+        {:else}
+          <button class="account" type="button" aria-label="Your account, {account}" title="Change your password" onclick={() => (changingPassword = true)}><span class="clip">{account}</span></button>
+        {/if}
         <button type="button" onclick={signOut}><LogOut size={14} />Sign out</button>
       </div>
     </aside>
