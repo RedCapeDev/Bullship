@@ -20,7 +20,15 @@
   }
 
   function addVariant(rule: Rule) {
-    rule.variants = [...(rule.variants ?? []), { value: false, weight: 500 }]
+    const variants = rule.variants ?? []
+    rule.variants = [...variants, { value: variants.length ? false : rule.value, weight: 500 }]
+    rule.value = null
+  }
+
+  function removeVariant(rule: Rule, index: number) {
+    const variants = rule.variants ?? []
+    if (variants.length === 1) rule.value = variants[0].value
+    rule.variants = variants.filter((_, n) => n !== index)
   }
 </script>
 
@@ -60,9 +68,11 @@
             {/each}
           </select>
         </label>
-        <label>Value JSON
-          <input {@attach jsonInput(rule.value, (value) => (rule.value = value))} />
-        </label>
+        {#if !rule.variants?.length}
+          <label>Value JSON
+            <input {@attach jsonInput(rule.value, (value) => (rule.value = value))} />
+          </label>
+        {/if}
         <label>Rollout
           <input type="range" min="0" max="100" step="0.01" value={rule.rollout?.percent ?? 100} oninput={(e) => setRollout(rule, Number(e.currentTarget.value))} />
           <small>{rule.rollout?.percent ?? 100}%</small>
@@ -74,7 +84,7 @@
           <div class="fields">
             <label>Value JSON<input {@attach jsonInput(variant.value, (value) => (variant.value = value))} /></label>
             <label>Weight<input type="number" min="0" max="1000" bind:value={variant.weight} /></label>
-            <button class="secondary" type="button" onclick={() => rule.variants = rule.variants?.filter((_, n) => n !== vi)}>Remove</button>
+            <button class="secondary" type="button" onclick={() => removeVariant(rule, vi)}>Remove</button>
           </div>
         {/each}
       {/if}
