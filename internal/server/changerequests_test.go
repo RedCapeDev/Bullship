@@ -877,7 +877,7 @@ func TestCRApplyFailsWhenFlagMovedProject(t *testing.T) {
 	if code, body := crAct(t, srv, alice, cr.ID, "apply", ""); code != http.StatusConflict {
 		t.Fatalf("apply after move: %d %s, want 409", code, body)
 	}
-	if got := createGet(t, srv, cr.ID); got.State != "failed" || !strings.Contains(got.Error, "p2") {
+	if got := createGet(t, srv, cr.ID); got.State != "failed" || !strings.Contains(got.Error, "moved to another project") || strings.Contains(got.Error, "p2") {
 		t.Fatalf("change request after move: %+v", got)
 	}
 	if stateOf(t, a, "production", "f").Enabled {

@@ -58,14 +58,26 @@ func (a *App) flagRoutes(mux *http.ServeMux) {
 		reply(w, d, nil)
 	})))
 	mux.Handle("DELETE /api/flags/{key}", admin(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if project, exists := a.store.FlagProject(r.PathValue("key")); exists {
-			if err := a.authorizeFlag(r, auth.PermFlagDelete, project, "", r.PathValue("key")); err != nil {
+		key := r.PathValue("key")
+		project, exists := a.store.FlagProject(key)
+		if exists {
+			if err := a.authorizeFlag(r, auth.PermFlagDelete, project, "", key); err != nil {
 				reply(w, nil, err)
 				return
 			}
 		}
-		reply(w, map[string]bool{"ok": true}, a.store.DeleteFlag(r.Context(), r.PathValue("key")))
+		err := a.withTx(r.Context(), func(tx *sql.Tx) error {
+			if current, ok := a.store.FlagProject(key); ok != exists || current != project {
+				return errFlagChanged(key)
+			}
+			return a.store.DeleteFlagTx(r.Context(), tx, key)
+		})
+		reply(w, map[string]bool{"ok": true}, err)
 	})))
+}
+
+func errFlagChanged(key string) error {
+	return fmt.Errorf("%w: flag %s was created, moved or deleted at the same time", store.ErrConflict, key)
 }
 
 func (a *App) putFlag(r *http.Request, d store.FlagDef) error {
@@ -91,7 +103,7 @@ func (a *App) putFlag(r *http.Request, d store.FlagDef) error {
 			return err
 		}
 		if current != origin {
-			return fmt.Errorf("%w: flag %s was created, moved or deleted at the same time", store.ErrConflict, d.Key)
+			return errFlagChanged(d.Key)
 		}
 		return a.store.PutFlagTx(r.Context(), tx, d)
 	})

@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -11,7 +12,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/redcapedev/bullship/eval"
 	"github.com/redcapedev/bullship/internal/auth"
+	"github.com/redcapedev/bullship/internal/store"
 )
 
 func doSession(t *testing.T, srv *httptest.Server, token, method, path, body string) (int, string) {
@@ -484,5 +487,37 @@ func TestStateWriteChecksRightsAfterTheBody(t *testing.T) {
 	}
 	if st, _ := a.store.StateOf("production", "late"); st.Version != 0 {
 		t.Errorf("a viewer wrote the state: %s", st.Default)
+	}
+}
+
+func TestDeleteAndSegmentWritesCheckRightsAtTheWrite(t *testing.T) {
+	a, srv := newTestApp(t)
+	viewer, _ := sessionToken(t, a, "viewer")
+	for _, tc := range []struct{ method, path, body string }{
+		{"DELETE", "/api/flags/late", ""},
+		{"DELETE", "/api/segments/late", ""},
+	} {
+		done := make(chan int, 1)
+		mustNil(t, a.withTx(t.Context(), func(tx *sql.Tx) error {
+			go func() {
+				code, _ := doSession(t, srv, viewer, tc.method, tc.path, tc.body)
+				done <- code
+			}()
+			time.Sleep(100 * time.Millisecond)
+			if err := a.store.PutFlagTx(t.Context(), tx, store.FlagDef{Key: "late"}); err != nil {
+				return err
+			}
+			return a.store.PutSegmentTx(t.Context(), tx, store.SegmentDef{Key: "late", Conditions: []eval.Condition{{Attr: "plan", Op: "eq", Value: "pro"}}})
+		}))
+		if code := <-done; code != 409 {
+			t.Errorf("%s %s = %d, want 409", tc.method, tc.path, code)
+		}
+		_, flag := a.store.FlagProject("late")
+		if !flag || len(a.store.Segments()) != 1 {
+			t.Errorf("%s %s: a viewer deleted it", tc.method, tc.path)
+			return
+		}
+		mustNil(t, a.store.DeleteFlag(t.Context(), "late"))
+		mustNil(t, a.store.DeleteSegment(t.Context(), "late"))
 	}
 }

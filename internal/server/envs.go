@@ -74,7 +74,7 @@ func (a *App) envRoutes(mux *http.ServeMux) {
 		}
 		err := a.withTx(r.Context(), func(tx *sql.Tx) error {
 			if current, ok := a.store.FlagProject(key); ok != exists || current != project {
-				return fmt.Errorf("%w: flag %s was created, moved or deleted at the same time", store.ErrConflict, key)
+				return errFlagChanged(key)
 			}
 			return a.store.PutStateTx(r.Context(), tx, env, key, *st)
 		})
