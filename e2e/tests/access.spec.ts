@@ -50,7 +50,7 @@ test('a viewer opens every page and cannot change a flag', async ({ page, server
 
 const pages = [
   'Dashboard', 'Flags', 'Experiments', 'Segments', 'Playground', 'Projects', 'Environments', 'Change requests', 'Insights',
-  'Release templates', 'Pipelines', 'Runs', 'Releases', 'Audit', 'API keys', 'Service accounts', 'Roles & groups', 'Signals', 'Webhooks',
+  'Release templates', 'Pipelines', 'Runs', 'Releases', 'Audit', 'API keys', 'Users', 'Service accounts', 'Roles & groups', 'Signals', 'Webhooks',
 ]
 
 test('an admin opens every page', async ({ page }) => {
@@ -60,4 +60,40 @@ test('an admin opens every page', async ({ page }) => {
     await expect(page.locator('[aria-busy="true"]')).toHaveCount(0)
     await expect(page.getByRole('alert').filter({ hasText: /\S/ })).toHaveCount(0)
   }
+})
+
+test('an admin creates a user, changes the password and disables the account', async ({ page, server, browser }) => {
+  const user = { email: 'dev@example.com', password: 'first password' }
+  const status = async (password: string) => (await server.send('POST', '/api/auth/login', { email: user.email, password })).status
+  await signIn(page)
+  await open(page, 'Users')
+  await page.getByRole('button', { name: 'New user' }).click()
+  await page.getByLabel('Email').fill(user.email)
+  await page.getByLabel('Name').fill('Dev')
+  await page.getByLabel('Password').fill(user.password)
+  await page.getByRole('button', { name: 'Create', exact: true }).click()
+  await expect(row(page, user.email)).toContainText('viewer')
+  const other = await browser.newPage({ baseURL: server.url })
+  await signIn(other, user)
+
+  await page.getByRole('button', { name: `Manage ${user.email}` }).click()
+  await page.getByLabel('New password').fill('second password')
+  await page.getByRole('button', { name: 'Change password' }).click()
+  await expect(page.getByRole('status')).toContainText('Password of dev@example.com changed')
+  await other.reload()
+  await expect(other.getByRole('button', { name: 'Sign in' })).toBeVisible()
+  await other.close()
+  expect([await status(user.password), await status('second password')]).toEqual([401, 200])
+
+  await page.getByRole('button', { name: 'Disable user' }).click()
+  await expect(row(page, user.email)).toContainText('Disabled')
+  expect(await status('second password')).toBe(401)
+
+  await page.getByRole('button', { name: `Manage ${admin.email}` }).click()
+  await page.getByRole('button', { name: 'Disable user' }).click()
+  await expect(page.getByRole('alert').filter({ hasText: 'last enabled admin' })).toBeVisible()
+
+  await row(page, user.email).getByRole('button', { name: 'Delete' }).click()
+  await row(page, user.email).getByRole('button', { name: 'Delete' }).click()
+  await expect(row(page, user.email)).toHaveCount(0)
 })
