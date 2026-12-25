@@ -152,7 +152,7 @@ The response is `{"ok":true}`. Returns 404 for an unknown flag. Returns 409 when
 
 The server ignores a `version` in the body and does not compare it. The last write wins.
 
-Returns 400 for an empty or `null` body, an invalid rollout or variant list, an invalid [version or regex value](../reference/evaluation.md#validation-on-save), or an unknown segment. Returns 404 for an unknown flag or environment. Returns 409 when the environment requires change requests, or when a running experiment locks the rules.
+Returns 400 for an empty or `null` body, an invalid rollout or variant list, an invalid [version or regex value](../reference/evaluation.md#validation-on-save), or an unknown segment. Returns 404 for an unknown flag or environment. Returns 409 when the environment requires change requests, when a running experiment locks the rules, or when another request creates, moves or deletes the flag at the same time.
 
 ```sh
 curl -X PUT "$BULLSHIP_URL/api/environments/production/flags/new-checkout" \

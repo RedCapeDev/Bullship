@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/redcapedev/bullship/internal/auth"
 )
@@ -334,5 +335,37 @@ func TestProjectManagerGrantsOnlyItsOwnRights(t *testing.T) {
 	put(t, srv, "/api/roles/owner", `{"name":"Owner","type":"project","grants":[{"perm":"project.manage"},{"perm":"flag.create"},{"perm":"flag.update"},{"perm":"flag.delete"},{"perm":"state.write"},{"perm":"segment.manage"}]}`)
 	if code, body := doSession(t, srv, owner, "PUT", "/api/projects/shop", `{"visibility":"open"}`); code != 200 {
 		t.Errorf("open the project with all rights of the root roles: %d %s", code, body)
+	}
+}
+
+func TestStateWriteChecksRightsAfterTheBody(t *testing.T) {
+	a, srv := newTestApp(t)
+	viewer, _ := sessionToken(t, a, "viewer")
+	body, send := io.Pipe()
+	req, err := http.NewRequest("PUT", srv.URL+"/api/environments/production/flags/late", body)
+	mustNil(t, err)
+	req.AddCookie(&http.Cookie{Name: sessionCookie, Value: viewer})
+	done := make(chan int, 1)
+	go func() {
+		res, err := srv.Client().Do(req)
+		if err != nil {
+			done <- 0
+			return
+		}
+		res.Body.Close()
+		done <- res.StatusCode
+	}()
+	_, err = send.Write([]byte(`{"default":`))
+	mustNil(t, err)
+	time.Sleep(100 * time.Millisecond)
+	put(t, srv, "/api/flags/late", `{}`)
+	_, err = send.Write([]byte(`"taken"}`))
+	mustNil(t, err)
+	mustNil(t, send.Close())
+	if code := <-done; code != 403 {
+		t.Errorf("late write = %d, want 403", code)
+	}
+	if st, _ := a.store.StateOf("production", "late"); st.Version != 0 {
+		t.Errorf("a viewer wrote the state: %s", st.Default)
 	}
 }
