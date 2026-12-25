@@ -1,3 +1,5 @@
+import type { State } from '../api'
+
 export type DiffRow = {
   path: string
   kind: 'added' | 'removed' | 'changed'
@@ -16,11 +18,11 @@ function sameShape(left: unknown, right: unknown): boolean {
 }
 
 function appendLeaves(value: unknown, path: string, kind: 'added' | 'removed', rows: DiffRow[]): void {
-  if (Array.isArray(value)) {
+  if (Array.isArray(value) && value.length > 0) {
     value.forEach((item, index) => appendLeaves(item, `${path}[${index}]`, kind, rows))
     return
   }
-  if (value !== null && typeof value === 'object') {
+  if (value !== null && typeof value === 'object' && Object.keys(value).length > 0) {
     for (const key of Object.keys(value).sort()) {
       appendLeaves((value as Record<string, unknown>)[key], path ? `${path}.${key}` : key, kind, rows)
     }
@@ -67,6 +69,10 @@ function visit(before: unknown, after: unknown, path: string, rows: DiffRow[]): 
     return
   }
   rows.push({ path: path || '$', kind: 'changed', before, after })
+}
+
+export function stateContent(state?: State) {
+  return state && { enabled: state.enabled, default: state.default, rules: state.rules ?? [] }
 }
 
 export function diffJSON(before: unknown, after: unknown): DiffRow[] {

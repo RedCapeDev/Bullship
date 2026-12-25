@@ -110,11 +110,44 @@ test('rules in a protected environment go through a change request', async ({ pa
   await signIn(other, reviewer)
   await open(other, 'Change requests')
   await other.getByRole('button', { name: 'Update checkout' }).click()
+  await expect(other.locator('.change tbody tr')).toHaveText([/default\s*changed\s*false\s*true/, /enabled\s*changed\s*false\s*true/])
   await other.getByRole('button', { name: 'Approve' }).click()
   await other.getByRole('button', { name: 'Apply' }).click()
   await expect(other.locator('.detail .state-badge')).toHaveText('applied')
   expect(await evaluate(server, key, 'checkout')).toBe(true)
   await other.close()
+})
+
+test('a change request shows what it clears and warns when the flag moved on', async ({ page, server }) => {
+  const policy = { project: 'default', env: 'production', required_approvals: 1 }
+  const setPolicy = (enabled: boolean) => server.api('PUT', '/api/projects/default/environments/production/change-requests', { ...policy, enabled })
+  const live = { enabled: true, default: true, rules: [] }
+  await server.api('PUT', '/api/flags/checkout', { project: 'default' })
+  await server.api('PUT', '/api/environments/production/flags/checkout', live)
+  await setPolicy(true)
+  const request = { project: 'default', env: 'production', title: 'Clear checkout', state: 'in_review', changes: [{ op: 'clear_state', flag: 'checkout' }] }
+  await server.api('POST', '/api/change-requests', request)
+
+  await signIn(page)
+  await open(page, 'Change requests')
+  await page.getByRole('button', { name: 'Clear checkout' }).click()
+  const change = page.locator('.change')
+  await expect(change.locator('tbody tr')).toHaveText([/default\s*changed\s*true\s*false/, /enabled\s*changed\s*true\s*false/])
+  await expect(change.getByRole('alert')).toHaveCount(0)
+
+  await setPolicy(false)
+  await server.api('PUT', '/api/environments/production/flags/checkout', { ...live, default: false })
+  await page.getByRole('button', { name: 'Refresh' }).click()
+  await expect(change.getByRole('alert')).toContainText('version 1, now 2')
+  await expect(change.locator('tbody tr')).toHaveText([/enabled\s*changed\s*true\s*false/])
+
+  await server.api('DELETE', '/api/flags/checkout')
+  await page.getByRole('button', { name: 'Refresh' }).click()
+  await expect(change.getByRole('alert')).toContainText('no longer in default')
+  await expect(change.locator('tbody')).toHaveCount(0)
+  await page.getByRole('button', { name: 'Cancel request' }).click()
+  await expect(page.locator('.detail .state-badge')).toHaveText('cancelled')
+  await expect(change.getByRole('alert')).toHaveCount(0)
 })
 
 test('values that are not JSON are refused and keep the text', async ({ page, server }) => {
