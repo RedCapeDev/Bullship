@@ -2,6 +2,7 @@ package pipeline
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -21,7 +22,8 @@ var (
 
 type Flags interface {
 	StateOf(env, key string) (store.State, bool)
-	PutState(ctx context.Context, env, key string, st store.State) error
+	WithTx(ctx context.Context, fn func(*sql.Tx) error) error
+	PutStateTx(ctx context.Context, tx *sql.Tx, env, key string, st store.State) error
 	Envs() []store.Env
 }
 
@@ -128,11 +130,8 @@ func (e *Engine) startRun(ctx context.Context, pipelineID string, version int, g
 	if err != nil {
 		return Run{}, err
 	}
-	run, err := e.repo.CreateRun(ctx, Run{PipelineID: pipelineID, Version: version, ParentRunID: parent, ParentNode: node, Params: params, Actor: a.Name})
+	run, err := e.repo.CreateRun(ctx, Run{PipelineID: pipelineID, Version: version, ParentRunID: parent, ParentNode: node, Params: params}, a)
 	if err != nil {
-		return Run{}, err
-	}
-	if err := e.repo.Record(ctx, a, "run.started", run.ID, map[string]any{"pipeline": pipelineID, "version": version, "params": params}); err != nil {
 		return Run{}, err
 	}
 	e.launch(run, g)
@@ -166,25 +165,23 @@ func (e *Engine) Decide(ctx context.Context, runID, nodeID string, approve bool,
 	if _, err := e.repo.GetRun(ctx, runID); err != nil {
 		return err
 	}
-	key := runID + "/" + nodeID
-	e.mu.Lock()
-	ch := e.decisions[key]
-	if act := e.runs[runID]; act == nil || act.cancelled {
-		ch = nil
-	}
-	if ch != nil {
-		delete(e.decisions, key)
-		ch <- decision{approve, comment}
-	}
-	e.mu.Unlock()
-	if ch == nil {
-		return fmt.Errorf("%w: step %q of run %q does not wait for approval", store.ErrConflict, nodeID, runID)
-	}
 	typ := "step.approved"
 	if !approve {
 		typ = "step.rejected"
 	}
-	return e.repo.Record(ctx, a, typ, runID, map[string]any{"node": nodeID, "comment": comment})
+	key := runID + "/" + nodeID
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	ch := e.decisions[key]
+	if act := e.runs[runID]; act == nil || act.cancelled || ch == nil {
+		return fmt.Errorf("%w: step %q of run %q does not wait for approval", store.ErrConflict, nodeID, runID)
+	}
+	if err := e.repo.Record(ctx, a, typ, runID, map[string]any{"node": nodeID, "comment": comment}); err != nil {
+		return err
+	}
+	delete(e.decisions, key)
+	ch <- decision{approve, comment}
+	return nil
 }
 
 func (e *Engine) awaitDecision(ctx context.Context, runID, nodeID string, waiting func()) (decision, error) {
