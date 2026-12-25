@@ -42,7 +42,7 @@ A URL ends up in proxy logs. Use the header where the client can set one.
 
 ## Identity headers of an SDK
 
-Identity headers feed the connected clients list in [insights](../guides/insights.md). The server records them for requests made with a server key or a client key. All are optional. The SDKs send `User-Agent` and `X-Bullship-Instance`, except the TypeScript SDK, because a browser cannot send them without a CORS preflight. Only the Go SDK has an option for `X-Bullship-App`.
+Identity headers feed the connected clients list in [insights](../guides/insights.md). The server records them for requests made with a server key or a client key. All are optional. The SDKs send `User-Agent` and `X-Bullship-Instance`. The TypeScript SDK sets these headers only in Node. In a browser it leaves `User-Agent` to the browser and omits the instance ID. Only the Go SDK has an option for `X-Bullship-App`.
 
 | Header | Meaning | Stored length |
 |---|---|---|

@@ -9,6 +9,7 @@ let server: http.Server
 let base: string
 let streams: { res: http.ServerResponse; header?: string }[]
 let batches: Batch[]
+let requests: http.IncomingHttpHeaders[]
 let answer: number
 let hang: boolean
 let running: boolean
@@ -24,11 +25,13 @@ function push(res: http.ServerResponse, unit: string) {
 beforeEach(async () => {
   streams = []
   batches = []
+  requests = []
   clients = []
   answer = 204
   hang = false
   running = true
   server = http.createServer(async (req, res) => {
+    requests.push(req.headers)
     if (req.method === 'POST') {
       let body = ''
       for await (const chunk of req) body += chunk
@@ -73,6 +76,9 @@ test('sends one exposure for repeated reads, and the tracked values, on close', 
   c.isEnabled('ab')
   expect(streams[0].header).toBe('1')
   expect(batches).toHaveLength(1)
+  expect(requests[0]['x-bullship-instance']).toMatch(/^[0-9a-f]{16}$/)
+  expect(requests[1]['x-bullship-instance']).toBe(requests[0]['x-bullship-instance'])
+  expect(requests[1]['user-agent']).toBe(requests[0]['user-agent'])
   expect(batches[0].id).toMatch(/^[0-9a-f]{32}$/)
   expect(batches[0].exposures).toMatchObject([{ experiment: 'exp', unit: 'u1', variant: 1 }])
   expect(batches[0].values.map((v) => v.value)).toEqual([12.5, 1])
