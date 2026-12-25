@@ -1,7 +1,7 @@
 <script lang="ts">
-  import type { Rule, Segment } from '../api'
+  import type { Condition, Rule, Segment } from '../api'
   import { jsonInput } from '../store.svelte'
-  import { keepsTextValue, olderSdkNote, versionAndRegexOperators } from '../operators'
+  import { keepsTextValue, olderSdkNote, valueForOperator, versionAndRegexOperators } from '../operators'
 
   let { rules = $bindable<Rule[]>([]), segments = [], project = 'default' }:
     { rules: Rule[]; segments: Segment[]; project: string } = $props()
@@ -13,6 +13,16 @@
   function addCondition(ruleIndex: number) {
     const rule = rules[ruleIndex]
     rule.conditions = [...rule.conditions, { attr: '', op: 'eq', value: true }]
+  }
+
+  const conversions = new WeakMap<Condition, { from: unknown; to: string }>()
+
+  function setOperator(condition: Condition, op: string) {
+    const last = conversions.get(condition)
+    const entered = last?.to === JSON.stringify(condition.value) ? last.from : $state.snapshot(condition.value)
+    condition.op = op
+    condition.value = valueForOperator(op, entered)
+    conversions.set(condition, { from: entered, to: JSON.stringify(condition.value) })
   }
 
   function setRollout(rule: Rule, percent: number) {
@@ -42,7 +52,7 @@
         <div class="fields">
           <label>Attribute<input bind:value={condition.attr} placeholder="country" /></label>
           <label>Operator
-            <select bind:value={condition.op}>
+            <select value={condition.op} onchange={(e) => setOperator(condition, e.currentTarget.value)}>
               <option value="eq">equals</option><option value="neq">not equals</option>
               <option value="in">in</option><option value="contains">contains</option>
               <option value="gt">greater than</option><option value="lt">less than</option>

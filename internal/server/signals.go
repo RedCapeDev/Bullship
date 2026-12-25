@@ -369,14 +369,9 @@ func (a *App) servicePrincipal(id int64) (auth.Principal, bool) {
 	}, true
 }
 
-func validateFilters(filters []eval.Condition) error {
-	for _, f := range filters {
-		if err := f.Validate(); err != nil {
-			return fmt.Errorf("%w: filter on %s: %v", store.ErrInvalid, f.Attr, err)
-		}
-		if f.Attr == "" {
-			return fmt.Errorf("%w: every filter needs an attribute", store.ErrInvalid)
-		}
+func validateFilters(filters, stored []eval.Condition) error {
+	if err := eval.CheckNewConditions(filters, stored); err != nil {
+		return fmt.Errorf("%w: filter: %v", store.ErrInvalid, err)
 	}
 	return nil
 }
@@ -387,9 +382,6 @@ func (a *App) validateActionSet(s ActionSet) error {
 	}
 	if s.CooldownSeconds < 0 || s.CooldownSeconds > maxCooldown {
 		return fmt.Errorf("%w: cooldown_seconds must be from 0 to %d", store.ErrInvalid, maxCooldown)
-	}
-	if err := validateFilters(s.Filters); err != nil {
-		return err
 	}
 	if len(s.Actions) == 0 {
 		return fmt.Errorf("%w: at least one action is required", store.ErrInvalid)
@@ -473,6 +465,13 @@ func (a *App) PutActionSet(ctx context.Context, s ActionSet) error {
 		}
 		before, err := actionSetState(ctx, tx, s.Key)
 		if err != nil {
+			return err
+		}
+		var stored ActionSet
+		if err := json.Unmarshal(before, &stored); err != nil {
+			return err
+		}
+		if err := validateFilters(s.Filters, stored.Filters); err != nil {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO action_sets(key,name,endpoint,filters,actions,service_account_id,cooldown_seconds,enabled)

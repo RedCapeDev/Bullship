@@ -35,7 +35,6 @@ Each row is a limit that the code has on purpose or for now. Add a row in the sa
 | Limit | Effect | What to do |
 |---|---|---|
 | The version check of a flag state write is optional | An API client, the MCP server or a pipeline `flag` block that does not send a version overwrites a concurrent change. The web UI always sends it | Send [`If-Match`](../guides/flags.md#replace-a-flag-state), and `expected_version` in a change request |
-| Conditions of a flag rule are not checked for a known `op` | A misspelled operator is stored and never matches | Test the flag in the Playground |
 | There are no date operators | Date targeting needs a computed context attribute | Compute the attribute in the application |
 | A `regex` value over 4096 bytes does not match | A long attribute is never targeted by a pattern | Send a shorter attribute |
 | Older Go SDKs do not know the version and regex operators | They treat such conditions as not matched | Update the SDK before you use the operators |

@@ -83,7 +83,10 @@ func (a *App) envRoutes(mux *http.ServeMux) {
 					return err
 				}
 			}
-			return a.store.PutStateTx(r.Context(), tx, env, key, *st)
+			if err := a.store.PutStateTx(r.Context(), tx, env, key, *st); err != nil {
+				return err
+			}
+			return a.checkNewState(env, key, *st)
 		})
 		if err != nil {
 			reply(w, nil, err)
@@ -278,6 +281,14 @@ func checkKeys(keys ...string) error {
 		if !store.ValidKey(k) {
 			return fmt.Errorf("%w: key %q", store.ErrInvalid, k)
 		}
+	}
+	return nil
+}
+
+func (a *App) checkNewState(env, key string, st store.State, alsoStored ...eval.Rule) error {
+	current, _ := a.store.StateOf(env, key)
+	if err := eval.CheckNewRules(st.Rules, append(alsoStored, current.Rules...)); err != nil {
+		return fmt.Errorf("%w: %v", store.ErrInvalid, err)
 	}
 	return nil
 }

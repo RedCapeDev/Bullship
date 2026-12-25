@@ -59,6 +59,33 @@ test('a targeting rule reaches the SDK and the playground explains it', async ({
   await expect(page.getByText('No rule matched')).toBeVisible()
 })
 
+test('changing the operator keeps the value usable', async ({ page, server }) => {
+  await server.api('PUT', '/api/flags/checkout', { project: 'default' })
+  await signIn(page)
+  await open(page, 'Flags')
+  await page.getByRole('button', { name: 'checkout No description' }).click()
+  await page.getByRole('button', { name: 'Add rule' }).click()
+  await page.getByRole('button', { name: 'Add condition' }).click()
+  await page.getByLabel('Attribute').fill('id')
+  const value = page.locator('.rule-card').getByLabel('Value JSON').first()
+  const operator = page.getByLabel('Operator')
+  await value.fill('"10"')
+  await operator.selectOption('in')
+  await expect(value).toHaveValue('["10"]')
+  await operator.selectOption('eq')
+  await expect(value).toHaveValue('"10"')
+  await value.fill('10')
+  await operator.selectOption('contains')
+  await expect(page.getByLabel('Value text')).toHaveValue('10')
+  await operator.selectOption('gt')
+  await expect(value).toHaveValue('10')
+  await operator.selectOption('in')
+  await saveInProduction(page)
+  await expect(page.getByRole('status')).toContainText('rules saved')
+  const flags = await server.api('GET', '/api/flags')
+  expect(flags[0].environments.production.rules[0].conditions).toEqual([{ attr: 'id', op: 'in', value: [10] }])
+})
+
 test('rules in a protected environment go through a change request', async ({ page, server, browser }) => {
   const key = await serverKey(server)
   const reviewer = { email: 'reviewer@example.com', password: 'reviewer password' }

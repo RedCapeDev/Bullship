@@ -76,6 +76,7 @@ In the rule editor, a new rule has the value `false`. The first variant takes ov
 Open a flag on the Flags page and choose an environment. "View versions" lists the earlier versions of the state there. "Copy from…" takes the current state of another environment. Both load the state into the editor and show the difference to the live state. Nothing changes until you save, and the save follows the same rules as any other edit: it needs `state.write`, and a protected environment asks for a change request.
 
 - A state names its [segments](#segments) by key. The conditions of a segment are not restored or copied. When a segment no longer exists, the save returns 400.
+- A state from an earlier release can hold a [condition that can never match](../reference/evaluation.md#validation-on-save). Correct it in the editor, otherwise the save returns 400.
 - The versions come from the audit log, so its [retention](audit.md) limits how far back you can go.
 
 ## HTTP API
