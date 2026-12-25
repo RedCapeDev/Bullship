@@ -108,7 +108,7 @@ OIDC is on when all of these are set. See [configuration](../reference/configura
 | `BULLSHIP_OIDC_REDIRECT_URL` | Absolute URL of `/api/auth/oidc/callback` on Bullship |
 | `BULLSHIP_OIDC_GROUPS_CLAIM` | ID token claim with group names. Default `groups` |
 
-Open `$BULLSHIP_URL/api/auth/oidc/start` in a browser. The sign-in page of the UI has no link to it. Without OIDC settings the route returns 400 `invalid: OIDC is not configured`.
+The sign-in page of the UI then shows "Sign in with single sign-on", which opens `$BULLSHIP_URL/api/auth/oidc/start`. Without OIDC settings the route returns 400 `invalid: OIDC is not configured`.
 
 - Bullship uses the authorization code flow with PKCE (S256), `state` and `nonce`. The cookies that hold them live for 10 minutes.
 - Bullship requests the scopes `openid`, `profile` and `email`.
@@ -340,6 +340,7 @@ An unknown principal, a root role or a duplicate returns 400. An unknown project
 | `POST /api/auth/login` | None | Sign in with email and password |
 | `POST /api/auth/logout` | None | End the session |
 | `GET /api/auth/me` | Any credential | Show the caller |
+| `GET /api/auth/methods` | None | Show if OIDC sign-in is on: `{"oidc":true}` |
 | `GET /api/auth/oidc/start` | None | Start OIDC sign-in |
 | `GET /api/auth/oidc/callback` | None | Finish OIDC sign-in |
 | `GET /api/users` | Management | List users |
