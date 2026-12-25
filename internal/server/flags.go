@@ -42,6 +42,7 @@ func (a *App) flagRoutes(mux *http.ServeMux) {
 		var body struct {
 			Description string `json:"description"`
 			Project     string `json:"project"`
+			Move        *bool  `json:"move"`
 		}
 		if err := decode(w, r, &body); err != nil {
 			reply(w, nil, err)
@@ -51,7 +52,7 @@ func (a *App) flagRoutes(mux *http.ServeMux) {
 		if d.Project == "" {
 			d.Project = "default"
 		}
-		if err := a.putFlag(r, d); err != nil {
+		if err := a.putFlag(r, d, body.Move == nil || *body.Move); err != nil {
 			reply(w, nil, err)
 			return
 		}
@@ -80,7 +81,7 @@ func errFlagChanged(key string) error {
 	return fmt.Errorf("%w: flag %s was created, moved or deleted at the same time", store.ErrConflict, key)
 }
 
-func (a *App) putFlag(r *http.Request, d store.FlagDef) error {
+func (a *App) putFlag(r *http.Request, d store.FlagDef, mayMove bool) error {
 	var origin store.FlagOrigin
 	err := a.withTx(r.Context(), func(tx *sql.Tx) (err error) {
 		origin, err = a.store.FlagOriginTx(r.Context(), tx, d.Key)
@@ -96,6 +97,9 @@ func (a *App) putFlag(r *http.Request, d store.FlagDef) error {
 	}
 	if err != nil {
 		return err
+	}
+	if origin.Live && origin.Project != d.Project && !mayMove {
+		return fmt.Errorf("%w: flag %s is in project %s", store.ErrConflict, d.Key, origin.Project)
 	}
 	return a.withTx(r.Context(), func(tx *sql.Tx) error {
 		current, err := a.store.FlagOriginTx(r.Context(), tx, d.Key)
