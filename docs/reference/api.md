@@ -150,6 +150,7 @@ Every response except `/livez`, `/readyz` and the metrics listener has these hea
 | `GET /api/admin/login-history` | `user.manage` | [Access control](../guides/access-control.md) |
 | `GET /api/service-accounts` | Management | [Access control](../guides/access-control.md) |
 | `POST /api/service-accounts` | `user.manage` | [Access control](../guides/access-control.md) |
+| `PUT /api/service-accounts/{id}` | `user.manage` | [Access control](../guides/access-control.md) |
 | `DELETE /api/service-accounts/{id}` | `user.manage` | [Access control](../guides/access-control.md) |
 | `POST /api/service-accounts/{id}/keys` | `user.manage` | [Access control](../guides/access-control.md) |
 | `GET /api/api-keys` | `apikey.manage` | [Access control](../guides/access-control.md) |

@@ -52,6 +52,11 @@ type UserUpdate struct {
 	Disabled *bool   `json:"disabled,omitempty"`
 }
 
+type ServiceAccountUpdate struct {
+	Name     *string `json:"name,omitempty"`
+	RootRole *string `json:"root_role,omitempty"`
+}
+
 type LoginEvent struct {
 	ID        int64     `json:"id"`
 	At        time.Time `json:"at"`
@@ -551,9 +556,6 @@ func (z *Authz) UpsertOIDCUser(ctx context.Context, email, name string) (User, e
 }
 
 func (z *Authz) CreateServiceAccount(ctx context.Context, name, rootRole string) (ServiceAccount, error) {
-	if name == "" || len(name) > 64 {
-		return ServiceAccount{}, fmt.Errorf("%w: invalid service account name", storeErrInvalid)
-	}
 	if !z.RootRoleExists(rootRole) {
 		return ServiceAccount{}, fmt.Errorf("%w: invalid root role", storeErrInvalid)
 	}
@@ -565,10 +567,8 @@ func (z *Authz) CreateServiceAccount(ctx context.Context, name, rootRole string)
 	if err := z.mayGrantRootRoleLocked(ctx, rootRole); err != nil {
 		return ServiceAccount{}, err
 	}
-	for _, s := range z.serviceAccounts {
-		if strings.EqualFold(s.Name, name) {
-			return ServiceAccount{}, fmt.Errorf("%w: service account %s", storeErrConflict, name)
-		}
+	if err := z.validServiceAccountNameLocked(name, 0); err != nil {
+		return ServiceAccount{}, err
 	}
 	now := z.now().UnixMilli()
 	var created ServiceAccount
@@ -593,6 +593,61 @@ func (z *Authz) CreateServiceAccount(ctx context.Context, name, rootRole string)
 	}
 	z.serviceAccounts[created.ID] = &created
 	return created, nil
+}
+
+func (z *Authz) UpdateServiceAccount(ctx context.Context, id int64, u ServiceAccountUpdate) (ServiceAccount, error) {
+	z.mu.Lock()
+	defer z.mu.Unlock()
+	cur, ok := z.serviceAccounts[id]
+	if !ok {
+		return ServiceAccount{}, fmt.Errorf("%w: service account %d", storeErrNotFound, id)
+	}
+	next := *cur
+	if u.Name != nil {
+		if err := z.validServiceAccountNameLocked(*u.Name, id); err != nil {
+			return ServiceAccount{}, err
+		}
+		next.Name = *u.Name
+	}
+	if u.RootRole != nil && *u.RootRole != cur.RootRole {
+		if role, ok := z.roles[*u.RootRole]; !ok || role.Type != "root" {
+			return ServiceAccount{}, fmt.Errorf("%w: invalid root role", storeErrInvalid)
+		}
+		if err := z.mayGrantRootRoleLocked(ctx, *u.RootRole); err != nil {
+			return ServiceAccount{}, err
+		}
+		next.RootRole = *u.RootRole
+	}
+	before, err := json.Marshal(*cur)
+	if err != nil {
+		return ServiceAccount{}, err
+	}
+	data, err := json.Marshal(next)
+	if err != nil {
+		return ServiceAccount{}, err
+	}
+	if err := audit.WithTx(ctx, z.db, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, `UPDATE service_accounts SET name=?,root_role=? WHERE id=?`, next.Name, next.RootRole, id); err != nil {
+			return err
+		}
+		return audit.Record(ctx, tx, audit.Event{Type: "service_account.updated", Target: next.Name, Before: before, Data: data})
+	}); err != nil {
+		return ServiceAccount{}, err
+	}
+	*cur = next
+	return next, nil
+}
+
+func (z *Authz) validServiceAccountNameLocked(name string, id int64) error {
+	if name == "" || len(name) > 64 {
+		return fmt.Errorf("%w: invalid service account name", storeErrInvalid)
+	}
+	for _, s := range z.serviceAccounts {
+		if s.ID != id && strings.EqualFold(s.Name, name) {
+			return fmt.Errorf("%w: service account %s", storeErrConflict, name)
+		}
+	}
+	return nil
 }
 
 func (z *Authz) ServiceAccounts() []ServiceAccount {

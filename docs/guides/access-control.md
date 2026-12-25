@@ -167,6 +167,8 @@ Body fields:
 
 A service account is a non-human identity with a root role. It signs in with admin keys that belong to it, and it can be assigned project roles. [Signal action sets](signals.md) run as a service account. Use one for an [MCP client](mcp.md) or for [`bullship refs`](code-references.md).
 
+In the UI, open **Service accounts**. The page creates and deletes accounts, and **Manage** changes the name, root role and project access and creates and revokes keys. To see and revoke keys you also need `apikey.manage`. To change project access you need `project.manage` on the project.
+
 ```bash
 curl -X POST "$BULLSHIP_URL/api/service-accounts" \
   -H "Authorization: Bearer $TOKEN" \
@@ -187,7 +189,11 @@ curl -X POST "$BULLSHIP_URL/api/service-accounts/1/keys" \
 
 On the evaluate, config and stream routes, a service account gets only the flags of projects it can see, see [project visibility](#project-visibility). An account with the `admin` root role gets all flags. An open stream follows changes to project visibility and access. For applications, use a server key.
 
-The response has the same shape as `POST /api/api-keys`. Deleting a service account revokes its keys, removes its project assignments and ends all open streams. Clients with a valid key reconnect.
+The response has the same shape as `POST /api/api-keys`.
+
+`PUT /api/service-accounts/{id}` changes `name` or `root_role`, whichever you send, with the same rules as on create. Its keys stay valid and get the new role at once. A request with `root_role` ends all open streams, and clients reconnect.
+
+Deleting a service account revokes its keys, removes its project assignments and ends all open streams. Clients with a valid key reconnect.
 
 ## Users
 
@@ -337,6 +343,7 @@ An unknown principal, a root role or a duplicate returns 400. An unknown project
 | `GET /api/admin/login-history` | `user.manage` | Sign-in attempts |
 | `GET /api/service-accounts` | Management | List service accounts |
 | `POST /api/service-accounts` | `user.manage` | Create a service account |
+| `PUT /api/service-accounts/{id}` | `user.manage` | Update a service account |
 | `DELETE /api/service-accounts/{id}` | `user.manage` | Delete a service account |
 | `POST /api/service-accounts/{id}/keys` | `user.manage` | Create a key for a service account |
 | `GET /api/api-keys` | `apikey.manage` | List keys, including revoked and static keys |

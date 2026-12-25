@@ -15,7 +15,7 @@
     type SignalEndpoint,
     type SignalRecord,
   } from '../api'
-  import { db, errMsg, focus, notify } from '../store.svelte'
+  import { db, errMsg, focus, go, notify } from '../store.svelte'
   import { keepsTextValue, olderSdkNote, versionAndRegexOperators } from '../operators'
   import RowDelete from '../RowDelete.svelte'
   import Spinner from '../Spinner.svelte'
@@ -334,7 +334,7 @@
         <label class="check"><input type="checkbox" bind:checked={form.enabled} />Enabled</label>
       </div>
       {#if !accounts.length}
-        <p class="dim">No service accounts yet. Create one with <code>POST /api/service-accounts</code>.</p>
+        <p class="dim">No service accounts yet. <button class="link" type="button" onclick={() => go('service-accounts')}>Create a service account</button></p>
       {/if}
 
       <div class="panel-head"><b>Filters</b><small>All must match. A value is read as JSON when it parses, otherwise as text. Version and regex operators always take text. {olderSdkNote}</small></div>
