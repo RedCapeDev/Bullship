@@ -4,7 +4,7 @@
   import Search from '@lucide/svelte/icons/search'
   import { onMount } from 'svelte'
   import { deleteFlag, experiments, listFlags, putFlag, putState, sparklines, type Env, type Experiment, type FlagView, type State } from '../api'
-  import { db, errMsg, go, hasStatus, notify, PROD, refresh, run, slug, ui, focus } from '../store.svelte'
+  import { db, errMsg, go, hasStatus, jsonInput, notify, PROD, refresh, run, slug, ui, focus } from '../store.svelte'
   import RowDelete from '../RowDelete.svelte'
   import Skeleton from '../Skeleton.svelte'
   import Spinner from '../Spinner.svelte'
@@ -45,6 +45,7 @@
   let detailState = $state<State | null>(null)
   let detailError = $state('')
   let detailStale = $state(false)
+  let rulesForm: HTMLFormElement | undefined = $state()
   let crIntent: { project: string; env: string; flag: string; payload: State } | null = $state(null)
 
   const visible = $derived(
@@ -83,9 +84,8 @@
     // PUT is an upsert: without this check it would overwrite the existing flag.
     if (db.flags.some((f) => f.key === key)) return (formError = `"${key}" already exists`)
     saving = true
-    await run(() => putFlag(key, form.description, form.project), `${key} created`)
+    creating = !(await run(() => putFlag(key, form.description, form.project), `${key} created`))
     saving = false
-    creating = false
   }
 
   function toggle(flag: FlagView, env: Env) {
@@ -119,7 +119,7 @@
   }
 
   async function saveDetail() {
-    if (!detail || !detailState) return
+    if (!detail || !detailState || !rulesForm?.reportValidity()) return
     detailError = ''
     detailStale = false
     try {
@@ -129,7 +129,7 @@
       notify(`${detail.key} rules saved in ${detailEnv}`)
     } catch (e) {
       if (isCRRequired(e)) {
-        crIntent = { project: detail.project, env: detailEnv, flag: detail.key, payload: structuredClone(detailState) }
+        crIntent = { project: detail.project, env: detailEnv, flag: detail.key, payload: $state.snapshot(detailState) }
         return
       }
       if (hasStatus(e, 412)) detailStale = true
@@ -287,11 +287,13 @@
           <button type="button" aria-pressed={detailEnv === env.key} onclick={() => selectDetailEnv(env.key)}>{env.name || env.key}</button>
         {/each}
       </div>
+      {#key `${detail.key}/${detailEnv}`}
+      <form class="rules" bind:this={rulesForm} onsubmit={(ev) => ev.preventDefault()}>
       <label><input type="checkbox" bind:checked={detailState.enabled} /> Enabled</label>
-      <label>Default JSON<input value={JSON.stringify(detailState?.default)} oninput={(e) => {
-        try { if (detailState) detailState.default = JSON.parse(e.currentTarget.value) } catch {}
-      }} /></label>
+      <label>Default JSON<input {@attach jsonInput(detailState.default, (value) => { if (detailState) detailState.default = value })} /></label>
       <RuleEditor bind:rules={detailState.rules} segments={db.segments} project={detail.project} />
+      </form>
+      {/key}
       {#if detailError}<p class="error" role="alert">{detailError}</p>{/if}
       {#if detailStale}
         <div class="stale" role="alert">
@@ -341,6 +343,7 @@
 <style>
   .stale { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
   .stale p { margin: 0; }
+  .rules { display: contents; }
   .experiment { align-self: flex-start; max-width: 100%; margin-top: 3px; border: 1px solid var(--steel-line); background: var(--steel-wash); }
   .experiment span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .experiment:hover { border-color: var(--steel); color: var(--strong); }

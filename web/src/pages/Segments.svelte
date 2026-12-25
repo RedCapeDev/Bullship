@@ -1,9 +1,9 @@
 <script lang="ts">
   import Plus from '@lucide/svelte/icons/plus'
-  import Trash2 from '@lucide/svelte/icons/trash-2'
   import { deleteSegment, putSegment, type Segment } from '../api'
   import { keepsTextValue, olderSdkNote, versionAndRegexOperators } from '../operators'
   import { db, errMsg, notify, refresh, run } from '../store.svelte'
+  import RowDelete from '../RowDelete.svelte'
 
   let creating = $state(false)
   let form = $state<Segment>({ key: '', name: '', description: '', project: '', conditions: [{ attr: '', op: 'eq', value: '' }] })
@@ -18,6 +18,7 @@
   async function save(ev: SubmitEvent) {
     ev.preventDefault()
     formError = ''
+    if (db.segments.some((s) => s.key === form.key)) return (formError = `"${form.key}" already exists`)
     for (const c of form.conditions) {
       if (!c.attr) return (formError = 'Every condition needs an attribute')
       if (typeof c.value === 'string' && !keepsTextValue(c.op)) {
@@ -89,7 +90,7 @@
           <div class="cell"><b class="mono">{segment.key}</b><small>{segment.name || segment.description || 'No description'}</small></div>
           <div><span class="pill">{segment.project || 'Global'}</span></div>
           <div><span class="mono">{segment.conditions.length}</span></div>
-          <button class="danger" type="button" aria-label="Delete {segment.key}" onclick={() => run(() => deleteSegment(segment.key), `${segment.key} deleted`, 'off')}><Trash2 size={15} /></button>
+          <RowDelete onconfirm={() => run(() => deleteSegment(segment.key), `${segment.key} deleted`, 'off')} />
         </div>
       {/each}
     </div></div>

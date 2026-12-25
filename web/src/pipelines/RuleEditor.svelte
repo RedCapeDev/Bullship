@@ -1,21 +1,10 @@
 <script lang="ts">
   import type { Rule, Segment } from '../api'
+  import { jsonInput } from '../store.svelte'
   import { keepsTextValue, olderSdkNote, versionAndRegexOperators } from '../operators'
 
   let { rules = $bindable<Rule[]>([]), segments = [], project = 'default' }:
     { rules: Rule[]; segments: Segment[]; project: string } = $props()
-
-  let invalid = $state<Record<number, boolean>>({})
-
-  function setValue(index: number, text: string) {
-    try {
-      const value = JSON.parse(text)
-      invalid[index] = false
-      rules[index] = { ...rules[index], value }
-    } catch {
-      invalid[index] = true
-    }
-  }
 
   function addRule() {
     rules = [...rules, { conditions: [], segments: [], value: false }]
@@ -24,17 +13,6 @@
   function addCondition(ruleIndex: number) {
     const rule = rules[ruleIndex]
     rule.conditions = [...rule.conditions, { attr: '', op: 'eq', value: true }]
-  }
-
-  function setConditionValue(ruleIndex: number, conditionIndex: number, text: string) {
-    const condition = rules[ruleIndex].conditions[conditionIndex]
-    if (keepsTextValue(condition.op)) {
-      condition.value = text
-      return
-    }
-    try {
-      condition.value = JSON.parse(text)
-    } catch {}
   }
 
   function setRollout(rule: Rule, percent: number) {
@@ -65,7 +43,11 @@
               {#each versionAndRegexOperators as o (o.op)}<option value={o.op}>{o.label}</option>{/each}
             </select>
           </label>
-          <label>{keepsTextValue(condition.op) ? 'Value text' : 'Value JSON'}<input value={keepsTextValue(condition.op) ? String(condition.value ?? '') : JSON.stringify(condition.value)} oninput={(e) => setConditionValue(i, ci, e.currentTarget.value)} /></label>
+          {#if keepsTextValue(condition.op)}
+            <label>Value text<input value={String(condition.value ?? '')} oninput={(e) => (condition.value = e.currentTarget.value)} /></label>
+          {:else}
+            <label>Value JSON<input {@attach jsonInput(condition.value, (value) => (condition.value = value))} /></label>
+          {/if}
           <button class="secondary" type="button" onclick={() => rule.conditions = rule.conditions.filter((_, n) => n !== ci)}>Remove</button>
         </div>
       {/each}
@@ -80,7 +62,7 @@
         </select>
       </label>
       <label>Value JSON
-        <input class:invalid={invalid[i]} value={JSON.stringify(rule.value)} oninput={(e) => setValue(i, e.currentTarget.value)} />
+        <input {@attach jsonInput(rule.value, (value) => (rule.value = value))} />
       </label>
       <label>Rollout
         <input type="range" min="0" max="100" step="0.01" value={rule.rollout?.percent ?? 100} oninput={(e) => setRollout(rule, Number(e.currentTarget.value))} />
@@ -90,9 +72,7 @@
         <div class="panel-head"><b>Variants</b></div>
         {#each rule.variants as variant, vi (vi)}
           <div class="fields">
-            <label>Value JSON<input value={JSON.stringify(variant.value)} oninput={(e) => {
-              try { variant.value = JSON.parse(e.currentTarget.value) } catch {}
-            }} /></label>
+            <label>Value JSON<input {@attach jsonInput(variant.value, (value) => (variant.value = value))} /></label>
             <label>Weight<input type="number" min="0" max="1000" bind:value={variant.weight} /></label>
             <button class="secondary" type="button" onclick={() => rule.variants = rule.variants?.filter((_, n) => n !== vi)}>Remove</button>
           </div>
