@@ -127,6 +127,8 @@ The Release templates page creates templates with percentage milestones that ser
 
 The Release panel on a flag's detail view starts a release and controls it. You add signal safeguards and query safeguards there, and it shows the last check of each query. Safeguard filters need the API.
 
+![Release panel of the flag fast-search at the first of three milestones, with a signal safeguard](../assets/screenshots/release-plan.png)
+
 ## HTTP API
 
 | Method and path | Permission | Purpose |

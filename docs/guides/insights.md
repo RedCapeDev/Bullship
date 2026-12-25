@@ -66,6 +66,8 @@ curl "$BULLSHIP_URL/api/insights/flags/new-checkout?from=2026-12-24T19:00:00Z" \
 
 Times are RFC 3339. `granularity` is `hour` when the range is at most 7 days and `from` is within the last 30 days, otherwise `day`. `series` includes empty buckets. A range of more than 400 days, or `from` after `to`, returns 400. An unknown or invisible flag returns 404.
 
+![Insights page with the evaluations of new-checkout in 24 hours and one connected client](../assets/screenshots/insights.png)
+
 ## Sparklines
 
 `GET /api/insights/sparklines?days=7` returns daily counts for each flag, oldest first. `days` is 1 to 30, default 7. Flags without counts are left out.

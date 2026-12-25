@@ -23,6 +23,8 @@ A new flag is disabled with the default `false` in every environment. `version` 
 
 Keys of flags, environments, projects and segments match `^[a-z0-9._-]{1,64}$`.
 
+![Flag new-checkout in production with a rule for beta testers in Poland](../assets/screenshots/flag-rules.png)
+
 ## Environments
 
 An environment holds its own state for every flag. A new database has the environment `production`. At least one environment always exists. A new environment starts with every flag disabled.
@@ -74,6 +76,8 @@ Before the Segments page saves changed conditions, it lists the flags and enviro
 The editors of rules and segments offer all [condition operators](../reference/evaluation.md#condition-operators). Version and regex operators take the value as plain text.
 
 In the rule editor, a new rule has the value `false`. The first variant takes over that value, and the rule has no value of its own while it has variants. When you remove the last variant, the rule takes the value of that variant. The weights must add up to 1000.
+
+![Opening the flag new-checkout, raising its rollout from 25 to 50 percent, checking the difference and saving it in production](../assets/screenshots/rollout.gif)
 
 ### Restore or copy a flag state
 

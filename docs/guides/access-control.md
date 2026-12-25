@@ -345,6 +345,8 @@ curl -X PUT "$BULLSHIP_URL/api/projects/payments/access" \
 
 An unknown principal, a root role or a duplicate returns 400. An unknown project returns 404.
 
+![Access of the project payments with a role for the engineering group](../assets/screenshots/project-access.png)
+
 ## HTTP API
 
 "Management" means any management caller, without a specific permission.
