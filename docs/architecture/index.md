@@ -106,6 +106,6 @@ One-shot jobs are rows in SQLite. A job that was due while the server was down r
 
 ## Continuous integration and release
 
-`.github/workflows/ci.yml` runs on each pull request: Go formatting, vet and race tests, the UI type check, SDK tests, chart lint and schema checks, an end-to-end test on a kind cluster, and the check that every commit is signed off. `.github/workflows/security.yml` runs the vulnerability scans.
+`.github/workflows/ci.yml` runs on each pull request and on `develop`: Go formatting, vet and race tests, the UI type check, SDK tests, chart lint and schema checks, an end-to-end test on a kind cluster, and the check that every commit is signed off. `.github/workflows/security.yml` runs the vulnerability scans.
 
-A tag `vX.Y.Z` on a commit of `main` runs `.github/workflows/release.yml`. It requires passed `ci` and `security` runs on that commit and a matching version in `Chart.yaml`. It publishes the image for `linux/amd64` and `linux/arm64` and the chart to `ghcr.io`, both signed with cosign.
+A push to `main` runs `.github/workflows/release.yml`. It runs `ci` and `security` on that commit. If they pass and the version in `Chart.yaml` has no tag yet, it publishes the image for `linux/amd64` and `linux/arm64` and the chart to `ghcr.io`, both signed with cosign. Then it creates the tag `vX.Y.Z` and a GitHub release with the text of that version in `CHANGELOG.md`. If the version has a tag, it publishes nothing.

@@ -1,12 +1,10 @@
 name: security
 
-# On each pull request, on main, and every Monday: a new advisory can hit code
-# that did not change. Dependabot opens the pull requests that fix what the
-# dependency jobs find (see .github/dependabot.yml).
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [develop]
+  workflow_call:
   schedule:
     - cron: '17 5 * * 1'
   workflow_dispatch:
@@ -140,7 +138,7 @@ jobs:
   # OpenSSF Scorecard: branch protection, pinned dependencies, token permissions and more.
   scorecard:
     needs: visibility
-    if: needs.visibility.outputs.public == 'true' && github.event_name != 'pull_request'
+    if: needs.visibility.outputs.public == 'true' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:

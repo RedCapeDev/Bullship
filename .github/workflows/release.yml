@@ -1,15 +1,14 @@
 name: release
 
-# Push a tag vX.Y.Z after Chart.yaml has version X.Y.Z and appVersion "X.Y.Z".
 on:
   push:
-    tags: ['v*']
+    branches: [main]
 
 permissions:
   contents: read
 
 concurrency:
-  group: release-${{ github.ref }}
+  group: release
   cancel-in-progress: false
 
 env:
@@ -17,52 +16,60 @@ env:
   CHARTS: ghcr.io/redcapedev/charts
 
 jobs:
-  release:
+  version:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    permissions:
-      contents: read
-      actions: read # read the result of the ci workflow
-      packages: write # push the image and the chart to ghcr.io
-      id-token: write # keyless cosign signatures
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.read.outputs.version }}
+      new: ${{ steps.read.outputs.new }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 0 # the history of main, for the check below
-
-      # Only a commit that is on main, where CI has run, is released.
-      - name: the tag is on main
+      - id: read
+        name: read the version and check that it is not released
         run: |
-          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
-            echo "::error::Tag a commit on main."
+          v=$(sed -n 's/^version: //p' charts/bullship/Chart.yaml)
+          if ! [[ $v =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || ! grep -qx "appVersion: \"$v\"" charts/bullship/Chart.yaml; then
+            echo "::error::version and appVersion in charts/bullship/Chart.yaml must be the same X.Y.Z."
             exit 1
           fi
-
-      # "On main" is not "tested": a push can cancel the run of the commit before it.
-      - name: the ci and security workflows passed on this commit
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          for wf in ci.yml security.yml; do
-            n=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow "$wf" --commit "$GITHUB_SHA" --status success --json databaseId --jq length)
-            if [ "$n" -eq 0 ]; then
-              echo "::error::$wf has no successful run on $GITHUB_SHA. Run it on that commit, then run this job again."
-              exit 1
-            fi
-          done
-
-      # The chart and the app move together, and the chart's default image tag is
-      # its appVersion: a tag that does not match would ship a chart that pulls
-      # another image.
-      - name: the tag matches Chart.yaml
-        run: |
-          v=${GITHUB_REF_NAME#v}
-          if ! grep -qx "version: $v" charts/bullship/Chart.yaml || ! grep -qx "appVersion: \"$v\"" charts/bullship/Chart.yaml; then
-            echo "::error::Set version: $v and appVersion: \"$v\" in charts/bullship/Chart.yaml, then tag again."
-            exit 1
+          tag=$(git ls-remote --tags "https://github.com/$GITHUB_REPOSITORY" "refs/tags/v$v")
+          new=true
+          if [ -n "$tag" ]; then
+            new=false
+            echo "::notice::v$v is released already. This push publishes nothing."
+          else
+            hack/release-notes.sh "$v" >/dev/null
           fi
-          echo "VERSION=$v" >> "$GITHUB_ENV"
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          echo "new=$new" >> "$GITHUB_OUTPUT"
+
+  ci:
+    uses: ./.github/workflows/ci.yml
+
+  security:
+    permissions:
+      contents: read
+      security-events: write
+      id-token: write
+    uses: ./.github/workflows/security.yml
+
+  publish:
+    needs: [version, ci, security]
+    if: needs.version.outputs.new == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: write
+      packages: write
+      id-token: write
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
@@ -74,9 +81,10 @@ jobs:
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
           images: ${{ env.IMAGE }}
+          flavor: latest=true
           tags: |
-            type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
+            type=semver,pattern={{version}},value=v${{ env.VERSION }}
+            type=semver,pattern={{major}}.{{minor}},value=v${{ env.VERSION }}
           labels: |
             org.opencontainers.image.licenses=Apache-2.0
       # Go cross-compiles in the Dockerfile, so two platforms need no emulation.
@@ -89,7 +97,7 @@ jobs:
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
-          build-args: VERSION=${{ github.ref_name }}
+          build-args: VERSION=v${{ env.VERSION }}
           sbom: true
           provenance: mode=max
 
@@ -114,3 +122,10 @@ jobs:
           digest=$(grep -o 'sha256:[0-9a-f]\{64\}' push.log | head -1)
           if [ -z "$digest" ]; then echo "::error::no digest in the helm push output"; exit 1; fi
           cosign sign --yes "$CHARTS/bullship@$digest"
+
+      - name: create the tag and the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          hack/release-notes.sh "$VERSION" > notes.md
+          gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "v$VERSION" --notes-file notes.md
