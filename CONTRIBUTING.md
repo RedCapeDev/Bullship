@@ -32,6 +32,7 @@ git rebase --signoff develop
 | `internal/` | The server packages, listed in [Architecture](docs/architecture/index.md#packages-of-the-go-server). |
 | `eval/` | The evaluation engine. The server and the Go SDK use it. |
 | `sdk/` | The SDKs. |
+| `e2e/` | Browser tests of the admin UI against the real binary (Playwright). |
 | `web/` | The admin UI (Svelte). `web/embed.go` puts the built UI into the binary. |
 | `charts/bullship/` | The Helm chart. |
 | `docs/` | The documentation. Start at [docs/index.md](docs/index.md). |
@@ -47,7 +48,8 @@ end-to-end test needs [kind](https://kind.sigs.k8s.io).
 |---|---|
 | `make build` | Builds the UI and the binary `./bullship`. |
 | `make test` | `go vet` and the Go tests with the race detector. |
-| `cd web && npm ci && npm run check` | Type-checks the UI. |
+| `cd web && npm ci && npm run check && npm test` | Type-checks the UI and runs its unit tests. |
+| `make ui-test` | Builds the binary and tests the UI in Chromium. |
 | `cd sdk/js && npm ci && npm test` | Tests the TypeScript SDK. |
 | `BULLSHIP_CONTRACT_SDKS=all go test ./sdk/contract` | Runs the same behaviour tests against each SDK. Needs the toolchains of all SDKs; name one, such as `python`, to run only that. |
 | `make chart` | Lints the chart and checks the rendered objects. |

@@ -1,0 +1,132 @@
+import { evaluate, expect, open, row, signIn, test, type Server } from './fixtures'
+
+const serverKey = async (server: Server) =>
+  (await server.api('POST', '/api/api-keys', { name: 'sdk', type: 'server', env: 'production' })).token
+
+test('a flag is created, turned on in production after a confirmation, and deleted', async ({ page, server }) => {
+  const key = await serverKey(server)
+  await signIn(page)
+  await open(page, 'Flags')
+  await page.getByRole('button', { name: 'New flag' }).click()
+  await page.getByLabel('Key').fill('Checkout V2')
+  await page.getByLabel('Description').fill('New checkout')
+  await page.getByRole('button', { name: 'Create flag' }).click()
+  const toggle = page.getByRole('switch', { name: 'checkout-v2 in Production' })
+  await expect(toggle).not.toBeChecked()
+
+  await toggle.click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Cancel' }).click()
+  await expect(toggle).not.toBeChecked()
+  await toggle.click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Turn on' }).click()
+  await expect(toggle).toBeChecked()
+  await expect.poll(async () => (await server.api('GET', '/api/flags'))[0].environments.production.enabled).toBe(true)
+
+  await row(page, 'checkout-v2').getByRole('button', { name: 'Delete' }).click()
+  await row(page, 'checkout-v2').getByRole('button', { name: 'Delete' }).click()
+  await expect(page.getByText('No flags yet')).toBeVisible()
+  expect((await server.send('POST', '/api/environments/production/evaluate/checkout-v2', {}, key)).status).toBe(404)
+})
+
+test('a targeting rule reaches the SDK and the playground explains it', async ({ page, server }) => {
+  const key = await serverKey(server)
+  await server.api('PUT', '/api/flags/checkout', { project: 'default' })
+  await signIn(page)
+  await open(page, 'Flags')
+  await page.getByRole('button', { name: 'checkout No description' }).click()
+  await page.getByLabel('Enabled').check()
+  await page.getByRole('button', { name: 'Add rule' }).click()
+  await page.getByRole('button', { name: 'Add condition' }).click()
+  await page.getByLabel('Attribute').fill('country')
+  await page.locator('.rule-card').getByLabel('Value JSON').first().fill('"PL"')
+  await page.locator('.rule-card').getByLabel('Value JSON').last().fill('true')
+  await page.getByRole('button', { name: 'Save rules' }).click()
+  await expect(page.getByRole('status')).toContainText('rules saved')
+  expect(await evaluate(server, key, 'checkout', { country: 'PL' })).toBe(true)
+  expect(await evaluate(server, key, 'checkout', { country: 'DE' })).toBe(false)
+
+  await open(page, 'Playground')
+  await page.getByLabel('Flag').selectOption('checkout')
+  await page.getByLabel('Context JSON').fill('{"country":"PL"}')
+  await expect(page.getByText('Rule 1 matched.')).toBeVisible()
+  await page.getByLabel('Context JSON').fill('{"country":"DE"}')
+  await expect(page.getByText('No rule matched')).toBeVisible()
+})
+
+test('rules in a protected environment go through a change request', async ({ page, server, browser }) => {
+  const key = await serverKey(server)
+  const reviewer = { email: 'reviewer@example.com', password: 'reviewer password' }
+  await server.api('POST', '/api/users', { ...reviewer, name: 'Reviewer', root_role: 'admin' })
+  await server.api('PUT', '/api/flags/checkout', { project: 'default' })
+  const policy = { project: 'default', env: 'production', enabled: true, required_approvals: 1 }
+  await server.api('PUT', '/api/projects/default/environments/production/change-requests', policy)
+
+  await signIn(page)
+  await open(page, 'Flags')
+  await page.getByRole('button', { name: 'checkout No description' }).click()
+  await page.getByLabel('Enabled').check()
+  await page.getByLabel('Default JSON').fill('true')
+  await page.getByRole('button', { name: 'Save rules' }).click()
+  await page.getByRole('button', { name: 'Create request' }).click()
+  await page.getByRole('button', { name: 'View request' }).click()
+  await expect(page.getByRole('heading', { name: 'Update checkout' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Approve' })).toHaveCount(0)
+  expect(await evaluate(server, key, 'checkout')).toBe(false)
+
+  const other = await browser.newPage({ baseURL: server.url })
+  await signIn(other, reviewer)
+  await open(other, 'Change requests')
+  await other.getByRole('button', { name: 'Update checkout' }).click()
+  await other.getByRole('button', { name: 'Approve' }).click()
+  await other.getByRole('button', { name: 'Apply' }).click()
+  await expect(other.locator('.detail .state-badge')).toHaveText('applied')
+  expect(await evaluate(server, key, 'checkout')).toBe(true)
+  await other.close()
+})
+
+test('values that are not JSON are refused and keep the text', async ({ page, server }) => {
+  await server.api('PUT', '/api/flags/checkout', { project: 'default' })
+  const production = async () => (await server.api('GET', '/api/flags'))[0].environments.production
+  const before = await production()
+  await signIn(page)
+  await open(page, 'Flags')
+  await page.getByRole('button', { name: 'checkout No description' }).click()
+  await page.getByRole('button', { name: 'Add rule' }).click()
+  await page.getByRole('button', { name: 'Add condition' }).click()
+  await page.getByLabel('Attribute').fill('country')
+  const inputs = [page.getByLabel('Default JSON'), page.getByLabel('Value JSON').first(), page.getByLabel('Value JSON').last()]
+  await inputs[0].fill('true')
+  await inputs[0].press('Enter')
+  await inputs[0].fill('12345678901234567890')
+  await inputs[0].blur()
+  await expect(inputs[0]).toHaveValue('12345678901234567000')
+  for (const input of inputs) {
+    await input.fill('PL')
+    await page.getByRole('button', { name: 'Save rules' }).click()
+    await expect(input).toBeFocused()
+    await expect(input).toHaveJSProperty('validationMessage', 'Enter valid JSON, for example true, 10 or "text"')
+    await expect(input).toHaveValue('PL')
+    expect(await production()).toEqual(before)
+    await input.fill('"PL"')
+  }
+  await page.getByRole('button', { name: 'Save rules' }).click()
+  await expect(page.getByRole('status')).toContainText('rules saved')
+  const { default: value, rules } = await production()
+  expect({ value, rule: rules[0].value, condition: rules[0].conditions[0].value }).toEqual({ value: 'PL', rule: 'PL', condition: 'PL' })
+})
+
+test('removing a rule with an invalid value keeps the next rule editable', async ({ page, server }) => {
+  await server.api('PUT', '/api/flags/checkout', { project: 'default' })
+  const rule = (value: string) => ({ conditions: [{ attr: 'country', op: 'eq', value }], value })
+  await server.api('PUT', '/api/environments/production/flags/checkout', { enabled: true, default: '', rules: [rule('PL'), rule('DE')] })
+  await signIn(page)
+  await open(page, 'Flags')
+  await page.getByRole('button', { name: 'checkout No description' }).click()
+  const first = page.locator('.rule-card').first()
+  await first.getByLabel('Value JSON').last().fill('broken')
+  await first.locator('.panel-head').getByRole('button', { name: 'Remove' }).click()
+  await expect(first.getByLabel('Value JSON').last()).toHaveValue('"DE"')
+  await page.getByRole('button', { name: 'Save rules' }).click()
+  await expect(page.getByRole('status')).toContainText('rules saved')
+  expect((await server.api('GET', '/api/flags'))[0].environments.production.rules).toHaveLength(1)
+})
