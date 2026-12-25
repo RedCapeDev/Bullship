@@ -24,6 +24,10 @@ Built for Kubernetes. Runs from a Helm chart. Stores everything in one SQLite fi
 
 </div>
 
+<p align="center">
+  <img src="docs/assets/screenshots/rollout.gif" alt="Opening the flag new-checkout, raising its rollout from 25 to 50 percent, checking the difference and saving it in production" width="100%">
+</p>
+
 ---
 
 ## Why Bullship
@@ -51,6 +55,33 @@ flowchart LR
   MEM -- "SSE stream" --> GO["Go SDK<br>evaluates in process"]
   MEM -- "SSE stream" --> TS["TypeScript SDK<br>evaluated flags per user"]
 ```
+
+## A look inside
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <a href="docs/assets/screenshots/experiment.png"><img src="docs/assets/screenshots/experiment.png" alt="Experiment page with two variants of a pay button and the result Better"></a>
+      <br><b>Experiments</b><br>Compare variants on your own metrics and see the interval, not only the winner. <a href="docs/guides/experiments.md">Guide</a>
+    </td>
+    <td width="50%" valign="top">
+      <a href="docs/assets/screenshots/pipeline.png"><img src="docs/assets/screenshots/pipeline.png" alt="Finished pipeline run on a canvas, with the log of the test step"></a>
+      <br><b>Pipelines</b><br>Test, deploy, ask for approval, turn on a flag and check a metric in one run. <a href="docs/guides/pipelines.md">Guide</a>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <a href="docs/assets/screenshots/change-request.png"><img src="docs/assets/screenshots/change-request.png" alt="Change request in review with the old and new value of each changed field"></a>
+      <br><b>Change requests</b><br>Protect an environment and review each change before it goes live. <a href="docs/guides/change-requests.md">Guide</a>
+    </td>
+    <td width="50%" valign="top">
+      <a href="docs/assets/screenshots/dashboard.png"><img src="docs/assets/screenshots/dashboard.png" alt="Dashboard with run status, the latest release and CPU and memory charts"></a>
+      <br><b>Monitoring</b><br>See runs, releases and the CPU and memory of your pods in one place. <a href="docs/guides/monitoring.md">Guide</a>
+    </td>
+  </tr>
+</table>
+
+The screenshots show sample data.
 
 ## Install on Kubernetes
 
