@@ -116,7 +116,7 @@ func (a *App) mayCreateFlag(r *http.Request, d store.FlagDef, deletedFrom string
 	if err := a.authorize(r, auth.PermFlagCreate, d.Project, ""); err != nil {
 		return err
 	}
-	if deletedFrom == "" || deletedFrom == d.Project {
+	if deletedFrom == d.Project || !a.store.HasProject(deletedFrom) {
 		return nil
 	}
 	err := a.authorize(r, auth.PermStateWrite, deletedFrom, "")

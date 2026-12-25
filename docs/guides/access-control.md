@@ -270,7 +270,7 @@ A caller can give only rights that the caller has in the same place: a root role
 | Add an assignment to a project | Every grant of the assigned role in that project |
 | Change a `protected` or `private` project to `open` | In that project, every project grant of each root role except `admin` |
 | Move a flag to another project | `flag.delete` and `state.write` for every environment in the old project |
-| Create a flag again in another project after it was deleted | `state.write` for every environment in the project it was deleted from |
+| Create a flag again in another project after it was deleted | `state.write` for every environment in the project it was deleted from, if that project still exists |
 | Create an API key | See [API keys](#api-keys) |
 
 Otherwise the request returns 403, and nothing changes.

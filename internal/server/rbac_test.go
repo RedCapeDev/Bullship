@@ -424,7 +424,7 @@ func TestMovedFlagGivesNoNewRights(t *testing.T) {
 				t.Fatalf("DELETE %s: %d %s", path, code, body)
 			}
 		}
-		if code, body := doSession(t, srv, editor, "PUT", "/api/flags/orphan", `{}`); code != 200 {
+		if code, body := doSession(t, srv, viewer, "PUT", "/api/flags/orphan", `{"project":"target"}`); code != 200 {
 			t.Errorf("create: %d %s", code, body)
 		}
 	})
