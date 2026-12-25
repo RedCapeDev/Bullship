@@ -3,7 +3,7 @@
   import Plus from '@lucide/svelte/icons/plus'
   import Search from '@lucide/svelte/icons/search'
   import { onMount } from 'svelte'
-  import { deleteFlag, experiments, listFlags, putFlag, putState, sparklines, type Env, type Experiment, type FlagView, type State } from '../api'
+  import { deleteFlag, experiments, listFlags, putFlag, putState, sparklines, type Env, type Experiment, type FlagDetails, type FlagView, type State } from '../api'
   import { db, errMsg, go, hasStatus, jsonInput, notify, PROD, refresh, run, slug, ui, focus } from '../store.svelte'
   import RowDelete from '../RowDelete.svelte'
   import Skeleton from '../Skeleton.svelte'
@@ -18,6 +18,7 @@
   import StateHistory from '../components/StateHistory.svelte'
   import JsonDiff from '../components/JsonDiff.svelte'
   import CodeReferences from '../components/CodeReferences.svelte'
+  import FlagFields, { purposes } from '../components/FlagFields.svelte'
 
   let q = $state('')
   let spark = $state<Record<string, number[]> | null>(null)
@@ -35,8 +36,9 @@
     sparklines(7).then((lines) => (spark = lines), () => {})
   })
 
+  const noDetails: FlagDetails = { description: '', owner: '', purpose: '', remove_by: '' }
   let creating = $state(false)
-  let form = $state({ key: '', description: '', project: 'default' })
+  let form = $state({ key: '', project: 'default', ...noDetails })
   let formError = $state('')
   let saving = $state(false)
   let pending: { flag: FlagView; env: Env; on: boolean } | null = $state(null)
@@ -46,6 +48,7 @@
   let showVersions = $state(false)
   let draftSource = $state('')
   let detailEnv = $state('')
+  let editing = $state<{ opened: FlagDetails; fields: FlagDetails } | null>(null)
   let detailState = $state<State | null>(null)
   let detailError = $state('')
   let detailStale = $state(false)
@@ -56,8 +59,13 @@
     db.flags.filter(
       (f) =>
         (ui.project === 'all' || f.project === ui.project) &&
-        (!q || f.key.includes(q.trim().toLowerCase()) || f.description.toLowerCase().includes(q.trim().toLowerCase())),
+        [f.key, f.description, f.owner].some((text) => text.toLowerCase().includes(q.trim().toLowerCase())),
     ),
+  )
+  const summary = $derived(
+    detail
+      ? [detail.owner && `Owner: ${detail.owner}`, detail.purpose && purposes[detail.purpose], detail.remove_by && `Remove by ${detail.remove_by}`].filter(Boolean).join(', ')
+      : '',
   )
   const hasProd = $derived(db.envs.some((e) => e.key === PROD))
   const prodOn = $derived(db.flags.filter((f) => f.environments[PROD]?.enabled).length)
@@ -72,7 +80,7 @@
 
   function toggleCreate() {
     creating = !creating
-    form = { key: '', description: '', project: ui.project === 'all' ? 'default' : ui.project }
+    form = { key: '', ...noDetails, project: ui.project === 'all' ? 'default' : ui.project }
     formError = ''
   }
 
@@ -88,8 +96,36 @@
     // PUT is an upsert: without this check it would overwrite the existing flag.
     if (db.flags.some((f) => f.key === key)) return (formError = `"${key}" already exists`)
     saving = true
-    creating = !(await run(() => putFlag(key, form.description, form.project), `${key} created`))
+    creating = !(await run(() => putFlag(key, { ...detailsOf(form), project: form.project }), `${key} created`))
     saving = false
+  }
+
+  function detailsOf({ description, owner, purpose, remove_by }: FlagDetails): FlagDetails {
+    return { description, owner: owner.trim(), purpose, remove_by }
+  }
+
+  async function saveDetails(ev: SubmitEvent) {
+    ev.preventDefault()
+    if (!detail || !editing) return
+    const flag = detail
+    const form = editing
+    const wanted = Object.entries(detailsOf(form.fields))
+    const opened: Record<string, string> = { ...form.opened }
+    const changed: Partial<FlagDetails> = Object.fromEntries(wanted.filter(([name, value]) => value !== opened[name]))
+    saving = true
+    const saved = await run(async () => {
+      const current = (await listFlags()).find((f) => f.key === flag.key && f.project === flag.project)
+      if (!current) throw new Error(`${flag.key} is no longer in project ${flag.project}`)
+      await putFlag(flag.key, { description: current.description, ...changed, project: flag.project, move: false })
+      Object.assign(flag, detailsOf(current), changed)
+    }, `${flag.key} details saved`)
+    saving = false
+    if (saved && editing === form) editing = null
+  }
+
+  async function remove(flag: FlagView) {
+    const deleted = await run(() => deleteFlag(flag.key), `${flag.key} deleted`, 'off')
+    if (deleted && detail?.key === flag.key) detail = null
   }
 
   function toggle(flag: FlagView, env: Env) {
@@ -100,6 +136,7 @@
 
   function openDetail(flag: FlagView) {
     detail = flag
+    editing = null
     showTimeline = false
     showVersions = false
     detailEnv = db.envs[0]?.key ?? ''
@@ -220,13 +257,13 @@
             oninput={(e) => (e.currentTarget.value = form.key = slug(e.currentTarget.value))}
           /></label
         >
-        <label>Description <input placeholder="What does this flag control?" bind:value={form.description} /></label>
         <label
           >Project
           <select bind:value={form.project}>
             {#each db.projects as p (p.key)}<option value={p.key}>{p.key}</option>{/each}
           </select></label
         >
+        <FlagFields bind:details={form} />
       </div>
       <div class="panel-foot">
         <span class="error" role="alert">{formError}</span>
@@ -284,7 +321,7 @@
             >
           {/each}
           <div>{#if spark}<Sparkline values={spark[f.key] ?? []} />{/if}</div>
-          <RowDelete onconfirm={() => run(() => deleteFlag(f.key), `${f.key} deleted`, 'off')} />
+          <RowDelete onconfirm={() => remove(f)} />
         </div>
       {:else}
         <div class="empty">
@@ -298,9 +335,24 @@
   {#if detail && detailState}
     <section class="panel detail">
       <div class="panel-head">
-        <div class="name"><b class="mono">{detail.key}</b><small>{detail.description || 'No description'}</small></div>
-        <button class="secondary" type="button" onclick={() => detail = null}>Close</button>
+        <div class="name">
+          <b class="mono">{detail.key}</b><small>{detail.description || 'No description'}</small>
+          {#if summary}<small>{summary}</small>{/if}
+        </div>
+        <div class="tools">
+          <button class="secondary" type="button" aria-expanded={!!editing} onclick={() => (editing = editing || !detail ? null : { opened: detailsOf(detail), fields: detailsOf(detail) })}>Edit details</button>
+          <button class="secondary" type="button" onclick={() => detail = null}>Close</button>
+        </div>
       </div>
+      {#if editing}
+        <form class="edit" aria-label="Flag details" onsubmit={saveDetails}>
+          <fieldset class="fields" disabled={saving}><FlagFields bind:details={editing.fields} /></fieldset>
+          <div class="tools">
+            <button class="secondary" type="button" onclick={() => (editing = null)}>Cancel</button>
+            <button class="primary" type="submit" disabled={saving} aria-busy={saving}>{#if saving}<Spinner />{/if}Save details</button>
+          </div>
+        </form>
+      {/if}
       <div class="tabs">
         {#each db.envs as env (env.key)}
           <button type="button" aria-pressed={detailEnv === env.key} onclick={() => selectDetailEnv(env.key)}>{env.name || env.key}</button>
@@ -398,6 +450,9 @@
   .name b { overflow-wrap: anywhere; text-transform: none; letter-spacing: 0; }
   .detail .tabs { align-self: flex-start; }
   .rules { display: contents; }
+  .edit { display: grid; gap: 14px; }
+  .edit fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
+  .edit .tools { justify-content: flex-end; }
   .enabled { align-self: flex-start; display: flex; align-items: center; gap: 8px; }
   .enabled input { accent-color: var(--accent); }
   .draft { display: grid; gap: 10px; padding: 14px; border: 1px solid var(--steel-line); border-radius: 14px; font-size: 13px; }

@@ -94,6 +94,31 @@ func TestExportDiffApply(t *testing.T) {
 	}
 }
 
+func TestApplyFlagDetails(t *testing.T) {
+	srv := newFlagServer(t, nil)
+	refsCall(t, srv, "PUT", "/api/flags/f", `{"description":"d","owner":"Ops","purpose":"release","remove_by":"2030-01-31"}`)
+	apply := func(flag string) (int, string, string) {
+		return flagCommand(t, srv, refsToken, flagDocument(`{"f":`+flag+`}`), "apply", "--file", "-")
+	}
+	if code, stdout, stderr := apply(`{"description":"d"}`); code != 0 || stdout != "no differences\n" {
+		t.Fatalf("details that the file leaves out: %d %s %s", code, stdout, stderr)
+	}
+	if code, stdout, stderr := apply(`{"description":"d","owner":"Web","remove_by":""}`); code != 0 ||
+		!strings.Contains(stdout, "  - \"d\", owner \"Ops\", remove_by \"2030-01-31\"\n  + \"d\", owner \"Web\", remove_by \"\"\n") {
+		t.Fatalf("changed details: %d %s %s", code, stdout, stderr)
+	}
+	if flags := refsCall(t, srv, "GET", "/api/flags", ""); !strings.Contains(flags, `"owner":"Web","purpose":"release","remove_by":""`) {
+		t.Fatalf("flags %s", flags)
+	}
+	_, exported, _ := flagCommand(t, srv, refsToken, "", "export", "--project", "default")
+	if code, stdout, _ := flagCommand(t, srv, refsToken, exported, "diff", "--file", "-"); code != 0 || !strings.Contains(exported, `"owner": "Web"`) {
+		t.Fatalf("diff after export: %d %s %s", code, stdout, exported)
+	}
+	if code, _, stderr := apply(`{"purpose":"temporary"}`); code != 1 || !strings.Contains(stderr, "flag f: ") {
+		t.Fatalf("unknown purpose: %d %s", code, stderr)
+	}
+}
+
 func TestApplyKeepsConcurrentEdit(t *testing.T) {
 	var srv *httptest.Server
 	edit := false

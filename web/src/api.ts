@@ -39,7 +39,8 @@ export type RuleExplanation = {
 }
 export type Explanation = { value: unknown; reason: string; enabled: boolean; rules: RuleExplanation[] }
 export type CRSettings = { project: string; env: string; enabled: boolean; required_approvals: number }
-export type FlagView = { key: string; description: string; project: string; environments: Record<string, State> }
+export type FlagDetails = { description: string; owner: string; purpose: '' | 'release' | 'experiment' | 'operational' | 'permission'; remove_by: string }
+export type FlagView = FlagDetails & { key: string; project: string; environments: Record<string, State> }
 export type Project = { key: string; name: string; description: string; visibility: 'open' | 'protected' | 'private' }
 export type Env = { key: string; name: string }
 export type Segment = { key: string; name: string; description: string; project: string; conditions: Condition[] }
@@ -151,7 +152,7 @@ export type FlagInsights = {
   reasons: Record<string, number>
 }
 export type ClientInfo = { key_id: string; app: string; sdk: string; last_seen: string; requests_last_hour: number; instances: number }
-export type StaleFlag = { flag: string; project: string; kind: 'unused' | 'constant'; last_evaluated?: string; value?: unknown; code_references?: number }
+export type StaleFlag = { flag: string; project: string; kind: 'unused' | 'constant' | 'overdue'; last_evaluated?: string; value?: unknown; code_references?: number; owner?: string; purpose?: string; remove_by?: string }
 export type CodePlace = { path: string; line: number }
 export type CodeFlagRepo = { repo: string; branch: string; commit: string; scanned_at: string; places: CodePlace[] }
 export type FlagCodeReferences = { flag: string; covered: boolean; places: number; repos: CodeFlagRepo[] }
@@ -398,8 +399,8 @@ async function call<T>(method: string, path: string, body?: unknown, signal?: Ab
 
 export const listFlags = (project?: string) =>
   call<FlagView[]>('GET', project ? `/api/flags?project=${encodeURIComponent(project)}` : '/api/flags')
-export const putFlag = async (key: string, description: string, project?: string) => {
-  await call('PUT', `/api/flags/${encodeURIComponent(key)}`, { description, project })
+export const putFlag = async (key: string, body: Partial<FlagDetails> & { project: string; move?: false }) => {
+  await call('PUT', `/api/flags/${encodeURIComponent(key)}`, body)
 }
 export const deleteFlag = async (key: string) => {
   await call('DELETE', `/api/flags/${encodeURIComponent(key)}`)

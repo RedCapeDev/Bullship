@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/url"
 	"slices"
@@ -337,6 +338,9 @@ var mcpTools = []mcpTool{
 			mcpFlagKey,
 			{name: "description", kind: "string", schema: map[string]any{"description": "What the flag controls"}},
 			{name: "project", kind: "string", key: true, schema: map[string]any{"description": "Project key, default \"default\""}},
+			{name: "owner", kind: "string", schema: map[string]any{"description": "Person or team to ask about the flag", "maxLength": 200}},
+			{name: "purpose", kind: "string", schema: map[string]any{"description": "Why the flag exists", "enum": []string{"release", "experiment", "operational", "permission"}}},
+			{name: "remove_by", kind: "string", schema: map[string]any{"description": "Date when the flag should be gone, as YYYY-MM-DD"}},
 		},
 		run: func(c mcpCaller, args map[string]json.RawMessage) (string, bool) {
 			key := mcpArgString(args, "key")
@@ -347,7 +351,8 @@ var mcpTools = []mcpTool{
 			case flag != nil:
 				return fmt.Sprintf("%v: flag %s exists already", store.ErrConflict, key), true
 			}
-			body := map[string]string{"description": mcpArgString(args, "description"), "project": mcpArgString(args, "project")}
+			body := maps.Clone(args)
+			delete(body, "key")
 			return c.call(http.MethodPut, mcpPath("/api/flags/%s", args, "key"), body)
 		},
 	},
@@ -402,7 +407,7 @@ var mcpTools = []mcpTool{
 	},
 	{
 		name:        "list_stale_flags",
-		description: "List flags that look unused or that always return one value.",
+		description: "List flags that look unused, that always return one value or whose removal date has passed.",
 		narrow:      "The list is too long; use the Bullship UI.",
 		readOnly:    true,
 		run:         mcpGet("/api/insights/stale"),

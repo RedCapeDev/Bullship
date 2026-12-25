@@ -288,6 +288,11 @@ func TestMCPTools(t *testing.T) {
 
 	okTool(t, srv, admin, "create_flag", `{"key":"checkout","description":"New checkout"}`)
 	okTool(t, srv, admin, "create_flag", `{"key":"other"}`)
+	if out := okTool(t, srv, admin, "create_flag", `{"key":"owned","owner":"Ops","purpose":"release","remove_by":"2030-01-31"}`); !strings.Contains(out, `"owner":"Ops","purpose":"release","remove_by":"2030-01-31"`) {
+		t.Fatal(out)
+	}
+	failTool(t, srv, admin, "create_flag", `{"key":"bad","remove_by":"soon"}`, "remove_by")
+	okTool(t, srv, admin, "delete_flag", `{"key":"owned"}`)
 	failTool(t, srv, admin, "create_flag", `{"key":"checkout","description":"overwrite"}`, "exists already")
 	failTool(t, srv, admin, "create_flag", `{"key":"x","project":"nope"}`, "nope")
 

@@ -25,6 +25,10 @@
   let loading = $state(true)
   let requestID = 0
 
+  let owner = $state('')
+  const owners = $derived([...new Set(stale.map((item) => item.owner ?? ''))].sort())
+  const shownStale = $derived(owner && owners.includes(owner) ? stale.filter((item) => item.owner === owner) : stale)
+
   const flag = $derived(picked || db.flags[0]?.key || '')
   const breakdowns = $derived(
     insights
@@ -166,16 +170,28 @@
   </section>
 
   <section class="panel" aria-labelledby="stale-heading" aria-busy={loading}>
-    <div class="panel-head"><b id="stale-heading">Stale flags</b><small>Candidates for removal. Check your code first: SDKs older than this version do not report local evaluations</small></div>
+    <div class="panel-head"><b id="stale-heading">Stale flags</b><small>Candidates for removal. Check your code first: SDKs older than this version do not report local evaluations</small>
+      {#if owners.some(Boolean)}
+        <div class="filters">
+          <label>Owner
+            <select bind:value={owner}>
+              <option value="">All owners</option>
+              {#each owners.filter(Boolean) as name (name)}<option value={name}>{name}</option>{/each}
+            </select>
+          </label>
+        </div>
+      {/if}
+    </div>
     {#if stale.length}
       <div class="scroll">
         <table>
-          <thead><tr><th scope="col">Flag</th><th scope="col">Project</th><th scope="col">Why</th><th scope="col">Last evaluated</th><th scope="col">Code references</th></tr></thead>
+          <thead><tr><th scope="col">Flag</th><th scope="col">Project</th><th scope="col">Owner</th><th scope="col">Why</th><th scope="col">Remove by</th><th scope="col">Last evaluated</th><th scope="col">Code references</th></tr></thead>
           <tbody>
-            {#each stale as item (item.flag)}
+            {#each shownStale as item (item.flag)}
               <tr>
-                <td class="mono">{item.flag}</td><td>{item.project}</td>
-                <td>{#if item.kind === 'unused'}Not evaluated{:else}Constant value <code>{JSON.stringify(item.value)}</code>{/if}</td>
+                <td class="mono">{item.flag}</td><td>{item.project}</td><td>{item.owner || 'Not set'}</td>
+                <td>{#if item.kind === 'unused'}Not evaluated{:else if item.kind === 'overdue'}Removal date passed{:else}Constant value <code>{JSON.stringify(item.value)}</code>{/if}</td>
+                <td>{item.remove_by || 'Not set'}</td>
                 <td>{item.last_evaluated ? new Date(item.last_evaluated).toLocaleString() : 'Never'}</td>
                 <td>
                   {#if item.code_references === undefined}
@@ -190,7 +206,7 @@
                 </td>
               </tr>
               {#if opened === item.flag}
-                <tr><td colspan="5"><CodeReferences flag={item.flag} /></td></tr>
+                <tr><td colspan="7"><CodeReferences flag={item.flag} /></td></tr>
               {/if}
             {/each}
           </tbody>
