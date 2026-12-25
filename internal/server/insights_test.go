@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -557,6 +559,49 @@ func TestStaleFlags(t *testing.T) {
 	put(t, srv, "/api/settings/stale_after_days", `3`)
 	if got := stale(); got["busy"].Kind != "unused" {
 		t.Fatalf("busy not stale at 3 days: %+v", got)
+	}
+}
+
+func TestStaleFlagsUseDetails(t *testing.T) {
+	a, srv := newTestApp(t)
+	now := time.Now().UTC()
+	day := func(offset int) string { return now.AddDate(0, 0, offset).Format(time.DateOnly) }
+	for key, body := range map[string]string{
+		"new-overdue":       `{"owner":"Ops","purpose":"release","remove_by":"` + day(-2) + `"}`,
+		"new-later":         `{"remove_by":"` + day(1) + `"}`,
+		"old-overdue":       `{"remove_by":"` + day(-2) + `"}`,
+		"old-permanent":     `{"purpose":"permission"}`,
+		"old-operational":   `{"purpose":"operational","remove_by":"` + day(1) + `"}`,
+		"permanent-overdue": `{"purpose":"operational","remove_by":"` + day(-2) + `"}`,
+	} {
+		put(t, srv, "/api/flags/"+key, body)
+		if !strings.HasPrefix(key, "new") {
+			setCreated(t, a, key, now.Add(-40*24*time.Hour))
+		}
+	}
+	var list []StaleFlag
+	getJSON(t, srv, "/api/insights/stale", &list)
+	got := map[string]string{}
+	for _, item := range list {
+		got[item.Flag] = item.Kind
+		if item.Flag == "new-overdue" && (item.Owner != "Ops" || item.Purpose != "release" || item.RemoveBy != day(-2)) {
+			t.Errorf("details %+v", item)
+		}
+	}
+	want := map[string]string{"new-overdue": "overdue", "old-overdue": "unused", "permanent-overdue": "unused"}
+	if !maps.Equal(got, want) {
+		t.Fatalf("stale = %v, want %v", got, want)
+	}
+
+	put(t, srv, "/api/flags/new-later", `{"remove_by":"2026-03-10"}`)
+	for at, overdue := range map[string]bool{"2026-03-10T23:59:59Z": false, "2026-03-11T00:00:00Z": true} {
+		moment, err := time.Parse(time.RFC3339, at)
+		mustNil(t, err)
+		flags, err := a.staleFlags(bg, moment)
+		mustNil(t, err)
+		if listed := slices.ContainsFunc(flags, func(f StaleFlag) bool { return f.Flag == "new-later" }); listed != overdue {
+			t.Errorf("at %s: listed %v, want %v", at, listed, overdue)
+		}
 	}
 }
 

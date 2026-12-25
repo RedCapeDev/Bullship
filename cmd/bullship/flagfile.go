@@ -34,7 +34,8 @@ type fileSegment struct {
 }
 
 type fileFlag struct {
-	Description  string               `json:"description"`
+	Description string `json:"description"`
+	store.FlagDetailsPatch
 	Environments map[string]fileState `json:"environments"`
 }
 
@@ -47,6 +48,7 @@ type fileState struct {
 type serverFlag struct {
 	description string
 	project     string
+	details     store.FlagDetails
 	states      map[string]store.State
 }
 
@@ -144,6 +146,9 @@ func parseFlagFile(raw []byte) (flagFile, error) {
 		if !store.ValidKey(key) {
 			return f, fmt.Errorf("flag key %q is not valid", key)
 		}
+		if err := f.Flags[key].Apply(store.FlagDetails{}).Validate(); err != nil {
+			return f, fmt.Errorf("flag %s: %w", key, err)
+		}
 		for _, env := range sortedKeys(f.Flags[key].Environments) {
 			if err := f.Flags[key].Environments[env].check(); err != nil {
 				return f, fmt.Errorf("flag %s in %s: %w", key, env, err)
@@ -191,9 +196,10 @@ func readServer(ctx context.Context, client *apiClient, project string) (*server
 	var projects []store.Project
 	var envs []store.Env
 	var flags []struct {
-		Key          string                     `json:"key"`
-		Description  string                     `json:"description"`
-		Project      string                     `json:"project"`
+		Key         string `json:"key"`
+		Description string `json:"description"`
+		Project     string `json:"project"`
+		store.FlagDetails
 		Environments map[string]json.RawMessage `json:"environments"`
 	}
 	var segments []struct {
@@ -222,7 +228,7 @@ func readServer(ctx context.Context, client *apiClient, project string) (*server
 		s.segments[d.Key] = def
 	}
 	for _, f := range flags {
-		flag := serverFlag{description: f.Description, project: f.Project, states: map[string]store.State{}}
+		flag := serverFlag{description: f.Description, project: f.Project, details: f.FlagDetails, states: map[string]store.State{}}
 		for env, raw := range f.Environments {
 			var st store.State
 			if err := jsonv2.Unmarshal(raw, &st, known); err != nil {
@@ -246,7 +252,8 @@ func (s *serverState) export(project string) flagFile {
 		if flag.project != project {
 			continue
 		}
-		out := fileFlag{Description: flag.description, Environments: map[string]fileState{}}
+		details := store.FlagDetailsPatch{Owner: &flag.details.Owner, Purpose: &flag.details.Purpose, RemoveBy: &flag.details.RemoveBy}
+		out := fileFlag{Description: flag.description, FlagDetailsPatch: details, Environments: map[string]fileState{}}
 		for env, st := range flag.states {
 			out.Environments[env] = toFileState(st).normal()
 		}

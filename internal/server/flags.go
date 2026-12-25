@@ -43,6 +43,7 @@ func (a *App) flagRoutes(mux *http.ServeMux) {
 			Description string `json:"description"`
 			Project     string `json:"project"`
 			Move        *bool  `json:"move"`
+			store.FlagDetailsPatch
 		}
 		if err := decode(w, r, &body); err != nil {
 			reply(w, nil, err)
@@ -52,11 +53,8 @@ func (a *App) flagRoutes(mux *http.ServeMux) {
 		if d.Project == "" {
 			d.Project = "default"
 		}
-		if err := a.putFlag(r, d, body.Move == nil || *body.Move); err != nil {
-			reply(w, nil, err)
-			return
-		}
-		reply(w, d, nil)
+		saved, err := a.putFlag(r, d, body.FlagDetailsPatch, body.Move == nil || *body.Move)
+		reply(w, saved, err)
 	})))
 	mux.Handle("DELETE /api/flags/{key}", admin(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		key := r.PathValue("key")
@@ -81,14 +79,14 @@ func errFlagChanged(key string) error {
 	return fmt.Errorf("%w: flag %s was created, moved or deleted at the same time", store.ErrConflict, key)
 }
 
-func (a *App) putFlag(r *http.Request, d store.FlagDef, mayMove bool) error {
+func (a *App) putFlag(r *http.Request, d store.FlagDef, patch store.FlagDetailsPatch, mayMove bool) (store.FlagDef, error) {
 	var origin store.FlagOrigin
 	err := a.withTx(r.Context(), func(tx *sql.Tx) (err error) {
 		origin, err = a.store.FlagOriginTx(r.Context(), tx, d.Key)
 		return err
 	})
 	if err != nil {
-		return err
+		return d, err
 	}
 	if origin.Live {
 		err = a.mayUpdateFlag(r, d, origin.Project)
@@ -96,12 +94,12 @@ func (a *App) putFlag(r *http.Request, d store.FlagDef, mayMove bool) error {
 		err = a.mayCreateFlag(r, d, origin.Project)
 	}
 	if err != nil {
-		return err
+		return d, err
 	}
 	if origin.Live && origin.Project != d.Project && !mayMove {
-		return fmt.Errorf("%w: flag %s is in project %s", store.ErrConflict, d.Key, origin.Project)
+		return d, fmt.Errorf("%w: flag %s is in project %s", store.ErrConflict, d.Key, origin.Project)
 	}
-	return a.withTx(r.Context(), func(tx *sql.Tx) error {
+	err = a.withTx(r.Context(), func(tx *sql.Tx) error {
 		current, err := a.store.FlagOriginTx(r.Context(), tx, d.Key)
 		if err != nil {
 			return err
@@ -109,8 +107,10 @@ func (a *App) putFlag(r *http.Request, d store.FlagDef, mayMove bool) error {
 		if current != origin {
 			return errFlagChanged(d.Key)
 		}
-		return a.store.PutFlagTx(r.Context(), tx, d)
+		d, err = a.store.PatchFlagTx(r.Context(), tx, d, patch)
+		return err
 	})
+	return d, err
 }
 
 func (a *App) mayUpdateFlag(r *http.Request, d store.FlagDef, project string) error {

@@ -94,18 +94,21 @@ A client is one combination of key, app and SDK. Header values are cut at 64 byt
 
 ## Stale flags
 
-A flag is stale when it is older than `stale_after_days` and one of these is true for that period.
+A flag is stale when its `remove_by` date has passed in UTC, or when it is older than `stale_after_days` and `unused` or `constant` for that period.
 
 | `kind` | Meaning |
 |---|---|
 | `unused` | No evaluation and no stream delivery |
 | `constant` | Evaluations gave only the reasons `default` or `disabled`, and the default is the same in every environment. A flag delivered on a stream is not `constant` if an enabled environment has rules for it |
+| `overdue` | The `remove_by` date has passed and the flag is neither `unused` nor `constant` |
+
+A flag with the [purpose](flags.md#flags-and-flag-states) `operational` or `permission` is meant to stay, so the list shows it only after its `remove_by` date.
 
 ```bash
 curl "$BULLSHIP_URL/api/insights/stale" -H "Authorization: Bearer $TOKEN"
 ```
 
-The response is an array of `{"flag", "project", "kind", "last_evaluated", "value", "code_references"}`. `code_references` is the number of places in [scanned code](code-references.md). It is left out when no scan covers the flag, and 0 means that the scanned code does not name it. `last_evaluated` is left out when no evaluation is stored, and leaves out stream deliveries. `value` is the constant default and is present for `constant` only.
+The response is an array of `{"flag", "project", "kind", "last_evaluated", "value", "code_references", "owner", "purpose", "remove_by"}`. The last three are left out when they are not set. `code_references` is the number of places in [scanned code](code-references.md). It is left out when no scan covers the flag, and 0 means that the scanned code does not name it. `last_evaluated` is left out when no evaluation is stored, and leaves out stream deliveries. `value` is the constant default and is present for `constant` only.
 
 Set the period (1 to 400 days, default 30). It needs `user.manage`.
 

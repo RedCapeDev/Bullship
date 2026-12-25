@@ -12,12 +12,14 @@ A flag has two parts:
 
 | Part | Scope | Fields |
 |---|---|---|
-| Flag | All environments | `key`, `description`, `project` |
+| Flag | All environments | `key`, `description`, `project`, `owner`, `purpose`, `remove_by` |
 | Flag state | One flag in one environment | `enabled`, `default`, `rules`, `version` |
 
 A flag value can be any JSON: boolean, string, number, array or object.
 
 A new flag is disabled with the default `false` in every environment. `version` counts the writes of a flag state and starts at 0 for a state that was never written.
+
+`owner`, `purpose` and `remove_by` say who to ask about a flag, why it exists and when it should be gone. They do not change its value and SDKs do not receive them. The [stale flag list](insights.md#stale-flags) uses them. In the UI, set them when you create a flag, or open the flag and choose **Edit details**.
 
 Keys of flags, environments, projects and segments match `^[a-z0-9._-]{1,64}$`.
 
@@ -107,9 +109,12 @@ Every `PUT` here replaces the object. An omitted field takes its default, except
 |---|---|---|---|---|
 | `description` | string | No | empty | |
 | `project` | string | No | `default` | Must exist |
+| `owner` | string | No | Stays as it is | At most 200 bytes, without control characters or spaces around it |
+| `purpose` | string | No | Stays as it is | `release`, `experiment`, `operational` or `permission` |
+| `remove_by` | string | No | Stays as it is | A date like `2027-01-31`. A past date is allowed |
 | `move` | boolean | No | `true` | `false` returns 409 when the flag is in another project |
 
-Send `project` on every update. A `PUT` without it moves the flag to `default`.
+Send `project` and `description` on every update. A `PUT` without `project` moves the flag to `default`, and one without `description` clears the description. `owner`, `purpose` and `remove_by` change only when you send them, and `""` clears them. Everyone who can read [webhooks](webhooks.md) or the audit log for the flag sees them too.
 
 [Moving a flag](access-control.md#giving-rights-to-others) needs `flag.update`, `flag.delete` and `state.write` for every environment in the old project, and `flag.create` in the new one. Creating a flag again in another project after it was deleted needs `state.write` for every environment in the project it was deleted from, and `flag.create` in the new one.
 
@@ -119,11 +124,11 @@ Returns 404 when the project does not exist, or when the flag is in a project th
 curl -X PUT "$BULLSHIP_URL/api/flags/new-checkout" \
   -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
-  -d '{"description":"New checkout page","project":"shop"}'
+  -d '{"description":"New checkout page","project":"shop","owner":"Team Checkout","purpose":"release","remove_by":"2027-01-31"}'
 ```
 
 ```json
-{"key":"new-checkout","description":"New checkout page","project":"shop"}
+{"key":"new-checkout","description":"New checkout page","project":"shop","owner":"Team Checkout","purpose":"release","remove_by":"2027-01-31"}
 ```
 
 ### List flags
@@ -138,6 +143,9 @@ curl "$BULLSHIP_URL/api/flags?project=shop" -H "Authorization: Bearer $TOKEN"
     "key": "new-checkout",
     "description": "New checkout page",
     "project": "shop",
+    "owner": "Team Checkout",
+    "purpose": "release",
+    "remove_by": "2027-01-31",
     "environments": {
       "production": {"enabled": false, "default": false, "rules": [], "version": 0}
     }

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -19,6 +20,19 @@ type FlagDef struct {
 	Key         string `json:"key"`
 	Description string `json:"description"`
 	Project     string `json:"project"`
+	FlagDetails
+}
+
+type FlagDetails struct {
+	Owner    string `json:"owner"`
+	Purpose  string `json:"purpose"`
+	RemoveBy string `json:"remove_by"`
+}
+
+type FlagDetailsPatch struct {
+	Owner    *string `json:"owner,omitempty"`
+	Purpose  *string `json:"purpose,omitempty"`
+	RemoveBy *string `json:"remove_by,omitempty"`
 }
 
 type Env struct {
@@ -42,10 +56,53 @@ type CRSettings struct {
 }
 
 type FlagView struct {
-	Key          string           `json:"key"`
-	Description  string           `json:"description"`
-	Project      string           `json:"project"`
+	Key         string `json:"key"`
+	Description string `json:"description"`
+	Project     string `json:"project"`
+	FlagDetails
 	Environments map[string]State `json:"environments"`
+}
+
+const (
+	flagColumns  = `key,description,project,owner,purpose,remove_by`
+	maxFlagOwner = 200
+)
+
+func scanFlagDef(row interface{ Scan(...any) error }) (FlagDef, error) {
+	var d FlagDef
+	err := row.Scan(&d.Key, &d.Description, &d.Project, &d.Owner, &d.Purpose, &d.RemoveBy)
+	return d, err
+}
+
+func flagDefTx(ctx context.Context, tx *sql.Tx, key string) (FlagDef, error) {
+	return scanFlagDef(tx.QueryRowContext(ctx, `SELECT `+flagColumns+` FROM flags WHERE key=?`, key))
+}
+
+func (d FlagDetails) Validate() error {
+	if len(d.Owner) > maxFlagOwner || !validCodeLabel(d.Owner) || strings.TrimSpace(d.Owner) != d.Owner {
+		return fmt.Errorf("%w: owner is at most %d bytes, without control characters or spaces around it", ErrInvalid, maxFlagOwner)
+	}
+	if !slices.Contains([]string{"", "release", "experiment", "operational", "permission"}, d.Purpose) {
+		return fmt.Errorf("%w: purpose %q is not release, experiment, operational or permission", ErrInvalid, d.Purpose)
+	}
+	if d.RemoveBy != "" {
+		if _, err := time.Parse(time.DateOnly, d.RemoveBy); err != nil {
+			return fmt.Errorf("%w: remove_by %q is not a date like 2027-01-31", ErrInvalid, d.RemoveBy)
+		}
+	}
+	return nil
+}
+
+func (p FlagDetailsPatch) Apply(d FlagDetails) FlagDetails {
+	for _, field := range []struct {
+		wanted *string
+		target *string
+	}{{p.Owner, &d.Owner}, {p.Purpose, &d.Purpose}, {p.RemoveBy, &d.RemoveBy}} {
+		if field.wanted != nil {
+			*field.target = *field.wanted
+		}
+	}
+	return d
 }
 
 // zeroState is what a flag has in an environment without stored state.
@@ -106,14 +163,14 @@ func New(db *sql.DB) (*Store, error) {
 		afterCommit: map[*sql.Tx][]func(){},
 		Broker:      NewBroker(), snaps: map[string]*envSnap{}, versions: map[string]int64{}, crNow: time.Now,
 	}
-	rows, err := db.Query(`SELECT key, description, project FROM flags`)
+	rows, err := db.Query(`SELECT ` + flagColumns + ` FROM flags`)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var d FlagDef
-		if err := rows.Scan(&d.Key, &d.Description, &d.Project); err != nil {
+		d, err := scanFlagDef(rows)
+		if err != nil {
 			return nil, err
 		}
 		s.defs[d.Key] = d
@@ -390,7 +447,7 @@ func (s *Store) List(project string) []FlagView {
 		if project != "" && d.Project != project {
 			continue
 		}
-		v := FlagView{Key: k, Description: d.Description, Project: d.Project, Environments: make(map[string]State, len(s.envs))}
+		v := FlagView{Key: k, Description: d.Description, Project: d.Project, FlagDetails: d.FlagDetails, Environments: make(map[string]State, len(s.envs))}
 		for e := range s.envs {
 			st, ok := s.state[e][k]
 			if !ok {
@@ -479,6 +536,11 @@ func (s *Store) FlagOriginTx(ctx context.Context, tx *sql.Tx, key string) (FlagO
 	return origin, nil
 }
 
+func (s *Store) PatchFlagTx(ctx context.Context, tx *sql.Tx, d FlagDef, patch FlagDetailsPatch) (FlagDef, error) {
+	d.FlagDetails = patch.Apply(s.defs[d.Key].FlagDetails)
+	return d, s.PutFlagTx(ctx, tx, d)
+}
+
 func (s *Store) checkRecreate(ctx context.Context, tx *sql.Tx, d FlagDef) error {
 	origin, err := s.FlagOriginTx(ctx, tx, d.Key)
 	if err != nil || origin.Project == "" {
@@ -506,6 +568,9 @@ func (s *Store) PutFlag(ctx context.Context, d FlagDef) error {
 func (s *Store) PutFlagTx(ctx context.Context, tx *sql.Tx, d FlagDef) error {
 	if !ValidKey(d.Key) {
 		return fmt.Errorf("%w: flag key %q", ErrInvalid, d.Key)
+	}
+	if err := d.Validate(); err != nil {
+		return err
 	}
 	if d.Project == "" {
 		d.Project = "default"
@@ -539,9 +604,8 @@ func (s *Store) PutFlagTx(ctx context.Context, tx *sql.Tx, d FlagDef) error {
 	}
 	var before json.RawMessage
 	if count > 0 {
-		var old FlagDef
-		if err := tx.QueryRowContext(ctx, `SELECT key,description,project FROM flags WHERE key=?`, d.Key).
-			Scan(&old.Key, &old.Description, &old.Project); err != nil {
+		old, err := flagDefTx(ctx, tx, d.Key)
+		if err != nil {
 			return err
 		}
 		encoded, err := json.Marshal(old)
@@ -557,8 +621,10 @@ func (s *Store) PutFlagTx(ctx context.Context, tx *sql.Tx, d FlagDef) error {
 			return err
 		}
 	}
-	_, err := tx.ExecContext(ctx, `INSERT INTO flags(key,description,project,created_at) VALUES(?,?,?,?)
-		ON CONFLICT(key) DO UPDATE SET description=excluded.description, project=excluded.project`, d.Key, d.Description, d.Project, s.crNow().Unix())
+	_, err := tx.ExecContext(ctx, `INSERT INTO flags(key,description,project,owner,purpose,remove_by,created_at) VALUES(?,?,?,?,?,?,?)
+		ON CONFLICT(key) DO UPDATE SET description=excluded.description, project=excluded.project,
+			owner=excluded.owner, purpose=excluded.purpose, remove_by=excluded.remove_by`,
+		d.Key, d.Description, d.Project, d.Owner, d.Purpose, d.RemoveBy, s.crNow().Unix())
 	if err != nil {
 		return err
 	}
@@ -575,7 +641,12 @@ func (s *Store) PutFlagTx(ctx context.Context, tx *sql.Tx, d FlagDef) error {
 	}
 	s.deferAfterCommit(tx, func() {
 		s.mu.Lock()
+		old, existed := s.defs[d.Key]
 		s.defs[d.Key] = d
+		if existed && old.Description == d.Description && old.Project == d.Project {
+			s.mu.Unlock()
+			return
+		}
 		s.rebuildAll()
 		s.mu.Unlock()
 		s.Broker.PublishAll()
@@ -610,9 +681,8 @@ func (s *Store) DeleteFlagTx(ctx context.Context, tx *sql.Tx, key string) error 
 			return fmt.Errorf("%w: change request required", ErrConflict)
 		}
 	}
-	var before FlagDef
-	if err := tx.QueryRowContext(ctx, `SELECT key,description,project FROM flags WHERE key=?`, key).
-		Scan(&before.Key, &before.Description, &before.Project); err != nil {
+	before, err := flagDefTx(ctx, tx, key)
+	if err != nil {
 		return err
 	}
 	beforeJSON, err := json.Marshal(before)

@@ -205,3 +205,71 @@ test('a rule changes from one value to variants and back', async ({ page, server
   await page.getByRole('button', { name: 'Save rules' }).click()
   await expect.poll(async () => (await savedRule()).value).toBe('old')
 })
+
+test('flag details are edited and an overdue flag shows its owner in Insights', async ({ page, server }) => {
+  await server.api('PUT', '/api/projects/shop', { name: 'Shop' })
+  await server.api('PUT', '/api/flags/checkout', { project: 'shop', description: 'Old checkout' })
+  await signIn(page)
+  await open(page, 'Flags')
+  await page.getByRole('button', { name: 'checkout Old checkout' }).click()
+  await page.getByRole('button', { name: 'Edit details' }).click()
+  const form = page.getByRole('form', { name: 'Flag details' })
+  await form.getByLabel('Description').fill('New checkout')
+  await form.getByLabel('Owner').fill(' Team Pay ')
+  await form.getByLabel('Purpose').selectOption('release')
+  await form.getByLabel('Remove by').fill('2020-01-31')
+  await form.getByRole('button', { name: 'Save details' }).click()
+  await expect(page.getByText('Owner: Team Pay, Release, Remove by 2020-01-31')).toBeVisible()
+  await expect(form).toBeHidden()
+  expect((await server.api('GET', '/api/flags'))[0]).toMatchObject({
+    project: 'shop', description: 'New checkout', owner: 'Team Pay', purpose: 'release', remove_by: '2020-01-31',
+  })
+
+  await open(page, 'Insights')
+  await expect(page.getByRole('row', { name: /checkout shop Team Pay Removal date passed 2020-01-31/ })).toBeVisible()
+})
+
+test('saving flag details keeps the changes of others and does not bring back a deleted flag', async ({ page, server }) => {
+  await server.api('PUT', '/api/flags/checkout', { description: 'Old', owner: 'A' })
+  await signIn(page)
+  await open(page, 'Flags')
+  await page.getByRole('button', { name: 'checkout Old' }).click()
+  await page.getByRole('button', { name: 'Edit details' }).click()
+  await server.api('PUT', '/api/flags/checkout', { description: 'New', owner: 'B', remove_by: '2030-01-01' })
+  await page.getByRole('form', { name: 'Flag details' }).getByLabel('Purpose').selectOption('release')
+  await page.getByRole('button', { name: 'Save details' }).click()
+  await expect(page.getByText('Owner: B, Release, Remove by 2030-01-01')).toBeVisible()
+  expect((await server.api('GET', '/api/flags'))[0]).toMatchObject({ description: 'New', owner: 'B', purpose: 'release', remove_by: '2030-01-01' })
+
+  await page.getByRole('button', { name: 'Edit details' }).click()
+  await server.api('DELETE', '/api/flags/checkout')
+  await page.getByRole('button', { name: 'Save details' }).click()
+  await expect(page.getByText('checkout is no longer in project default')).toBeVisible()
+  expect(await server.api('GET', '/api/flags')).toEqual([])
+})
+
+test('details saved during a rules save leave the rules editable', async ({ page, server }) => {
+  await server.api('PUT', '/api/flags/checkout', {})
+  await signIn(page)
+  await open(page, 'Flags')
+  await page.getByRole('button', { name: 'checkout No description' }).click()
+  let release = () => {}
+  const held = new Promise<void>((resolve) => (release = resolve))
+  await page.route('**/api/environments/production/flags/checkout', async (route) => {
+    await held
+    await route.continue()
+  })
+  await page.getByLabel('Default JSON').fill('1')
+  await page.getByRole('button', { name: 'Save rules' }).click()
+  await page.getByRole('button', { name: 'Edit details' }).click()
+  await page.getByRole('form', { name: 'Flag details' }).getByLabel('Owner').fill('Ops')
+  await page.getByRole('button', { name: 'Save details' }).click()
+  await expect(page.getByText('Owner: Ops')).toBeVisible()
+  release()
+  const saved = async () => (await server.api('GET', '/api/flags'))[0].environments.production.default
+  await expect.poll(saved).toBe(1)
+  await expect(page.getByRole('status')).toContainText('rules saved')
+  await page.getByLabel('Default JSON').fill('2')
+  await page.getByRole('button', { name: 'Save rules' }).click()
+  await expect.poll(saved).toBe(2)
+})

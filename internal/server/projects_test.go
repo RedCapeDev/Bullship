@@ -2,9 +2,11 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/redcapedev/bullship/internal/config"
@@ -172,5 +174,111 @@ func TestFlagsFilterErrors(t *testing.T) {
 	}
 	if c, _ := do(t, srv, "GET", "/api/flags?project=Bad%20Key", ""); c != 400 {
 		t.Fatalf("malformed = %d", c)
+	}
+}
+
+func TestFlagDetails(t *testing.T) {
+	a, srv := newTestApp(t)
+	put(t, srv, "/api/projects/web", `{"name":"Web"}`)
+	details := func() store.FlagDetails {
+		t.Helper()
+		var flags []store.FlagView
+		getJSON(t, srv, "/api/flags", &flags)
+		return flags[0].FlagDetails
+	}
+	full := store.FlagDetails{Owner: "Team Żółw", Purpose: "release", RemoveBy: "2020-02-29"}
+	for _, step := range []struct {
+		body string
+		want store.FlagDetails
+	}{
+		{`{}`, store.FlagDetails{}},
+		{`{"owner":"Team Żółw","purpose":"release","remove_by":"2020-02-29"}`, full},
+		{`{"description":"new"}`, full},
+		{`{"owner":null,"purpose":null,"remove_by":null}`, full},
+		{`{"project":"web"}`, full},
+		{`{"project":"web","purpose":"","remove_by":""}`, store.FlagDetails{Owner: "Team Żółw"}},
+	} {
+		code, body := do(t, srv, "PUT", "/api/flags/f", step.body)
+		var saved store.FlagDef
+		mustNil(t, json.Unmarshal([]byte(body), &saved))
+		if code != 200 || saved.FlagDetails != step.want || details() != step.want {
+			t.Fatalf("%s: %d %s, listed %+v, want %+v", step.body, code, body, details(), step.want)
+		}
+	}
+	for _, body := range []string{
+		`{"project":"web","owner":" x"}`, `{"project":"web","owner":"x\ny"}`, `{"project":"web","owner":"` + strings.Repeat("x", 201) + `"}`,
+		`{"project":"web","purpose":"Release"}`, `{"project":"web","remove_by":"2026-02-30"}`, `{"project":"web","remove_by":"2026-2-3"}`, `{"project":"web","owner":7}`,
+	} {
+		if code, answer := do(t, srv, "PUT", "/api/flags/f", body); code != 400 {
+			t.Errorf("%s: %d %s, want 400", body, code, answer)
+		}
+	}
+	if got := details(); got != (store.FlagDetails{Owner: "Team Żółw"}) {
+		t.Fatalf("a refused write changed the flag: %+v", got)
+	}
+
+	reopened, err := store.New(a.db)
+	mustNil(t, err)
+	if got := reopened.List("")[0].FlagDetails; got.Owner != "Team Żółw" {
+		t.Fatalf("after a restart: %+v", got)
+	}
+
+	put(t, srv, "/api/flags/f", `{"project":"web","owner":"Ops"}`)
+	var before, after string
+	mustNil(t, a.db.QueryRow(`SELECT before_state,data FROM events WHERE type='flag.updated' ORDER BY id DESC LIMIT 1`).Scan(&before, &after))
+	if !strings.Contains(before, `"owner":"Team Żółw"`) || !strings.Contains(after, `"owner":"Ops"`) {
+		t.Fatalf("audit %s -> %s", before, after)
+	}
+
+	do(t, srv, "DELETE", "/api/flags/f", "")
+	put(t, srv, "/api/flags/f", `{"project":"web"}`)
+	if got := details(); got != (store.FlagDetails{}) {
+		t.Fatalf("recreated flag kept %+v", got)
+	}
+
+	token, _ := sessionToken(t, a, "viewer")
+	if code, _ := doSession(t, srv, token, "PUT", "/api/flags/f", `{"project":"web","owner":"me"}`); code != 403 {
+		t.Fatalf("viewer: %d, want 403", code)
+	}
+}
+
+func TestFlagDetailsConcurrentFields(t *testing.T) {
+	a, srv := newTestApp(t)
+	put(t, srv, "/api/flags/f", `{}`)
+	var wg sync.WaitGroup
+	for _, body := range []string{`{"owner":"Ops"}`, `{"purpose":"permission"}`, `{"remove_by":"2030-01-01"}`} {
+		wg.Go(func() {
+			if code, answer := do(t, srv, "PUT", "/api/flags/f", body); code != 200 {
+				t.Errorf("%s: %d %s", body, code, answer)
+			}
+		})
+	}
+	wg.Wait()
+	if got := a.store.List("")[0].FlagDetails; got != (store.FlagDetails{Owner: "Ops", Purpose: "permission", RemoveBy: "2030-01-01"}) {
+		t.Fatalf("lost a field: %+v", got)
+	}
+}
+
+func TestFlagDetailsDoNotReachSDKs(t *testing.T) {
+	a, srv := newTestApp(t)
+	put(t, srv, "/api/flags/f", `{"description":"d"}`)
+	before, _ := a.store.Config("production", nil)
+	changed, cancel, _ := a.store.Broker.Subscribe("production")
+	defer cancel()
+	put(t, srv, "/api/flags/f", `{"description":"d","owner":"Ops"}`)
+	after, _ := a.store.Config("production", nil)
+	select {
+	case <-changed:
+		t.Fatal("a stream was woken")
+	default:
+	}
+	if before.Version != after.Version {
+		t.Fatalf("version %d became %d", before.Version, after.Version)
+	}
+	put(t, srv, "/api/flags/f", `{"description":"e"}`)
+	select {
+	case <-changed:
+	default:
+		t.Fatal("a new description woke no stream")
 	}
 }

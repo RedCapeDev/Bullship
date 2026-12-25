@@ -381,6 +381,9 @@ type StaleFlag struct {
 	LastEvaluated *time.Time      `json:"last_evaluated,omitempty"`
 	Value         json.RawMessage `json:"value,omitempty"`
 	CodeRefs      *int            `json:"code_references,omitempty"`
+	Owner         string          `json:"owner,omitempty"`
+	Purpose       string          `json:"purpose,omitempty"`
+	RemoveBy      string          `json:"remove_by,omitempty"`
 }
 
 const allCounts = `(SELECT hour AS at,env,flag,reason,count FROM eval_counts
@@ -517,23 +520,29 @@ func (a *App) staleFlags(ctx context.Context, now time.Time) ([]StaleFlag, error
 	if err != nil {
 		return nil, err
 	}
+	today := now.UTC().Format(time.DateOnly)
 	out := []StaleFlag{}
 	for _, flag := range a.store.List("") {
 		use, ok := usage[flag.Key]
-		if !ok || use.created > cutoff {
+		if !ok {
 			continue
 		}
-		stale := StaleFlag{Flag: flag.Key, Project: flag.Project, Kind: "unused"}
+		overdue := flag.RemoveBy != "" && flag.RemoveBy < today
+		kind, value := "", json.RawMessage(nil)
+		if use.created <= cutoff {
+			kind, value = staleKind(flag, use)
+		}
+		if kind == "" && overdue {
+			kind = "overdue"
+		}
+		permanent := flag.Purpose == "operational" || flag.Purpose == "permission"
+		if kind == "" || permanent && !overdue {
+			continue
+		}
+		stale := StaleFlag{Flag: flag.Key, Project: flag.Project, Kind: kind, Value: value, Owner: flag.Owner, Purpose: flag.Purpose, RemoveBy: flag.RemoveBy}
 		if use.last.Valid {
 			at := time.Unix(use.last.Int64, 0).UTC()
 			stale.LastEvaluated = &at
-		}
-		if use.evaluated || use.streamed {
-			value, constant := constantDefault(flag)
-			if use.varied || !constant || use.streamed && hasActiveRules(flag) {
-				continue
-			}
-			stale.Kind, stale.Value = "constant", value
 		}
 		if n, covered := refs[flag.Key]; covered {
 			stale.CodeRefs = &n
@@ -541,6 +550,17 @@ func (a *App) staleFlags(ctx context.Context, now time.Time) ([]StaleFlag, error
 		out = append(out, stale)
 	}
 	return out, nil
+}
+
+func staleKind(flag store.FlagView, use flagUsage) (string, json.RawMessage) {
+	if !use.evaluated && !use.streamed {
+		return "unused", nil
+	}
+	value, constant := constantDefault(flag)
+	if use.varied || !constant || use.streamed && hasActiveRules(flag) {
+		return "", nil
+	}
+	return "constant", value
 }
 
 func parseInsightsRange(r *http.Request, now time.Time) (time.Time, time.Time, error) {
