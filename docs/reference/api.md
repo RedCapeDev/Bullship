@@ -185,6 +185,7 @@ Every response except `/livez`, `/readyz` and the metrics listener has these hea
 | `PUT /api/environments/{env}` | `env.manage` | [Flags](../guides/flags.md) |
 | `DELETE /api/environments/{env}` | `env.manage` | [Flags](../guides/flags.md) |
 | `PUT /api/environments/{env}/flags/{key}` | `state.write` | [Flags](../guides/flags.md) |
+| `GET /api/environments/{env}/flags/{key}/history` | Management, project visible | [Flags](../guides/flags.md#list-earlier-versions-of-a-flag-state) |
 | `GET /api/projects` | Management, visible projects only | [Flags](../guides/flags.md) |
 | `PUT /api/projects/{project}` | `project.manage` | [Flags](../guides/flags.md) |
 | `DELETE /api/projects/{project}` | `project.manage` | [Flags](../guides/flags.md) |

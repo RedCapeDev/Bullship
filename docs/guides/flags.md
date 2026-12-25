@@ -52,7 +52,7 @@ A segment edit changes every rule that uses the segment, at once. The API refuse
 
 | Page | Actions |
 |---|---|
-| Flags | Create and delete flags, toggle a flag per environment, edit `default` and rules, view the timeline, start a release |
+| Flags | Create and delete flags, toggle a flag per environment, edit `default` and rules, [go back to an earlier version](#restore-or-copy-a-flag-state), copy a state between environments, view the timeline, start a release |
 | Experiments | Run [experiments](experiments.md#experiments-in-the-web-ui) |
 | Segments | Create and delete segments |
 | Projects | Manage projects |
@@ -67,6 +67,13 @@ The editors of rules and segments offer all [condition operators](../reference/e
 
 In the rule editor, a new rule has the value `false`. When you add variants to it, set the rule value to `null`, or the save fails.
 
+### Restore or copy a flag state
+
+Open a flag on the Flags page and choose an environment. "View versions" lists the earlier versions of the state there. "Copy from…" takes the current state of another environment. Both load the state into the editor and show the difference to the live state. Nothing changes until you save, and the save follows the same rules as any other edit: it needs `state.write`, and a protected environment asks for a change request.
+
+- A state names its [segments](#segments) by key. The conditions of a segment are not restored or copied. When a segment no longer exists, the save returns 400.
+- The versions come from the audit log, so its [retention](audit.md) limits how far back you can go.
+
 ## HTTP API
 
 | Method and path | Permission | Purpose |
@@ -75,6 +82,7 @@ In the rule editor, a new rule has the value `false`. When you add variants to i
 | `PUT /api/flags/{key}` | `flag.create` or `flag.update` | Create or update a flag |
 | `DELETE /api/flags/{key}` | `flag.delete` | Delete a flag and its states |
 | `PUT /api/environments/{env}/flags/{key}` | `state.write` | Replace a flag state |
+| `GET /api/environments/{env}/flags/{key}/history` | See the project | [List earlier versions of a flag state](#list-earlier-versions-of-a-flag-state) |
 | `GET /api/environments` | Signed in user or admin key | List environments |
 | `PUT /api/environments/{env}` | `env.manage` | Create or rename an environment |
 | `DELETE /api/environments/{env}` | `env.manage` | Delete an environment |
@@ -185,6 +193,27 @@ curl -X PUT "$BULLSHIP_URL/api/environments/production/flags/new-checkout" \
   "version": 1
 }
 ```
+
+### List earlier versions of a flag state
+
+Returns the writes of one flag state, newest first, 20 per page. For the next page, send the last `id` as `cursor`.
+
+```sh
+curl "$BULLSHIP_URL/api/environments/production/flags/new-checkout/history" -H "Authorization: Bearer $TOKEN"
+```
+
+```json
+[
+  {
+    "id": 42,
+    "at": "2026-12-24T19:27:41.758Z",
+    "actor_name": "Admin",
+    "state": {"enabled": true, "default": false, "rules": [], "version": 2}
+  }
+]
+```
+
+`state` is `null` when the state was removed. The list needs no `audit.read`. It holds only writes made while the flag was in its current project. Returns 404 for an unknown flag or environment, or a flag that you cannot see.
 
 ### Manage environments
 
