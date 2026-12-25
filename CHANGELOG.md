@@ -1,5 +1,43 @@
 # Changelog
 
+## 0.5.0
+
+Bullship 0.5.0 lets you schedule a flag change without an approval, shows what an open change request would change, gives every page and object in the UI its own link, and tells you when work in the background fails.
+
+**The first start removes old pipeline logs.** Bullship now keeps the step logs of the newest 100 runs of each pipeline. See "Changes that can affect you".
+
+### New
+
+- **Schedule a change:** plan new rules for a flag for a set time, also in an environment without approval.
+- **Differences in change requests:** a reviewer sees the old and the new value of each changed field, and a warning when the flag has changed since the request was written.
+- **Links:** the address in the browser names the open page and flag, experiment, change request, pipeline or run. A reload stays there, Back and Forward work, and you can send a link to a colleague.
+- **Change your own password:** select your name below the menu. This ends all your other sessions.
+- **Check action sets:** the Signals page marks an action set that would fail now and says why. You can also test the filters with a payload without changing a flag.
+- **Failures in the background:** the metric `bullship_background_runs_total` counts scheduled changes, webhook deliveries, action sets and cleanup tasks by result.
+- **Webhooks:** the events `action.run` and `run.finished` now have `data`, so the receiver can see whether the run failed.
+- **Python SDK:** with `cache_file` a process can start with the last flag values while the server is down.
+
+### Fixed
+
+- API keys that belong to a service account or an environment are revoked in the same write that deletes it.
+- The TypeScript SDK in Node now sends its version and instance, so Insights lists it as a client.
+
+### Changes that can affect you
+
+- **Pipeline logs:** at the first start and then daily, the server removes the step logs of finished runs beyond the newest 100 of each pipeline. The runs, their steps, outputs and errors stay. Make a backup first if you need the old logs. Action sets keep their newest 100 runs, and the audit log has the older ones.
+- **API, change requests:** `scheduled_at` in a new request for an environment that requires approval now gives status 400. 0.4.0 ignored it.
+- **API, keys:** creating a key for an environment that does not exist gives 403 or 404 to a caller without the right to create it. 0.4.0 gave 400.
+- **API, action sets:** a disabled action set can be saved without a valid service account.
+- **Audit log:** deleting an environment or a service account also writes an `apikey.revoked` event for each of its keys.
+
+### Before you update
+
+Make a backup and update as described in `docs/operations/upgrade.md`. The database schema is the same as in 0.4.0. The server is down for a short time while it restarts. SDKs keep the last flags. If you update from an older version than 0.4.0, also read "Before you update" of the versions in between.
+
+**To go back to 0.4.0:** `helm rollback bullship` is enough. Removed logs come back only from the backup.
+
+Install and verify: see README.md and SECURITY.md.
+
 ## 0.4.0
 
 Bullship 0.4.0 adds pages to manage users and edit segments, shows who owns a flag and when it should go, and lets you replace signal tokens and webhook secrets in place.
