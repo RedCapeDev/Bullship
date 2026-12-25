@@ -271,6 +271,8 @@ Every Job runs as user and group 65532, with `runAsNonRoot`, the `RuntimeDefault
 
 The server reads the pod log when the Job ends, not while it runs. A step log keeps the last 1,048,576 characters. A log line of the form `::output KEY=value` sets an output of the step.
 
+The newest 100 runs of each pipeline keep their logs. Bullship removes the logs of older finished runs once a day and at start. The runs themselves stay. The removed space is used again for new data, but the database file does not get smaller.
+
 ```bash
 echo "::output digest=sha256:abc123"
 ```

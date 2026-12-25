@@ -114,5 +114,6 @@ Each row is a limit that the code has on purpose or for now. Add a row in the sa
 | Step images are pinned by tag, not by digest | A changed tag changes the step | Use a `container` block with a digest |
 | The `build` block uses rootless BuildKit under the `RuntimeDefault` seccomp profile | It can fail on clusters that enforce seccomp or AppArmor | Relax the policy for those Jobs outside Bullship |
 | Step logs are a text column with 1,048,576 characters | The start of a longer log is lost | Send logs to a log store |
+| Only the newest 100 runs of each pipeline keep their step logs | Older runs keep their steps, outputs, status and errors | Send logs to a log store |
 | A run stream reads the whole run again on each change | Many viewers of one run cost disk reads | |
 | Server blocks run again after a restart | An `http` block can send its request twice | Make the receiver idempotent |

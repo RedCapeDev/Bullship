@@ -813,6 +813,10 @@ func (a *App) runActionSet(ctx context.Context, s ActionSet, signalID int64) err
 			s.Key, a.now().UnixMilli(), signalID, status, string(encoded)); err != nil {
 			return err
 		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM action_runs WHERE action_set=? AND id <=
+			(SELECT id FROM action_runs WHERE action_set=? ORDER BY id DESC LIMIT 1 OFFSET ?)`, s.Key, s.Key, listedRuns); err != nil {
+			return err
+		}
 		return audit.Record(ctx, tx, audit.Event{Type: "action.run", Target: s.Key, Data: data})
 	})
 	a.ops.countWork(workActionSet, status == "ok" && err == nil)

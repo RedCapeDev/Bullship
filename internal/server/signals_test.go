@@ -564,6 +564,31 @@ func TestNoopWhenAlreadyInTargetState(t *testing.T) {
 	}
 }
 
+func TestActionRunsKeepTheNewest100OfEachSet(t *testing.T) {
+	a, srv := newTestApp(t)
+	tok := mkEndpoint(t, srv, "alertmanager")
+	quiet := mkEndpoint(t, srv, "quiet")
+	sa := seedKillSwitch(t, a, srv, "admin")
+	put(t, srv, "/api/action-sets/busy", actionSetBody(sa, 0))
+	put(t, srv, "/api/action-sets/rare", strings.Replace(actionSetBody(sa, 0), `"alertmanager"`, `"quiet"`, 1))
+	doAs(t, srv, quiet, "POST", "/api/signals/quiet", alertJSON(t))
+	for range 103 {
+		if code, body := doAs(t, srv, tok, "POST", "/api/signals/alertmanager", alertJSON(t)); code != 202 {
+			t.Fatalf("signal: %d %s", code, body)
+		}
+	}
+	for set, want := range map[string]int{"busy": 100, "rare": 1} {
+		var stored int
+		if err := a.db.QueryRow(`SELECT count(*) FROM action_runs WHERE action_set=?`, set).Scan(&stored); err != nil || stored != want {
+			t.Fatalf("%s: %d stored runs, want %d, err %v", set, stored, want, err)
+		}
+	}
+	runs, err := a.ActionRuns("busy", 100)
+	if err != nil || len(runs) != 100 || runs[0].ID-runs[99].ID < 99 {
+		t.Fatalf("%d runs, err %v", len(runs), err)
+	}
+}
+
 func TestActionSetValidation(t *testing.T) {
 	a, srv := newTestApp(t)
 	mkEndpoint(t, srv, "alertmanager")
