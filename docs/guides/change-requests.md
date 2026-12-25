@@ -67,6 +67,8 @@ Of the built-in roles only `admin` has `changerequest.approve`. See [access cont
 
 ## Review and revisions
 
+To ask for a review, open the request in the web UI and send its [address](../concepts.md#links-to-the-web-ui).
+
 Each request has a `revision`, a hash of the title, the changes and the segments the changes use. An approval must send the `revision` that the reviewer read. If the request was edited since, the approval returns 409.
 
 For an open request the web UI shows the differences between the live flag state and the requested state. It warns when a flag state changed after the request was written, because an apply then ends in `conflict`. A finished request shows the requested state.

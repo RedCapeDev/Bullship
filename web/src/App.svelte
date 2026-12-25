@@ -4,7 +4,7 @@
   import { quintOut } from 'svelte/easing'
   import { clearToken, getToken, logout, me, onUnauthorized } from './api'
   import type { Component } from 'svelte'
-  import { db, go, refresh, toast, ui, type Page } from './store.svelte'
+  import { db, go, link, openLink, refresh, toast, ui, type Page } from './store.svelte'
   import LayoutDashboard from '@lucide/svelte/icons/layout-dashboard'
   import Flag from '@lucide/svelte/icons/flag'
   import FlaskConical from '@lucide/svelte/icons/flask-conical'
@@ -98,6 +98,13 @@
     },
   ]
 
+  openLink(location.hash || (sessionStorage.getItem('link') ?? ''))
+  sessionStorage.removeItem('link')
+
+  $effect(() => {
+    if (location.hash !== link()) history.pushState(null, '', link())
+  })
+
   onMount(() => {
     if (getToken()) authed = true
     else me().then(() => authed = true).catch(() => authed = false)
@@ -134,7 +141,7 @@
   }
 </script>
 
-<svelte:window onresize={place} />
+<svelte:window onresize={place} onhashchange={() => openLink(location.hash)} />
 
 <Progress />
 

@@ -66,6 +66,19 @@ See [access control](guides/access-control.md).
 
 See [change requests](guides/change-requests.md), [release templates](guides/release-templates.md), [experiments](guides/experiments.md), the [audit log](guides/audit.md) and [webhooks](guides/webhooks.md).
 
+## Links to the web UI
+
+The address of the web UI names the open page and object, so a reload, a bookmark or a link in a chat opens the same place. The browser's Back and Forward buttons work as well.
+
+| Address | Opens |
+|---|---|
+| `/#/flags/checkout` | The flag `checkout` |
+| `/#/experiments/pay-button` | The experiment `pay-button` |
+| `/#/change-requests/12` | Change request 12 |
+| `/#/pipelines/ID`, `/#/runs/ID` | A pipeline or a run |
+
+A link gives no access. The reader signs in first, also through OIDC, and sees only what their role allows. Filters, the selected environment of a flag and unsaved changes are not part of the address.
+
 ## Signals and insights
 
 | Term | Meaning |

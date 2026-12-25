@@ -1,4 +1,4 @@
-import { expect, open, row, signIn, test } from './fixtures'
+import { admin, expect, open, row, signIn, test } from './fixtures'
 
 const forms = [
   { page: 'Flags', thing: 'flag', path: '/api/flags/web', label: 'Description', value: 'New checkout' },
@@ -153,4 +153,102 @@ test('a signal token and a webhook secret are rotated in the panel', async ({ pa
   await page.getByRole('dialog').getByRole('button', { name: 'Rotate secret' }).click()
   await expect(page.locator('.secret code')).toHaveText(/^bs_whsec_/)
   await expect(page.locator('.secret code')).not.toHaveText(secret)
+})
+
+test('a link opens the same page and object, and Back returns to the last one', async ({ page, server }) => {
+  await server.api('PUT', '/api/flags/checkout', { project: 'default' })
+  const graph = { nodes: [{ id: 'start', type: 'start', label: 'Start', params: {}, position: { x: 0, y: 0 } }], edges: [] }
+  const pipeline = await server.api('POST', '/api/pipelines', { project: 'default', name: 'Ship', graph })
+  await server.api('PUT', '/api/projects/default/environments/production/change-requests', { enabled: true, required_approvals: 1 })
+  const state = { enabled: true, default: true, rules: [] }
+  const request = await server.api('POST', '/api/change-requests', {
+    project: 'default', env: 'production', title: 'Turn on checkout', state: 'in_review',
+    changes: [{ flag: 'checkout', op: 'set_state', payload: state }],
+  })
+
+  await page.goto(`/#/change-requests/${request.id}`)
+  await page.getByLabel('Email').fill(admin.email)
+  await page.getByLabel('Password').fill(admin.password)
+  await page.getByRole('button', { name: 'Sign in' }).click()
+  await expect(page.getByRole('heading', { name: 'Turn on checkout' })).toBeVisible()
+
+  await open(page, 'Flags')
+  await page.getByRole('button', { name: 'checkout No description' }).click()
+  await expect(page).toHaveURL(/#\/flags\/checkout$/)
+  await page.reload()
+  await expect(page.getByRole('button', { name: 'Save rules' })).toBeVisible()
+  await page.getByRole('button', { name: 'Close' }).click()
+  await expect(page).toHaveURL(/#\/flags$/)
+  await page.goBack()
+  await expect(page.getByRole('button', { name: 'Save rules' })).toBeVisible()
+  await page.goBack()
+  await expect(page.getByRole('button', { name: 'Save rules' })).toBeHidden()
+  await page.goBack()
+  await expect(page.getByRole('heading', { name: 'Turn on checkout' })).toBeVisible()
+
+  await page.goto(`/#/pipelines/${pipeline.id}`)
+  await expect(page.getByRole('heading', { name: 'Ship' })).toBeVisible()
+  await page.getByRole('button', { name: 'Script', exact: true }).click()
+  page.once('dialog', (dialog) => dialog.dismiss())
+  await page.goBack()
+  await expect(page.getByText('unsaved changes')).toBeVisible()
+  await expect(page).toHaveURL(new RegExp(`#/pipelines/${pipeline.id}$`))
+  page.once('dialog', (dialog) => dialog.accept())
+  await page.goBack()
+  await expect(page.getByRole('heading', { name: 'Ship' })).toBeHidden()
+})
+
+test('Back closes an experiment form and keeps the project filter of the flags', async ({ page, server }) => {
+  await server.api('PUT', '/api/projects/web', { name: 'Web' })
+  await server.api('PUT', '/api/flags/pay', { project: 'web' })
+  await server.api('PUT', '/api/flags/other', { project: 'default' })
+  const rules = [{ conditions: [], segments: [], variants: [{ value: 'a', weight: 500 }, { value: 'b', weight: 500 }] }]
+  await server.api('PUT', '/api/environments/production/flags/pay', { enabled: true, default: 'a', rules })
+  await server.api('PUT', '/api/experiments/pay-button', {
+    name: 'Pay button', env: 'production', flag: 'pay', rule: 0, control: 0,
+    metrics: [{ key: 'purchase', kind: 'conversion', direction: 'increase', primary: true }],
+  })
+  await signIn(page)
+  await open(page, 'Experiments')
+  await page.getByRole('button', { name: /Pay button/ }).click()
+  await page.getByRole('button', { name: 'Edit' }).click()
+  await expect(page.getByRole('button', { name: 'Cancel' })).toBeVisible()
+  await page.goBack()
+  await expect(page).toHaveURL(/#\/experiments$/)
+  await expect(page.getByRole('button', { name: 'Cancel' })).toBeHidden()
+
+  await open(page, 'Flags')
+  await page.getByRole('button', { name: 'web', exact: true }).click()
+  await page.getByRole('button', { name: 'pay No description' }).click()
+  await page.goBack()
+  await expect(page.getByRole('button', { name: 'Save rules' })).toBeHidden()
+  await expect(page.getByRole('button', { name: 'other No description' })).toBeHidden()
+})
+
+test('a link to something that does not exist says so', async ({ page }) => {
+  await signIn(page)
+  const missing = {
+    '#/flags/gone': 'Flag gone was not found',
+    '#/experiments/gone': 'Experiment gone does not exist',
+    '#/pipelines/gone': 'not found',
+    '#/runs/gone': 'not found',
+    '#/change-requests/99': 'Change request 99 is not in this list',
+  }
+  for (const [hash, message] of Object.entries(missing)) {
+    await page.goto('/' + hash)
+    await expect(page.getByRole('alert')).toContainText(message)
+  }
+  await page.goto('/#/no-such-page/x')
+  await expect(page).toHaveURL(/#\/change-requests\/99$/)
+  await page.goto('/#/flags/%E0%A4%A')
+  await expect(page).toHaveURL(/#\/flags$/)
+})
+
+test('single sign-on returns to the link', async ({ page }) => {
+  await page.route('**/api/auth/methods', (route) => route.fulfill({ json: { oidc: true } }))
+  await page.route('**/api/auth/oidc/start', (route) => route.fulfill({ contentType: 'text/html', body: '<a href="/">Provider</a>' }))
+  await page.goto('/#/change-requests/12')
+  await page.getByRole('link', { name: 'Sign in with single sign-on' }).click()
+  await page.getByRole('link', { name: 'Provider' }).click()
+  await expect(page).toHaveURL(/#\/change-requests\/12$/)
 })

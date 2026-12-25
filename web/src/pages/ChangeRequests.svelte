@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from 'svelte'
+  import { onMount, untrack } from 'svelte'
   import {
     crAction,
     getCRSettings,
@@ -31,7 +31,7 @@
   let requests = $state<ChangeRequest[]>([])
   let settings = $state<Record<string, SettingRow>>({})
   let stateFilter = $state('')
-  let selectedID = $state<number | null>(null)
+  const selectedID = $derived(Number(ui.cr))
   let currentUserID = $state(0)
   let loading = $state(true)
   let error = $state('')
@@ -53,6 +53,14 @@
   onMount(() => {
     scheduleAt = localInput(new Date(Date.now() + 60_000))
     void load()
+  })
+
+  $effect(() => {
+    ui.cr
+    untrack(() => {
+      actionError = ''
+      if (ui.cr && !selected && !loading) void load()
+    })
   })
 
   async function load() {
@@ -104,12 +112,6 @@
         ),
       )
       settings = Object.fromEntries(rows)
-      const requestedID = Number(ui.cr)
-      if (Number.isSafeInteger(requestedID) && nextRequests.some((cr) => cr.id === requestedID)) {
-        selectedID = requestedID
-      } else if (selectedID !== null && !nextRequests.some((cr) => cr.id === selectedID)) {
-        selectedID = null
-      }
     } catch (e) {
       error = errMsg(e)
     } finally {
@@ -261,7 +263,7 @@
               {#each requests as cr (cr.id)}
                 {@const policy = settings[settingKey(cr.project, cr.env)]}
                 <tr class:selected-row={selectedID === cr.id}>
-                  <td><button class="request-link" type="button" aria-current={selectedID === cr.id ? 'true' : undefined} onclick={() => { selectedID = cr.id; ui.cr = String(cr.id); actionError = '' }}>{cr.title}<small>#{cr.id}</small></button></td>
+                  <td><button class="request-link" type="button" aria-current={selectedID === cr.id ? 'true' : undefined} onclick={() => (ui.cr = String(cr.id))}>{cr.title}<small>#{cr.id}</small></button></td>
                   <td>{cr.project} / {cr.env}</td>
                   <td><span class="state-badge {cr.state}">{cr.state.replace('_', ' ')}</span></td>
                   <td>{authorName(cr.author_id)}</td>
@@ -325,6 +327,8 @@
               {/if}
             </div>
           </section>
+        {:else if ui.cr && !error}
+          <div class="empty detail-empty" role="alert"><b>Change request {ui.cr} is not in this list</b>It may not match the filter, or be in a project you cannot see.</div>
         {:else}
           <div class="empty detail-empty"><b>Select a request</b>Choose a row to inspect its changes and available actions.</div>
         {/if}

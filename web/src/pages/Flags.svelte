@@ -2,7 +2,7 @@
   import FlaskConical from '@lucide/svelte/icons/flask-conical'
   import Plus from '@lucide/svelte/icons/plus'
   import Search from '@lucide/svelte/icons/search'
-  import { onMount } from 'svelte'
+  import { onMount, tick, untrack } from 'svelte'
   import { deleteFlag, experiments, getCRSettings, listFlags, putFlag, putState, sparklines, type Env, type Experiment, type FlagDetails, type FlagView, type State } from '../api'
   import { db, errMsg, go, hasStatus, jsonInput, notify, onInProduction, refresh, run, slug, ui, focus } from '../store.svelte'
   import RowDelete from '../RowDelete.svelte'
@@ -45,6 +45,7 @@
   let pending: { flag: FlagView; env: Env; on: boolean } | null = $state(null)
   let dialog: HTMLDialogElement | undefined = $state()
   let detail = $state<FlagView | null>(null)
+  let detailPanel: HTMLElement | undefined = $state()
   let showTimeline = $state(false)
   let showVersions = $state(false)
   let draftSource = $state('')
@@ -134,7 +135,7 @@
 
   async function remove(flag: FlagView) {
     const deleted = await run(() => deleteFlag(flag.key), `${flag.key} deleted`, 'off')
-    if (deleted && detail?.key === flag.key) detail = null
+    if (deleted && ui.flag === flag.key) ui.flag = ''
   }
 
   function toggle(flag: FlagView, env: Env) {
@@ -145,12 +146,25 @@
 
   function openDetail(flag: FlagView) {
     detail = flag
+    ui.flag = flag.key
     editing = null
     showTimeline = false
     showVersions = false
     detailEnv = db.envs[0]?.key ?? ''
     selectDetailEnv(detailEnv)
   }
+
+  $effect(() => {
+    const key = ui.flag
+    const flag = db.loaded ? db.flags.find((f) => f.key === key) : undefined
+    untrack(() => {
+      if (detail?.key === key) return
+      detail = null
+      if (!flag) return
+      openDetail(flag)
+      tick().then(() => detailPanel?.scrollIntoView())
+    })
+  })
 
   function selectDetailEnv(env: string) {
     detailEnv = env
@@ -382,7 +396,7 @@
   </div>
 
   {#if detail && detailState}
-    <section class="panel detail">
+    <section class="panel detail" bind:this={detailPanel}>
       <div class="panel-head">
         <div class="name">
           <b class="mono">{detail.key}</b><small>{detail.description || 'No description'}</small>
@@ -390,7 +404,7 @@
         </div>
         <div class="tools">
           <button class="secondary" type="button" aria-expanded={!!editing} onclick={() => (editing = editing || !detail ? null : { opened: detailsOf(detail), fields: detailsOf(detail) })}>Edit details</button>
-          <button class="secondary" type="button" onclick={() => detail = null}>Close</button>
+          <button class="secondary" type="button" onclick={() => (ui.flag = '')}>Close</button>
         </div>
       </div>
       {#if editing}
@@ -468,6 +482,8 @@
       <CodeReferences flag={detail.key} />
       {#if showTimeline && detail}<Timeline flag={detail.key} />{/if}
     </section>
+  {:else if ui.flag && db.loaded && !db.failed}
+    <p class="error" role="alert">Flag {ui.flag} was not found. It may be deleted or in a project you cannot see.</p>
   {/if}
 </div>
 
