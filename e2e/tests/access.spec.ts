@@ -130,3 +130,36 @@ test('discarding a new user clears the password and restores the viewer role', a
     await expect(page.getByLabel('Root role')).toHaveValue('viewer')
   }
 })
+
+test('an action set is checked with a payload and shows that it is broken', async ({ page, server }) => {
+  await server.api('PUT', '/api/flags/checkout', { project: 'default' })
+  await server.api('PUT', '/api/environments/production/flags/checkout', { enabled: true, default: true, rules: [] })
+  const account = await server.api('POST', '/api/service-accounts', { name: 'bot', root_role: 'admin' })
+  const { token } = await server.api('PUT', '/api/signal-endpoints/alerts', {})
+  await server.api('POST', '/api/signals/alerts', { status: 'resolved' }, token)
+  await server.api('PUT', '/api/action-sets/stop', {
+    endpoint: 'alerts', enabled: true, service_account_id: account.id,
+    filters: [{ attr: 'status', op: 'eq', value: 'firing' }],
+    actions: [{ type: 'disable_flag', project: 'default', env: 'production', flag: 'checkout' }],
+  })
+  await signIn(page)
+  await open(page, 'Signals')
+  await page.getByRole('button', { name: 'Check stop' }).click()
+  const payload = page.getByLabel('Payload', { exact: true })
+  await expect(payload).toHaveValue(/resolved/)
+  await page.getByRole('button', { name: 'Check payload' }).click()
+  await expect(page.getByRole('status')).toContainText('This payload does not match')
+  await payload.fill('[1]')
+  await expect(page.getByText('This payload does not match')).toHaveCount(0)
+  await page.getByRole('button', { name: 'Check payload' }).click()
+  await expect(page.getByText('The payload must be a JSON object')).toBeVisible()
+  await payload.fill('{"status":"firing"}')
+  await page.getByRole('button', { name: 'Check payload' }).click()
+  await expect(page.getByRole('status')).toContainText('This payload matches.')
+  expect((await server.api('GET', '/api/flags'))[0].environments.production.enabled).toBe(true)
+
+  await server.api('DELETE', '/api/flags/checkout')
+  await page.getByRole('button', { name: 'Refresh' }).click()
+  await expect(row(page, 'stop')).toContainText('Broken')
+  await expect(row(page, 'stop')).toContainText('default/production/checkout: not found')
+})

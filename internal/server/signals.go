@@ -69,6 +69,27 @@ type ActionSet struct {
 	LastFiredAt      *time.Time       `json:"last_fired_at"`
 }
 
+type ActionProblem struct {
+	Action Action `json:"action"`
+	Error  string `json:"error"`
+}
+
+type ActionSetView struct {
+	ActionSet
+	Problems []ActionProblem `json:"problems"`
+}
+
+type FilterCheck struct {
+	eval.Condition
+	Matches bool `json:"matches"`
+}
+
+type ActionSetCheck struct {
+	Matches  bool            `json:"matches"`
+	Filters  []FilterCheck   `json:"filters"`
+	Problems []ActionProblem `json:"problems"`
+}
+
 type ActionResult struct {
 	Action  Action `json:"action"`
 	Changed bool   `json:"changed"`
@@ -446,7 +467,7 @@ func (a *App) validateActionSet(s ActionSet) error {
 		return fmt.Errorf("%w: at least one action is required", store.ErrInvalid)
 	}
 	principal, ok := a.servicePrincipal(s.ServiceAccountID)
-	if !ok {
+	if !ok && s.Enabled {
 		return fmt.Errorf("%w: unknown service account %d", store.ErrInvalid, s.ServiceAccountID)
 	}
 	for _, ac := range s.Actions {
@@ -455,6 +476,9 @@ func (a *App) validateActionSet(s ActionSet) error {
 		}
 		if ac.Project == "" || ac.Env == "" || ac.Flag == "" {
 			return fmt.Errorf("%w: every action needs a project, an environment and a flag", store.ErrInvalid)
+		}
+		if !s.Enabled {
+			continue
 		}
 		if err := a.authz.Authorize(principal, auth.PermStateWrite, ac.Project, ac.Env); err != nil {
 			return fmt.Errorf("%w: the service account may not write %s/%s: %v", store.ErrInvalid, ac.Project, ac.Env, err)
@@ -584,8 +608,16 @@ func (a *App) queryActionSets(ctx context.Context, where string, args ...any) ([
 	return out, rows.Err()
 }
 
-func (a *App) ActionSets() ([]ActionSet, error) {
-	return a.queryActionSets(context.Background(), "")
+func (a *App) ActionSets(ctx context.Context) ([]ActionSetView, error) {
+	sets, err := a.queryActionSets(ctx, "")
+	if err != nil {
+		return nil, err
+	}
+	out := make([]ActionSetView, len(sets))
+	for i, s := range sets {
+		out[i] = ActionSetView{s, a.actionProblems(s)}
+	}
+	return out, nil
 }
 
 func (a *App) ActionRuns(setKey string, limit int) ([]ActionRun, error) {
@@ -645,12 +677,9 @@ func (a *App) execAction(ctx context.Context, p auth.Principal, ac Action) (bool
 	}
 	changed := false
 	err := a.withTx(ctx, func(tx *sql.Tx) error {
-		if project, ok := a.store.FlagProject(ac.Flag); !ok || project != ac.Project {
-			return fmt.Errorf("%w: flag %s in project %s", store.ErrNotFound, ac.Flag, ac.Project)
-		}
-		st, ok := a.store.StateOf(ac.Env, ac.Flag)
-		if !ok {
-			return fmt.Errorf("%w: environment %s", store.ErrNotFound, ac.Env)
+		st, err := a.actionState(ac)
+		if err != nil {
+			return err
 		}
 		if st.Enabled == target {
 			return nil
@@ -659,6 +688,70 @@ func (a *App) execAction(ctx context.Context, p auth.Principal, ac Action) (bool
 		return a.store.PutStateTx(ctx, tx, ac.Env, ac.Flag, st)
 	})
 	return changed && err == nil, err
+}
+
+func (a *App) actionState(ac Action) (store.State, error) {
+	if project, ok := a.store.FlagProject(ac.Flag); !ok || project != ac.Project {
+		return store.State{}, fmt.Errorf("%w: flag %s in project %s", store.ErrNotFound, ac.Flag, ac.Project)
+	}
+	st, ok := a.store.StateOf(ac.Env, ac.Flag)
+	if !ok {
+		return store.State{}, fmt.Errorf("%w: environment %s", store.ErrNotFound, ac.Env)
+	}
+	return st, nil
+}
+
+func (a *App) actionStateError(ac Action) error {
+	st, err := a.actionState(ac)
+	if err != nil || st.Enabled == (ac.Type == actionEnable) {
+		return err
+	}
+	return a.store.ValidateState(ac.Project, st)
+}
+
+func errAccountGone(id int64) error {
+	return fmt.Errorf("%w: service account %d no longer exists", auth.ErrForbidden, id)
+}
+
+func (a *App) actionProblems(s ActionSet) []ActionProblem {
+	principal, known := a.servicePrincipal(s.ServiceAccountID)
+	problems := []ActionProblem{}
+	for _, ac := range s.Actions {
+		err := errAccountGone(s.ServiceAccountID)
+		if known {
+			err = a.authz.Authorize(principal, auth.PermStateWrite, ac.Project, ac.Env)
+		}
+		if err == nil {
+			err = a.actionStateError(ac)
+		}
+		if err != nil {
+			problems = append(problems, ActionProblem{Action: ac, Error: err.Error()})
+		}
+	}
+	return problems
+}
+
+func (a *App) actionSet(ctx context.Context, key string) (ActionSetView, error) {
+	sets, err := a.queryActionSets(ctx, `WHERE key=?`, key)
+	if err != nil {
+		return ActionSetView{}, err
+	}
+	if len(sets) == 0 {
+		return ActionSetView{}, fmt.Errorf("%w: action set %s", store.ErrNotFound, key)
+	}
+	return ActionSetView{sets[0], a.actionProblems(sets[0])}, nil
+}
+
+func (a *App) CheckActionSet(ctx context.Context, key string, payload map[string]any) (ActionSetCheck, error) {
+	s, err := a.actionSet(ctx, key)
+	if err != nil {
+		return ActionSetCheck{}, err
+	}
+	check := ActionSetCheck{Matches: filtersMatch(s.Filters, payload), Filters: make([]FilterCheck, len(s.Filters)), Problems: s.Problems}
+	for i, filter := range s.Filters {
+		check.Filters[i] = FilterCheck{filter, filtersMatch([]eval.Condition{filter}, payload)}
+	}
+	return check, nil
 }
 
 func (a *App) runActionSets(ctx context.Context, endpoint string, signalID int64, payload map[string]any) []string {
@@ -698,7 +791,7 @@ func (a *App) runActionSet(ctx context.Context, s ActionSet, signalID int64) err
 		if known {
 			result.Changed, err = a.execAction(ctx, principal, ac)
 		} else {
-			err = fmt.Errorf("%w: service account %d no longer exists", auth.ErrForbidden, s.ServiceAccountID)
+			err = errAccountGone(s.ServiceAccountID)
 		}
 		if err != nil {
 			result.Error, status = err.Error(), "failed"
@@ -785,7 +878,7 @@ func (a *App) registerSignalRoutes(mux *http.ServeMux) {
 		reply(w, out, err)
 	}))
 	mux.Handle("GET /api/action-sets", admin(func(w http.ResponseWriter, r *http.Request) {
-		out, err := a.ActionSets()
+		out, err := a.ActionSets(r.Context())
 		reply(w, out, err)
 	}))
 	mux.Handle("PUT /api/action-sets/{key}", admin(func(w http.ResponseWriter, r *http.Request) {
@@ -799,15 +892,23 @@ func (a *App) registerSignalRoutes(mux *http.ServeMux) {
 			reply(w, nil, err)
 			return
 		}
-		sets, err := a.queryActionSets(r.Context(), `WHERE key=?`, s.Key)
-		if err == nil && len(sets) == 0 {
-			err = fmt.Errorf("%w: action set %s", store.ErrNotFound, s.Key)
+		out, err := a.actionSet(r.Context(), s.Key)
+		reply(w, out, err)
+	}))
+	mux.Handle("POST /api/action-sets/{key}/check", admin(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Payload map[string]any `json:"payload"`
 		}
-		if err != nil {
+		if err := decode(w, r, &body); err != nil {
 			reply(w, nil, err)
 			return
 		}
-		reply(w, sets[0], nil)
+		if body.Payload == nil {
+			reply(w, nil, fmt.Errorf("%w: payload must be a JSON object", store.ErrInvalid))
+			return
+		}
+		out, err := a.CheckActionSet(r.Context(), r.PathValue("key"), body.Payload)
+		reply(w, out, err)
 	}))
 	mux.Handle("DELETE /api/action-sets/{key}", admin(func(w http.ResponseWriter, r *http.Request) {
 		reply(w, map[string]bool{"ok": true}, a.DeleteActionSet(r.Context(), r.PathValue("key")))

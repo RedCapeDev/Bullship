@@ -190,7 +190,10 @@ export type ActionSet = {
   cooldown_seconds: number
   enabled: boolean
   last_fired_at: string | null
+  problems: ActionProblem[]
 }
+export type ActionProblem = { action: Action; error: string }
+export type ActionSetCheck = { matches: boolean; filters: (Condition & { matches: boolean })[]; problems: ActionProblem[] }
 export type ActionRun = {
   id: number
   action_set: string
@@ -569,11 +572,12 @@ export const signalEndpoints = {
 }
 export const actionSets = {
   list: () => call<ActionSet[]>('GET', '/api/action-sets'),
-  put: (set: Omit<ActionSet, 'last_fired_at'>) => call<ActionSet>('PUT', asp(set.key), set),
+  put: (set: Omit<ActionSet, 'last_fired_at' | 'problems'>) => call<ActionSet>('PUT', asp(set.key), set),
   del: async (key: string) => {
     await call('DELETE', asp(key))
   },
   runs: (key: string) => call<ActionRun[]>('GET', `${asp(key)}/runs`),
+  check: (key: string, payload: unknown) => call<ActionSetCheck>('POST', `${asp(key)}/check`, { payload }),
 }
 
 const exp = (key: string) => `/api/experiments/${encodeURIComponent(key)}`

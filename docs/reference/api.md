@@ -272,6 +272,7 @@ The actions are `advance`, `pause`, `resume` and `rollback`.
 | `GET /api/signal-endpoints/{key}/signals` | Admin | [Signals](../guides/signals.md) |
 | `GET /api/action-sets` | Admin | [Signals](../guides/signals.md) |
 | `PUT /api/action-sets/{key}` | Admin | [Signals](../guides/signals.md) |
+| `POST /api/action-sets/{key}/check` | Admin | [Signals](../guides/signals.md#check-an-action-set) |
 | `DELETE /api/action-sets/{key}` | Admin | [Signals](../guides/signals.md) |
 | `GET /api/action-sets/{key}/runs` | Admin | [Signals](../guides/signals.md) |
 
