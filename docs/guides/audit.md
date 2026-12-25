@@ -77,6 +77,8 @@ curl "$BULLSHIP_URL/api/events?project=default&env=production&type=state.updated
 
 For the next page, set `cursor` to the `id` of the last event you received. An invalid number or time, or `from` after `to`, returns 400.
 
+![Audit page with filters and the newest events](../assets/screenshots/audit.png)
+
 ## Export as NDJSON
 
 `GET /api/events/export` returns all matching events, one JSON object per line, oldest first. It needs `audit.read` and takes the same filters. `limit` and `cursor` do not restrict the export.

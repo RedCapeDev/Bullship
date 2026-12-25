@@ -75,6 +75,8 @@ For an open request the web UI shows the differences between the live flag state
 
 A request moves to `approved` when the number of distinct approvals reaches `required_approvals`. Raising `required_approvals` also applies to requests that are already approved: a manual apply returns 409 and a scheduled apply ends in `failed`. Edit the request to start a new review.
 
+![Change request in review with the old and new value of each changed field](../assets/screenshots/change-request.png)
+
 ## Apply and schedule
 
 An apply writes all changes in one transaction. Either all changes apply or none does.
@@ -90,6 +92,8 @@ The request stores the version of every flag state and a hash of every segment i
 Approve and schedule also return 409 when a used segment changed after the request was written.
 
 A scheduled request applies at `scheduled_at` without further action. The outcome is in its `state` and `error` fields. A scheduled request cannot be edited. Cancel it and create a new one.
+
+![Approving a change request and applying it to production](../assets/screenshots/approve-change.gif)
 
 ### Schedule without approval
 

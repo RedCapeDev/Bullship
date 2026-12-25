@@ -178,6 +178,8 @@ curl "$BULLSHIP_URL/api/experiments/pricing-test/results" -H "Authorization: Bea
 }
 ```
 
+![Experiment page with two variants of a pay button and the result Better](../assets/screenshots/experiment.png)
+
 ## Statistics
 
 - A comparison needs at least 100 exposed units in the control and in the variant, and a standard error above 0.

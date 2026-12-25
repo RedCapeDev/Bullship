@@ -72,6 +72,8 @@ curl -X DELETE "$BULLSHIP_URL/api/code-references/web-app" -H "Authorization: Be
 
 The call removes the references of the flags that the caller can change, and the repository when none are left.
 
+![Detail view of the flag new-checkout with two places in the repository web-app](../assets/screenshots/code-references.png)
+
 ## Code references API
 
 | Method and path | Permission | Purpose |

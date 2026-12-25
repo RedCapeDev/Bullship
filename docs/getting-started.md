@@ -76,6 +76,8 @@ curl -X PUT "$BULLSHIP_URL/api/flags/new-checkout" \
 
 A new flag is off in every environment. In the UI, use **New flag** on the Flags page.
 
+![Creating the flag new-checkout on the Flags page and turning it on in production](assets/screenshots/first-flag.gif)
+
 ## Enable the flag in an environment
 
 ```bash
