@@ -182,3 +182,26 @@ test('switching the environment during a save keeps the states apart', async ({ 
   await page.getByRole('button', { name: 'production', exact: true }).click()
   await expect(input).toHaveValue('"production"')
 })
+
+test('a rule changes from one value to variants and back', async ({ page, server }) => {
+  await server.api('PUT', '/api/flags/checkout', { project: 'default' })
+  const savedRule = async () => (await server.api('GET', '/api/flags'))[0].environments.production.rules[0]
+  await signIn(page)
+  await open(page, 'Flags')
+  await page.getByRole('button', { name: 'checkout No description' }).click()
+  await page.getByRole('button', { name: 'Add rule' }).click()
+  const card = page.locator('.rule-card')
+  await card.getByLabel('Value JSON').fill('"old"')
+  await card.getByRole('button', { name: 'Add variant' }).click()
+  await card.getByRole('button', { name: 'Add variant' }).click()
+  await card.getByLabel('Value JSON').last().fill('"new"')
+  await page.getByRole('button', { name: 'Save rules' }).click()
+  await expect(page.getByRole('status')).toContainText('rules saved')
+  expect(await savedRule()).toMatchObject({ value: null, variants: [{ value: 'old', weight: 500 }, { value: 'new', weight: 500 }] })
+
+  await card.getByRole('button', { name: 'Remove' }).last().click()
+  await card.getByRole('button', { name: 'Remove' }).last().click()
+  await expect(card.getByLabel('Value JSON')).toHaveValue('"old"')
+  await page.getByRole('button', { name: 'Save rules' }).click()
+  await expect.poll(async () => (await savedRule()).value).toBe('old')
+})

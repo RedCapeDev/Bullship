@@ -65,7 +65,7 @@ A toggle in the `production` environment asks for confirmation. When the environ
 
 The editors of rules and segments offer all [condition operators](../reference/evaluation.md#condition-operators). Version and regex operators take the value as plain text.
 
-In the rule editor, a new rule has the value `false`. When you add variants to it, set the rule value to `null`, or the save fails.
+In the rule editor, a new rule has the value `false`. The first variant takes over that value, and the rule has no value of its own while it has variants. When you remove the last variant, the rule takes the value of that variant. The weights must add up to 1000.
 
 ### Restore or copy a flag state
 
