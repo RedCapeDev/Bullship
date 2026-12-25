@@ -15,12 +15,13 @@ Run from the repository root.
 | Format Go | `gofmt -w <files>` |
 | UI types and unit tests | `(cd web && npm ci && npm run check && npm test)` |
 | UI build | `(cd web && npm run build)` |
+| UI tests in Chromium | `make ui-test` |
 | TypeScript SDK | `(cd sdk/js && npm ci && npm test && npm run build)` |
 | SDK contract, for each SDK you touch | `BULLSHIP_CONTRACT_SDKS=python go test -count=1 ./sdk/contract` |
 | Other SDKs | the `sdk-languages` job in `.github/workflows/ci.yml` |
 | Helm chart | `make chart` |
 
-Run the narrowest test while you work and the full set for the areas you touched before you finish. CI does not run `npm test` in `web/`, so run it yourself.
+Run the narrowest test while you work and the full set for the areas you touched before you finish.
 
 ## Rules that must not break
 

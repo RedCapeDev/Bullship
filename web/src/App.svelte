@@ -136,7 +136,7 @@
         <div class="mark"><img src="/bullship-mark.png" alt="" /></div>
         <div><b>Bullship</b><small>Flags &amp; deployment</small></div>
       </div>
-      <nav bind:this={nav}>
+      <nav aria-label="Main" bind:this={nav}>
         {#if ind}
           <span
             class="nav-ind"

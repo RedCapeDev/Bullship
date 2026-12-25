@@ -69,12 +69,11 @@
     if (!key) return (formError = 'Key is required')
     if (db.projects.some((p) => p.key === key)) return (formError = `"${key}" already exists`)
     saving = true
-    await run(
+    creating = !(await run(
       () => putProject({ key, name: key, description: form.description, visibility: form.visibility }),
       `Project ${key} created`,
-    )
+    ))
     saving = false
-    creating = false
   }
 
   function open(key: string) {

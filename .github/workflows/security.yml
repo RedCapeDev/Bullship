@@ -42,6 +42,9 @@ jobs:
       - name: npm audit (sdk/js)
         run: npm audit --audit-level=high
         working-directory: sdk/js
+      - name: npm audit (e2e)
+        run: npm audit --audit-level=high
+        working-directory: e2e
 
   # Secrets in the files, and unsafe settings in the Dockerfile and the chart.
   repository:
