@@ -67,7 +67,7 @@ export type Assignment = {
   principal_id: string
   role: string
 }
-export type User = { id: number; email: string; name: string; root_role: string; disabled: boolean }
+export type User = { id: number; email: string; name: string; root_role: string; disabled: boolean; created_at: string }
 export type ServiceAccount = { id: number; name: string; root_role: string; created_at: string }
 
 export type Graph = { nodes: GNode[]; edges: GEdge[] }
@@ -459,6 +459,13 @@ export const getAccess = (project: string) =>
 export const putAccess = (project: string, assignments: Assignment[]) =>
   call<Assignment[]>('PUT', `/api/projects/${encodeURIComponent(project)}/access`, assignments)
 export const listUsers = () => call<User[]>('GET', '/api/users')
+export const createUser = (b: { email: string; name: string; password: string; root_role: string }) =>
+  call<User>('POST', '/api/users', b)
+export const updateUser = (id: number, b: { name?: string; root_role?: string; password?: string; disabled?: boolean }) =>
+  call<User>('PUT', `/api/users/${id}`, b)
+export const deleteUser = async (id: number) => {
+  await call('DELETE', `/api/users/${id}`)
+}
 export const listServiceAccounts = () => call<ServiceAccount[]>('GET', '/api/service-accounts')
 export const createServiceAccount = (b: { name: string; root_role: string }) =>
   call<ServiceAccount>('POST', '/api/service-accounts', b)

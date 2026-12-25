@@ -50,7 +50,7 @@ test('a viewer opens every page and cannot change a flag', async ({ page, server
 
 const pages = [
   'Dashboard', 'Flags', 'Experiments', 'Segments', 'Playground', 'Projects', 'Environments', 'Change requests', 'Insights',
-  'Release templates', 'Pipelines', 'Runs', 'Releases', 'Audit', 'API keys', 'Service accounts', 'Roles & groups', 'Signals', 'Webhooks',
+  'Release templates', 'Pipelines', 'Runs', 'Releases', 'Audit', 'API keys', 'Users', 'Service accounts', 'Roles & groups', 'Signals', 'Webhooks',
 ]
 
 test('an admin opens every page', async ({ page }) => {
@@ -59,5 +59,74 @@ test('an admin opens every page', async ({ page }) => {
     await open(page, name)
     await expect(page.locator('[aria-busy="true"]')).toHaveCount(0)
     await expect(page.getByRole('alert').filter({ hasText: /\S/ })).toHaveCount(0)
+  }
+})
+
+test('an admin creates a user, changes the password and disables the account', async ({ page, server, browser }) => {
+  const user = { email: 'dev@example.com', password: 'first password' }
+  const status = async (password: string) => (await server.send('POST', '/api/auth/login', { email: user.email, password })).status
+  await signIn(page)
+  await open(page, 'Users')
+  await page.getByRole('button', { name: 'New user' }).click()
+  await page.getByLabel('Email').fill(user.email)
+  await page.getByLabel('Name').fill('Dev')
+  await page.getByLabel('Password').fill(user.password)
+  await page.getByRole('button', { name: 'Create', exact: true }).click()
+  await expect(row(page, user.email)).toContainText('viewer')
+  const other = await browser.newPage({ baseURL: server.url })
+  await signIn(other, user)
+
+  await page.getByRole('button', { name: `Manage ${user.email}` }).click()
+  await page.getByLabel('New password').fill('second password')
+  let release!: () => void
+  const pending = new Promise<void>((resolve) => { release = resolve })
+  await page.route('**/api/users/*', async (route) => {
+    await pending
+    await route.continue()
+  }, { times: 1 })
+  const saving = page.waitForRequest((req) => req.method() === 'PUT' && req.url().includes('/api/users/'))
+  await page.getByRole('button', { name: 'Change password' }).click()
+  await saving
+  try {
+    await expect(page.getByRole('button', { name: `Manage ${admin.email}` })).toBeDisabled()
+    await expect(page.getByLabel('New password')).toBeDisabled()
+  } finally {
+    release()
+  }
+  await expect(page.getByRole('status')).toContainText('Password of dev@example.com changed')
+  await other.reload()
+  await expect(other.getByRole('button', { name: 'Sign in' })).toBeVisible()
+  await other.close()
+  expect([await status(user.password), await status('second password')]).toEqual([401, 200])
+
+  await page.getByRole('button', { name: 'Disable user' }).click()
+  await expect(row(page, user.email)).toContainText('Disabled')
+  expect(await status('second password')).toBe(401)
+
+  await page.getByRole('button', { name: `Manage ${admin.email}` }).click()
+  await page.getByRole('button', { name: 'Disable user' }).click()
+  await expect(page.getByRole('alert').filter({ hasText: 'last enabled admin' })).toBeVisible()
+
+  await row(page, user.email).getByRole('button', { name: 'Delete' }).click()
+  await row(page, user.email).getByRole('button', { name: 'Delete' }).click()
+  await expect(row(page, user.email)).toHaveCount(0)
+})
+
+test('discarding a new user clears the password and restores the viewer role', async ({ page }) => {
+  await signIn(page)
+  await open(page, 'Users')
+  const add = page.getByRole('button', { name: 'New user' })
+  await add.click()
+  for (const dismiss of ['Cancel', 'New user']) {
+    await page.getByLabel('Email').fill('discard@example.com')
+    await page.getByLabel('Name', { exact: true }).fill('Discard')
+    await page.getByLabel('Password').fill('discarded password')
+    await page.getByLabel('Root role').selectOption('admin')
+    await page.getByRole('button', { name: dismiss, exact: true }).click()
+    await add.click()
+    await expect(page.getByLabel('Email')).toHaveValue('')
+    await expect(page.getByLabel('Name', { exact: true })).toHaveValue('')
+    await expect(page.getByLabel('Password')).toHaveValue('')
+    await expect(page.getByLabel('Root role')).toHaveValue('viewer')
   }
 })

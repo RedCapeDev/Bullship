@@ -21,6 +21,7 @@
   import Milestone from '@lucide/svelte/icons/milestone'
   import KeyRound from '@lucide/svelte/icons/key-round'
   import Bot from '@lucide/svelte/icons/bot'
+  import UserRound from '@lucide/svelte/icons/user-round'
   import UsersRound from '@lucide/svelte/icons/users-round'
   import LogOut from '@lucide/svelte/icons/log-out'
   import CircleCheck from '@lucide/svelte/icons/circle-check'
@@ -35,6 +36,7 @@
   import Projects from './pages/Projects.svelte'
   import ApiKeys from './pages/ApiKeys.svelte'
   import ServiceAccounts from './pages/ServiceAccounts.svelte'
+  import Users from './pages/Users.svelte'
   import Roles from './pages/Roles.svelte'
   import Login from './pages/Login.svelte'
   import Pipelines from './pages/Pipelines.svelte'
@@ -84,6 +86,7 @@
       title: 'Admin',
       items: [
         { id: 'apikeys', label: 'API keys', icon: KeyRound, count: () => db.keys.length },
+        { id: 'users', label: 'Users', icon: UserRound },
         { id: 'service-accounts', label: 'Service accounts', icon: Bot },
         { id: 'roles', label: 'Roles & groups', icon: UsersRound },
         { id: 'signals', label: 'Signals', icon: Webhook },
@@ -211,6 +214,8 @@
         {/await}
       {:else if ui.page === 'apikeys'}
         <ApiKeys />
+      {:else if ui.page === 'users'}
+        <Users />
       {:else if ui.page === 'service-accounts'}
         <ServiceAccounts />
       {:else if ui.page === 'roles'}
