@@ -4,7 +4,7 @@ description: How to require approval for flag changes, review and apply a change
 ---
 # Change requests
 
-A change request is a reviewed set of flag state changes for one project and one environment. When approval is required there, direct writes to flag states return 409 and changes go through a request.
+A change request is a reviewed set of flag state changes for one project and one environment. When approval is required there, direct writes to flag states return 409 and changes go through a request. Where no approval is required, a request can [schedule a change](#schedule-without-approval).
 
 ## Require approval in an environment
 
@@ -58,7 +58,7 @@ An edit of an `approved` request returns it to `in_review`. Every edit removes a
 | edit, submit | The author |
 | approve | A signed in user with `changerequest.approve`, who is not the author and has not approved this request |
 | reject | Principal with `changerequest.approve` |
-| cancel | The author, or a principal with `changerequest.approve` |
+| cancel | The author, or a principal with `changerequest.approve`. For a request that was [scheduled without approval](#schedule-without-approval) also a principal with `state.write` |
 | apply, schedule | Principal with `state.write` |
 
 API keys and service accounts cannot approve. A request created with a key or service account has `author_id` 0. Any key or service account with `state.write` there counts as its author. Any user with the permission can approve it, including a person who created it with a key.
@@ -81,13 +81,21 @@ The request stores the version of every flag state and a hash of every segment i
 
 | Situation at apply time | Result |
 |---|---|
-| A flag state version moved | State `conflict`, response 409 |
+| A flag state version moved, or a flag was deleted and created again | State `conflict`, response 409 |
 | A segment used by the changes changed | State `conflict`, response 409 |
 | A write is refused, for example a flag moved project or a running experiment locks the rules | State `failed`, response 409 |
 
 Approve and schedule also return 409 when a used segment changed after the request was written.
 
 A scheduled request applies at `scheduled_at` without further action. The outcome is in its `state` and `error` fields. A scheduled request cannot be edited. Cancel it and create a new one.
+
+### Schedule without approval
+
+In an environment that does not require approval, create the request with `scheduled_at`. It starts in the state `scheduled` and applies at that time. In the web UI, open a flag, change its state and choose "Schedule" beside "Save rules".
+
+- If a flag state or a segment in the request changes before the time, or a flag is deleted and created again, nothing applies and the request ends in `conflict`. A scheduled change therefore does not turn a flag on again that somebody turned off in the meantime.
+- If the environment requires approval by then, the request ends in `failed`.
+- If the server is down at that time, the request applies when the server starts.
 
 ## HTTP API
 
@@ -133,7 +141,8 @@ Returns 400 when `required_approvals` is missing or lower than 1.
 | `env` | string | Yes | | |
 | `title` | string | Yes | | Not blank |
 | `changes` | array | Yes | | 1 to 100, one per flag |
-| `state` | `draft` or `in_review` | No | `draft` | `in_review` skips the submit step |
+| `state` | `draft` or `in_review` | No | `draft` | `in_review` skips the submit step. Not allowed with `scheduled_at` |
+| `scheduled_at` | RFC 3339 time | Only without approval | | In the future. See [schedule without approval](#schedule-without-approval) |
 
 Each change:
 
@@ -144,7 +153,7 @@ Each change:
 | `payload` | [flag state](flags.md#replace-a-flag-state) | For `set_state` only | Replaces the whole state |
 | `expected_version` | integer | No | The version of the flag state that you read. The server returns 409 when the current version is another one |
 
-Returns 409 when the environment does not require approval for the project.
+Returns 409 when the environment does not require approval for the project and `scheduled_at` is missing. Returns 400 when it requires approval and `scheduled_at` is set: schedule such a request after the approval.
 
 ```sh
 curl -X POST "$BULLSHIP_URL/api/change-requests" \

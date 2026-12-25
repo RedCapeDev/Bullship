@@ -67,6 +67,8 @@ The page writes a flag state only when nobody changed it since you opened it. If
 
 In an environment with a [production mark](#environments), a toggle asks for confirmation and "Save rules" shows the differences first. When the environment requires approval, the Flags page offers to create a change request instead.
 
+"Schedule" applies the state in the editor later instead of now. See [schedule without approval](change-requests.md#schedule-without-approval).
+
 Before the Segments page saves changed conditions, it lists the flags and environments that use the segment and shows the differences. For a global segment the list leaves out flags of projects that you cannot see. The page does not overwrite a segment that someone changed or deleted since you opened it.
 
 The editors of rules and segments offer all [condition operators](../reference/evaluation.md#condition-operators). Version and regex operators take the value as plain text.

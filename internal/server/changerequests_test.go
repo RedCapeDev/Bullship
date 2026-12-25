@@ -488,6 +488,121 @@ func TestCRScheduleAndRun(t *testing.T) {
 	}
 }
 
+func scheduledBody(at time.Time) string {
+	return strings.TrimSuffix(crBody("f"), "}") + `,"scheduled_at":"` + at.UTC().Format(time.RFC3339Nano) + `"}`
+}
+
+func makeDue(t *testing.T, a *App) {
+	t.Helper()
+	_, err := a.db.Exec(`UPDATE jobs SET due_at=0 WHERE state='pending'`)
+	mustNil(t, err)
+	a.sched.Every("wake", time.Hour, func(context.Context) error { return nil })
+}
+
+func TestCRScheduleWithoutApproval(t *testing.T) {
+	live := store.State{Enabled: true, Default: json.RawMessage(`false`)}
+	for _, tt := range []struct {
+		name    string
+		before  func(*testing.T, *App, *httptest.Server)
+		state   string
+		enabled bool
+		errText string
+	}{
+		{"nothing changed", func(*testing.T, *App, *httptest.Server) {}, "applied", true, ""},
+		{"flag changed", func(t *testing.T, a *App, _ *httptest.Server) {
+			mustNil(t, a.store.PutState(bg, "production", "f", live))
+			mustNil(t, a.store.PutState(bg, "production", "f", store.State{}))
+		}, "conflict", false, "version moved"},
+		{"flag created again", func(t *testing.T, a *App, srv *httptest.Server) {
+			if code, body := do(t, srv, "DELETE", "/api/flags/f", ""); code != 200 {
+				t.Fatalf("delete: %d %s", code, body)
+			}
+			_, err := a.db.Exec(`UPDATE change_requests SET updated_at=?`, time.Now().Add(-time.Minute).UTC().Format(time.RFC3339Nano))
+			mustNil(t, err)
+			put(t, srv, "/api/flags/f", `{}`)
+		}, "conflict", false, "created again"},
+		{"segment changed", func(t *testing.T, _ *App, srv *httptest.Server) {
+			put(t, srv, "/api/segments/s", `{"project":"default","conditions":[{"attr":"plan","op":"eq","value":"free"}]}`)
+		}, "conflict", false, "segment changed"},
+		{"approval turned on", func(t *testing.T, _ *App, srv *httptest.Server) {
+			protect(t, srv, "default", "production", 1)
+		}, "failed", false, "requires 1 approvals"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			a, srv := newTestApp(t)
+			put(t, srv, "/api/flags/f", `{}`)
+			put(t, srv, "/api/segments/s", `{"project":"default","conditions":[{"attr":"plan","op":"eq","value":"pro"}]}`)
+			body := strings.Replace(scheduledBody(time.Now().Add(time.Hour)), `"default":true`, `"default":true,"rules":[{"segments":["s"],"value":true}]`, 1)
+			cr := createCR(t, srv, "", body)
+			if got := createGet(t, srv, cr.ID); cr.State != "scheduled" || got.State != "scheduled" || got.ScheduledAt == nil {
+				t.Fatalf("created %+v, stored %+v", cr, got)
+			}
+			if stateOf(t, a, "production", "f").Enabled {
+				t.Fatal("applied before the time")
+			}
+			tt.before(t, a, srv)
+			makeDue(t, a)
+			waitForCR(t, 5*time.Second, func() bool { return createGet(t, srv, cr.ID).State != "scheduled" })
+			got := createGet(t, srv, cr.ID)
+			if got.State != tt.state || !strings.Contains(got.Error, tt.errText) || stateOf(t, a, "production", "f").Enabled != tt.enabled {
+				t.Fatalf("request %+v, flag %+v", got, stateOf(t, a, "production", "f"))
+			}
+			events, err := a.store.Events(store.EventQuery{Type: "cr.scheduled"})
+			if err != nil || len(events) != 1 {
+				t.Fatalf("cr.scheduled events: %+v %v", events, err)
+			}
+		})
+	}
+}
+
+func TestCRScheduleWithoutApprovalRefusals(t *testing.T) {
+	a, srv := newTestApp(t)
+	put(t, srv, "/api/flags/f", `{}`)
+	future := time.Now().Add(time.Hour)
+	editor, _ := newUser(t, a, "editor-schedule@example.test", "editor")
+	other, _ := newUser(t, a, "other-schedule@example.test", "editor")
+	viewer, _ := newUser(t, a, "viewer-schedule@example.test", "viewer")
+	post := func(token, body string) int {
+		code, _ := doUser(t, srv, token, http.MethodPost, "/api/change-requests", body)
+		return code
+	}
+	if code := post(editor, scheduledBody(time.Now().Add(-time.Minute))); code != 400 {
+		t.Errorf("past time: %d, want 400", code)
+	}
+	if code := post(editor, strings.Replace(scheduledBody(future), `{"project"`, `{"state":"draft","project"`, 1)); code != 400 {
+		t.Errorf("with a state: %d, want 400", code)
+	}
+	if code := post(viewer, scheduledBody(future)); code != 403 {
+		t.Errorf("viewer: %d, want 403", code)
+	}
+	var left int
+	mustNil(t, a.db.QueryRow(`SELECT (SELECT count(*) FROM change_requests) + (SELECT count(*) FROM jobs WHERE kind='cr.apply')`).Scan(&left))
+	if left != 0 {
+		t.Errorf("%d rows left by refused requests", left)
+	}
+
+	cr := createCR(t, srv, editor, scheduledBody(future))
+	if code, _ := crAct(t, srv, viewer, cr.ID, "cancel", ""); code != 403 {
+		t.Errorf("viewer cancels: %d, want 403", code)
+	}
+	if code, body := crAct(t, srv, other, cr.ID, "cancel", ""); code != 200 {
+		t.Errorf("another editor cancels: %d %s", code, body)
+	}
+
+	protect(t, srv, "default", "production", 1)
+	if code := post(editor, scheduledBody(future)); code != 400 {
+		t.Errorf("protected environment: %d, want 400", code)
+	}
+	admin, _ := newUser(t, a, "admin-schedule@example.test", "admin")
+	reviewed := approved(t, srv, editor, admin, crBody("f"))
+	if code, body := crAct(t, srv, editor, reviewed.ID, "schedule", `{"scheduled_at":"`+future.UTC().Format(time.RFC3339)+`"}`); code != 200 {
+		t.Fatalf("schedule: %d %s", code, body)
+	}
+	if code, _ := crAct(t, srv, other, reviewed.ID, "cancel", ""); code != 403 {
+		t.Errorf("another editor cancels an approved request: %d, want 403", code)
+	}
+}
+
 func TestCRScheduledCancelCancelsJob(t *testing.T) {
 	a, srv := crSetup(t, 1)
 	alice, _ := newUser(t, a, "alice-cancel-scheduled@example.test", "editor")
@@ -848,9 +963,7 @@ func TestCRApplyRechecksRequiredApprovals(t *testing.T) {
 	if code, _ := crAct(t, srv, alice, cr.ID, "apply", ""); code != http.StatusConflict {
 		t.Fatalf("apply under a stricter policy: %d, want 409", code)
 	}
-	_, err := a.db.Exec(`UPDATE jobs SET due_at=0`)
-	mustNil(t, err)
-	a.sched.Every("wake", time.Hour, func(context.Context) error { return nil })
+	makeDue(t, a)
 	waitForCR(t, 5*time.Second, func() bool { return createGet(t, srv, scheduled.ID).State == "failed" })
 	if stateOf(t, a, "production", "f").Enabled {
 		t.Fatal("applied without enough approvals")

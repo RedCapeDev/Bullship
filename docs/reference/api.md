@@ -222,7 +222,7 @@ Every response except `/livez`, `/readyz` and the metrics listener has these hea
 | `PUT /api/change-requests/{id}` | The author | [Change requests](../guides/change-requests.md) |
 | `POST /api/change-requests/{id}/{action}` | Depends on the action | [Change requests](../guides/change-requests.md) |
 
-The actions are `submit` (author), `approve` (a user with `changerequest.approve` who is not the author), `reject` (`changerequest.approve`), `cancel` (author or `changerequest.approve`), `apply` and `schedule` (`state.write`).
+The actions are `submit` (author), `approve` (a user with `changerequest.approve` who is not the author), `reject` (`changerequest.approve`), `cancel` (author or `changerequest.approve`, see [who can do what](../guides/change-requests.md#who-can-do-what)), `apply` and `schedule` (`state.write`).
 
 ### Release templates and release plans
 

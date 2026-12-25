@@ -150,6 +150,41 @@ test('a change request shows what it clears and warns when the flag moved on', a
   await expect(change.getByRole('alert')).toHaveCount(0)
 })
 
+test('a change is scheduled without approval and applies at its time', async ({ page, server }) => {
+  const key = await serverKey(server)
+  await server.api('PUT', '/api/flags/checkout', { project: 'default' })
+  await signIn(page)
+  await open(page, 'Flags')
+  await page.getByRole('button', { name: 'checkout No description' }).click()
+  await page.getByLabel('Enabled').check()
+  await page.getByLabel('Default JSON').fill('true')
+  await page.getByRole('button', { name: 'Schedule' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Schedule checkout in production' })
+  await expect(dialog.locator('tbody tr')).toHaveCount(2)
+  await dialog.getByLabel('Apply at').fill('2020-01-01T10:00')
+  await dialog.getByRole('button', { name: 'Schedule' }).click()
+  await expect(dialog.getByRole('alert')).toContainText('must be in the future')
+  await dialog.getByLabel('Apply at').fill('2099-01-01T10:00')
+  await dialog.getByRole('button', { name: 'Schedule' }).click()
+  await page.getByRole('button', { name: 'View request' }).click()
+  await expect(page.locator('.detail .state-badge')).toHaveText('scheduled')
+  await expect(page.getByRole('cell', { name: 'Not required' })).toBeVisible()
+  expect(await evaluate(server, key, 'checkout')).toBe(false)
+  await page.getByRole('button', { name: 'Cancel request' }).click()
+  await expect(page.locator('.detail .state-badge')).toHaveText('cancelled')
+
+  const change = { op: 'set_state', flag: 'checkout', payload: { enabled: true, default: true, rules: [] } }
+  const scheduled_at = new Date(Date.now() + 1500).toISOString()
+  await server.api('POST', '/api/change-requests', { project: 'default', env: 'production', title: 'Launch', changes: [change], scheduled_at })
+  await expect.poll(() => evaluate(server, key, 'checkout'), { timeout: 20_000 }).toBe(true)
+
+  await server.api('PUT', '/api/projects/default/environments/production/change-requests', { project: 'default', env: 'production', enabled: true, required_approvals: 1 })
+  await open(page, 'Flags')
+  await page.getByRole('button', { name: 'checkout No description' }).click()
+  await page.getByRole('button', { name: 'Schedule' }).click()
+  await expect(page.getByRole('alert').filter({ hasText: 'requires approval' })).toBeVisible()
+})
+
 test('values that are not JSON are refused and keep the text', async ({ page, server }) => {
   await server.api('PUT', '/api/flags/checkout', { project: 'default' })
   const production = async () => (await server.api('GET', '/api/flags'))[0].environments.production

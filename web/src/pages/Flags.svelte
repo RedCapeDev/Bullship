@@ -57,7 +57,7 @@
   let checking = $state(false)
   let review = $state<{ flag: FlagView; env: string; draft: State } | null>(null)
   let reviewDialog: HTMLDialogElement | undefined = $state()
-  let crIntent: { project: string; env: string; flag: string; payload: State } | null = $state(null)
+  let crIntent: { project: string; env: string; flag: string; payload: State; scheduleFrom?: State } | null = $state(null)
 
   const visible = $derived(
     db.flags.filter(
@@ -201,6 +201,25 @@
     const draft = $state.snapshot(detailState)
     if (needsReview) review = { flag, env, draft }
     else await writeState(flag, env, draft)
+  }
+
+  async function scheduleDetail() {
+    if (!detail || !detailState || checking || !rulesForm?.reportValidity()) return
+    detailError = ''
+    detailStale = false
+    const flag = detail
+    const env = detailEnv
+    checking = true
+    try {
+      const { enabled } = await getCRSettings(flag.project, env)
+      if (detail !== flag || detailEnv !== env || !rulesForm?.reportValidity()) return
+      if (enabled) detailError = `${env} requires approval. Save the rules to create a change request, and schedule it on the Change requests page after the approval.`
+      else crIntent = { project: flag.project, env, flag: flag.key, payload: $state.snapshot(detailState), scheduleFrom: flag.environments[env] }
+    } catch (e) {
+      if (detail === flag && detailEnv === env) detailError = errMsg(e)
+    } finally {
+      checking = false
+    }
   }
 
   async function writeState(flag: FlagView, env: string, draft: State) {
@@ -435,7 +454,10 @@
             </select>
           {/if}
         </div>
-        <button class="primary" type="button" disabled={checking} aria-busy={checking} onclick={saveDetail}>{#if checking}<Spinner />{/if}Save rules</button>
+        <div class="tools">
+          <button class="secondary" type="button" disabled={checking} onclick={scheduleDetail}>Schedule</button>
+          <button class="primary" type="button" disabled={checking} aria-busy={checking} onclick={saveDetail}>{#if checking}<Spinner />{/if}Save rules</button>
+        </div>
       </div>
       {#if showVersions}
         <StateHistory env={detailEnv} flag={detail.key} current={detail.environments[detailEnv]?.version ?? 0} onload={loadDraft} />
@@ -482,6 +504,7 @@
     env={crIntent.env}
     flag={crIntent.flag}
     payload={crIntent.payload}
+    scheduleFrom={crIntent.scheduleFrom}
     onclose={() => (crIntent = null)}
   />
 {/if}

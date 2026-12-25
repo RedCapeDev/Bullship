@@ -34,8 +34,15 @@ func (a *App) OnChangeRequest(fn func(ctx context.Context, tx *sql.Tx, cr Change
 }
 
 func (a *App) CreateChangeRequest(ctx context.Context, tx *sql.Tx, cr ChangeRequest) (ChangeRequest, error) {
-	if !a.store.CRRequired(cr.Project, cr.Env) {
+	required := a.store.CRRequired(cr.Project, cr.Env)
+	if !required && cr.ScheduledAt == nil {
 		return ChangeRequest{}, fmt.Errorf("%w: environment does not require change requests", store.ErrConflict)
+	}
+	if required && cr.ScheduledAt != nil {
+		return ChangeRequest{}, fmt.Errorf("%w: this environment requires approval; schedule the request after it is approved", store.ErrInvalid)
+	}
+	if cr.ScheduledAt != nil && cr.State != "" {
+		return ChangeRequest{}, fmt.Errorf("%w: a request with scheduled_at has no initial state", store.ErrInvalid)
 	}
 	if cr.State != "" && cr.State != "draft" && cr.State != "in_review" {
 		return ChangeRequest{}, fmt.Errorf("%w: invalid initial change request state", store.ErrInvalid)
@@ -319,6 +326,9 @@ func (a *App) authorizeCRAction(r *http.Request, cr store.ChangeRequest, action 
 		return a.authorize(r, auth.PermChangeRequestApprove, cr.Project, cr.Env)
 	case "cancel":
 		if a.isCRAuthor(r, cr) {
+			return nil
+		}
+		if cr.State == "scheduled" && len(cr.Approvals) == 0 && a.authorize(r, auth.PermStateWrite, cr.Project, cr.Env) == nil {
 			return nil
 		}
 		return a.authorize(r, auth.PermChangeRequestApprove, cr.Project, cr.Env)

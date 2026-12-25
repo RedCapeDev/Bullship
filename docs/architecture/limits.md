@@ -46,6 +46,7 @@ Each row is a limit that the code has on purpose or for now. Add a row in the sa
 |---|---|---|
 | `audit.read` is global | Its holder sees events of private projects | Grant it only to people who may see everything |
 | A caller with `user.manage` can create a second account with their own rights | With `state.write` and `changerequest.approve` they can approve their own change request from it | Do not put these three permissions together. The [audit log](../guides/audit.md) shows new users |
+| A scheduled change request does not check its author again | It applies also when the author lost `state.write` or was deleted before the time | Cancel open scheduled requests on the Change requests page |
 
 ## Insights
 

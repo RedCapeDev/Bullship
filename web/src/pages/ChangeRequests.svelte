@@ -21,6 +21,7 @@
   import Spinner from '../Spinner.svelte'
   import JsonDiff from '../components/JsonDiff.svelte'
   import { stateContent } from '../lib/diff'
+  import { localInput } from '../lib/time'
 
   type SettingRow = CRSettings & { error: string; saving: boolean; loaded: boolean }
 
@@ -50,9 +51,7 @@
     typeof e === 'object' && e !== null && 'status' in e && e.status === 403
 
   onMount(() => {
-    const now = new Date(Date.now() + 60_000)
-    now.setMinutes(now.getMinutes() - now.getTimezoneOffset())
-    scheduleAt = now.toISOString().slice(0, 16)
+    scheduleAt = localInput(new Date(Date.now() + 60_000))
     void load()
   })
 
@@ -175,7 +174,7 @@
   <header class="head">
     <div>
       <h1>Change requests</h1>
-      <p>Review and apply changes to protected environments</p>
+      <p>Review, apply and schedule flag changes</p>
     </div>
     <button class="secondary" type="button" onclick={() => load()} disabled={loading} aria-busy={loading}>
       {#if loading}<Spinner />{/if}Refresh
@@ -266,7 +265,7 @@
                   <td>{cr.project} / {cr.env}</td>
                   <td><span class="state-badge {cr.state}">{cr.state.replace('_', ' ')}</span></td>
                   <td>{authorName(cr.author_id)}</td>
-                  <td>{cr.approvals.length} / {policy?.required_approvals ?? 1}</td>
+                  <td>{cr.scheduled_at && !cr.approvals.length && !policy?.enabled ? 'Not required' : `${cr.approvals.length} / ${policy?.required_approvals ?? 1}`}</td>
                 </tr>
               {:else}
                 <tr><td class="empty-cell" colspan="5">No change requests match this filter.</td></tr>
@@ -283,6 +282,9 @@
             </div>
             <p class="dim">Created by {authorName(selected.author_id)} · {new Date(selected.created_at).toLocaleString()}</p>
             {#if selected.scheduled_at}<p class="dim">Scheduled for {new Date(selected.scheduled_at).toLocaleString()}</p>{/if}
+            {#if selected.state === 'scheduled' && !selected.approvals.length && settings[settingKey(selected.project, selected.env)]?.enabled}
+              <p class="error" role="alert">{selected.env} requires approval now, so this request will fail at its time. Cancel it and create a request that can be approved.</p>
+            {/if}
             <h3>{terminal(selected.state) ? 'Requested state' : 'Changes to the live state'}</h3>
             {#each selected.changes as change (change.flag)}
               {@const live = liveState(selected, change)}
