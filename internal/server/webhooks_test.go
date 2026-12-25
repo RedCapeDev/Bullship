@@ -290,6 +290,9 @@ func TestWebhookRetryUsesBackoffAndRetryAfter(t *testing.T) {
 		return hookOf(t, srv, "h")
 	}
 	h := wait(1)
+	if failed := workRuns(t, a, "webhook", "failed"); failed != "1" {
+		t.Errorf("failed deliveries in the metrics: %s", failed)
+	}
 	first := h.NextAttemptAt.Sub(clock.now())
 	if first < 5*time.Second || first > 7*time.Second || h.LastError != "the receiver answered 500" || h.FailingSince == nil {
 		t.Fatalf("first wait %v %+v", first, h)
@@ -325,6 +328,21 @@ func TestWebhookRetryUsesBackoffAndRetryAfter(t *testing.T) {
 	events := rec.events(t)
 	if len(events) != 5 || events[0].ID != events[4].ID {
 		t.Fatalf("redelivery %+v", events)
+	}
+}
+
+func TestWebhookAttemptIsCountedOnce(t *testing.T) {
+	a, srv := newTestApp(t)
+	rec := newReceiver(t)
+	createHook(t, srv, "h", `{"url":"`+rec.URL+`","events":["flag.created"]}`)
+	mkFlags(t, srv, "one")
+	waitFor(t, "a delivery", func() bool { return workRuns(t, a, "webhook", "ok") == "1" })
+	_, err := a.db.Exec(`CREATE TRIGGER full BEFORE UPDATE ON webhooks BEGIN SELECT RAISE(ABORT,'disk full'); END`)
+	mustNil(t, err)
+	mkFlags(t, srv, "two")
+	waitFor(t, "a failed store", func() bool { return workRuns(t, a, "webhook", "failed") == "1" })
+	if ok := workRuns(t, a, "webhook", "ok"); ok != "1" {
+		t.Fatalf("the attempt that was not stored counts as ok: %s", ok)
 	}
 }
 

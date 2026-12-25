@@ -125,6 +125,8 @@ func New(cfg config.Config) (*App, error) {
 	a.OnChangeRequest(a.releaseCRDone)
 	a.OnChangeRequest(a.shipRequestDone)
 	a.sched.Every("experiments.purge", experimentPurgeEvery, a.store.PurgeExperiments)
+	a.ops.trackWork(append(a.sched.Names(), workActionSet, workWebhook)...)
+	a.sched.OnRun(func(name string, err error) { a.ops.countWork(name, err == nil) })
 	a.sched.Start(context.Background())
 	a.startMetricChecks()
 	a.hooks = a.startWebhooks()

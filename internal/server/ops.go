@@ -1,10 +1,15 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"fmt"
+	"io"
 	"log/slog"
+	"maps"
 	"net/http"
+	"slices"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -16,6 +21,49 @@ import (
 type ops struct {
 	started  time.Time
 	requests [600]atomic.Int64 // finished requests by status code
+
+	workMu sync.Mutex
+	work   map[string]*workCount
+}
+
+type workCount struct{ ok, failed int64 }
+
+const (
+	workActionSet = "action_set"
+	workWebhook   = "webhook"
+)
+
+func (o *ops) trackWork(names ...string) {
+	o.workMu.Lock()
+	defer o.workMu.Unlock()
+	o.work = make(map[string]*workCount, len(names))
+	for _, name := range names {
+		o.work[name] = &workCount{}
+	}
+}
+
+func (o *ops) countWork(name string, ok bool) {
+	o.workMu.Lock()
+	defer o.workMu.Unlock()
+	if o.work[name] == nil {
+		o.work[name] = &workCount{}
+	}
+	if ok {
+		o.work[name].ok++
+	} else {
+		o.work[name].failed++
+	}
+}
+
+func (o *ops) writeWork(w io.Writer) {
+	o.workMu.Lock()
+	defer o.workMu.Unlock()
+	fmt.Fprint(w, "# TYPE bullship_background_runs_total counter\n")
+	for _, name := range slices.Sorted(maps.Keys(o.work)) {
+		n := o.work[name]
+		fmt.Fprintf(w, "bullship_background_runs_total{work=%q,result=\"ok\"} %d\n", name, n.ok)
+		fmt.Fprintf(w, "bullship_background_runs_total{work=%q,result=\"failed\"} %d\n", name, n.failed)
+	}
 }
 
 // probeRoutes adds /livez (the process serves HTTP) and /readyz (send it traffic).
@@ -46,6 +94,9 @@ func (a *App) metricsHandler() http.Handler {
 				fmt.Fprintf(w, "bullship_http_requests_total{code=\"%d\"} %d\n", code, n)
 			}
 		}
+		var work bytes.Buffer
+		a.ops.writeWork(&work)
+		work.WriteTo(w)
 	})
 }
 
