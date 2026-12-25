@@ -56,7 +56,7 @@ Keys of flags, environments, projects, segments, roles, groups, signal endpoints
 | 404 | Unknown object or route, a method that the path does not have, or a private project that the caller cannot see |
 | 405 | A method other than `POST` on `/mcp` |
 | 409 | Conflicts with the current state |
-| 412 | The `If-Match` version of a [flag state write](../guides/flags.md#replace-a-flag-state) is not the current one |
+| 412 | The `If-Match` version of a [flag state write](../guides/flags.md#replace-a-flag-state) or the revision of a [segment write](../guides/flags.md#manage-segments) is not the current one |
 | 413 | A body over 1 MiB on `/mcp` |
 | 429 | Too many [password sign-in attempts](../guides/access-control.md#password-sign-in-and-sessions). The response has `Retry-After` |
 | 500 | Internal error. The details are in the server log |
@@ -267,6 +267,7 @@ The actions are `advance`, `pause`, `resume` and `rollback`.
 | `POST /api/signals/{endpoint}` | Signal endpoint token | [Signals](../guides/signals.md) |
 | `GET /api/signal-endpoints` | Admin | [Signals](../guides/signals.md) |
 | `PUT /api/signal-endpoints/{key}` | Admin | [Signals](../guides/signals.md) |
+| `POST /api/signal-endpoints/{key}/rotate` | Admin | [Signals](../guides/signals.md#rotate-the-token) |
 | `DELETE /api/signal-endpoints/{key}` | Admin | [Signals](../guides/signals.md) |
 | `GET /api/signal-endpoints/{key}/signals` | Admin | [Signals](../guides/signals.md) |
 | `GET /api/action-sets` | Admin | [Signals](../guides/signals.md) |
@@ -288,6 +289,7 @@ The actions are `advance`, `pause`, `resume` and `rollback`.
 | `GET /api/webhooks` | Admin | [Webhooks](../guides/webhooks.md) |
 | `GET /api/webhook-events` | Admin | [Webhooks](../guides/webhooks.md) |
 | `PUT /api/webhooks/{key}` | Admin | [Webhooks](../guides/webhooks.md) |
+| `POST /api/webhooks/{key}/rotate` | Admin | [Webhooks](../guides/webhooks.md) |
 | `DELETE /api/webhooks/{key}` | Admin | [Webhooks](../guides/webhooks.md) |
 | `POST /api/webhooks/{key}/test` | Admin | [Webhooks](../guides/webhooks.md) |
 

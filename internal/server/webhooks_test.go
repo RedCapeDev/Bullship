@@ -488,6 +488,9 @@ func TestWebhookSecretsNeverLeave(t *testing.T) {
 	call("POST", "/api/webhooks/refused/test", "")
 	call("PUT", "/api/webhooks/h", `{"format":"slack"}`)
 	call("POST", "/api/webhooks/h/test", "")
+	if code, _ := do(t, srv, "POST", "/api/webhooks/h/rotate", ""); code != 200 {
+		t.Fatalf("rotate: %d", code)
+	}
 	call("PUT", "/api/webhooks/h", `{"url":"ftp://x/`+hidden+`"}`)
 	call("PUT", "/api/webhooks/h", `{"url":"http://user:`+hidden+`@example.com/"}`)
 	call("PUT", "/api/webhooks/h", `{"url":"http://exa mple.com/`+hidden+`"}`)
@@ -539,6 +542,7 @@ func TestWebhookSecurityPermissions(t *testing.T) {
 		{"GET", "/api/webhooks", ""}, {"GET", "/api/webhook-events", ""},
 		{"PUT", "/api/webhooks/h", `{"enabled":false}`}, {"PUT", "/api/webhooks/new", `{"url":"` + rec.URL + `"}`},
 		{"POST", "/api/webhooks/h/test", ""}, {"DELETE", "/api/webhooks/h", ""},
+		{"POST", "/api/webhooks/h/rotate", ""},
 	}
 	for name, token := range denied {
 		for _, r := range routes {
@@ -714,5 +718,87 @@ func TestWebhookStaysEnabledAfterFewFailures(t *testing.T) {
 	}
 	if !hookOf(t, srv, "h").Enabled {
 		t.Fatal("disabled after two failures")
+	}
+}
+
+func TestWebhookSecretRotation(t *testing.T) {
+	_, srv := newTestApp(t)
+	rec := newReceiver(t)
+	first := createHook(t, srv, "h", `{"url":"`+rec.URL+`","events":["flag.created"]}`)
+	mkFlags(t, srv, "one")
+	waitFor(t, "the first event", func() bool { return len(rec.requests()) == 1 })
+
+	rec.answer(500, "")
+	mkFlags(t, srv, "two")
+	waitFor(t, "a failure", func() bool { return hookOf(t, srv, "h").FailingSince != nil })
+	failed := len(rec.requests())
+	rec.answer(200, "")
+	code, body := do(t, srv, "POST", "/api/webhooks/h/rotate", "")
+	var rotated struct {
+		Webhook
+		Secret string
+	}
+	mustNil(t, json.Unmarshal([]byte(body), &rotated))
+	if code != 200 || rotated.Secret == first || !strings.HasPrefix(rotated.Secret, webhookSecretPrefix) ||
+		!slices.Equal(rotated.Events, []string{"flag.created"}) || rotated.FailingSince != nil {
+		t.Fatalf("%d %s", code, body)
+	}
+	waitFor(t, "the second event", func() bool { return hookOf(t, srv, "h").FailingSince == nil && len(rec.requests()) > failed })
+	last := rec.requests()[failed]
+	if last.header.Get("X-Bullship-Signature") != signWebhook(rotated.Secret, last.header.Get("X-Bullship-Timestamp"), last.body) {
+		t.Fatal("the delivery is not signed with the new secret")
+	}
+	if got := targets(rec.events(t), "flag.created"); got[0] != "one" || slices.Contains(got[1:], "one") || got[len(got)-1] != "two" {
+		t.Fatalf("targets %v", got)
+	}
+
+	put(t, srv, "/api/webhooks/h", `{"enabled":false}`)
+	put(t, srv, "/api/flags/three", `{}`)
+	if code, body := do(t, srv, "POST", "/api/webhooks/h/rotate", ""); code != 200 || !strings.Contains(body, `"enabled":false`) {
+		t.Fatalf("disabled: %d %s", code, body)
+	}
+	if code, _ := do(t, srv, "POST", "/api/webhooks/ghost/rotate", ""); code != 404 {
+		t.Fatalf("unknown webhook: %d", code)
+	}
+	if _, events := do(t, srv, "GET", "/api/events?type=webhook.rotated", ""); !strings.Contains(events, "webhook.rotated") || strings.Contains(events, webhookSecretPrefix) {
+		t.Fatalf("events: %s", events)
+	}
+}
+
+func TestWebhookSecretRotationDuringDelivery(t *testing.T) {
+	_, srv := newTestApp(t)
+	started, release := make(chan struct{}), make(chan struct{})
+	var mu sync.Mutex
+	var got []hookRequest
+	rec := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		mu.Lock()
+		got = append(got, hookRequest{r.Header.Clone(), body})
+		first := len(got) == 1
+		mu.Unlock()
+		if first {
+			close(started)
+			<-release
+		}
+	}))
+	t.Cleanup(rec.Close)
+	createHook(t, srv, "h", `{"url":"`+rec.URL+`","events":["flag.created"]}`)
+	mkFlags(t, srv, "one")
+	<-started
+	code, body := do(t, srv, "POST", "/api/webhooks/h/rotate", "")
+	close(release)
+	var rotated struct{ Secret string }
+	if err := json.Unmarshal([]byte(body), &rotated); code != 200 || err != nil {
+		t.Fatalf("%d %s", code, body)
+	}
+	waitFor(t, "a second delivery", func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return len(got) == 2
+	})
+	mu.Lock()
+	defer mu.Unlock()
+	if got[1].header.Get("X-Bullship-Signature") != signWebhook(rotated.Secret, got[1].header.Get("X-Bullship-Timestamp"), got[1].body) || !bytes.Contains(got[1].body, []byte(`"one"`)) {
+		t.Fatalf("the event was not sent again with the new secret: %s", got[1].body)
 	}
 }

@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/redcapedev/bullship/internal/config"
+	"github.com/redcapedev/bullship/internal/database"
 	"github.com/redcapedev/bullship/internal/server"
 )
 
@@ -91,6 +92,31 @@ func TestExportDiffApply(t *testing.T) {
 	}
 	if flags := refsCall(t, to, "GET", "/api/flags", ""); !strings.Contains(flags, "by-hand") || !strings.Contains(flags, "12345678901234567890") {
 		t.Fatalf("flags %s", flags)
+	}
+}
+
+func TestApplyFlagDetails(t *testing.T) {
+	srv := newFlagServer(t, nil)
+	refsCall(t, srv, "PUT", "/api/flags/f", `{"description":"d","owner":"Ops","purpose":"release","remove_by":"2030-01-31"}`)
+	apply := func(flag string) (int, string, string) {
+		return flagCommand(t, srv, refsToken, flagDocument(`{"f":`+flag+`}`), "apply", "--file", "-")
+	}
+	if code, stdout, stderr := apply(`{"description":"d"}`); code != 0 || stdout != "no differences\n" {
+		t.Fatalf("details that the file leaves out: %d %s %s", code, stdout, stderr)
+	}
+	if code, stdout, stderr := apply(`{"description":"d","owner":"Web","remove_by":""}`); code != 0 ||
+		!strings.Contains(stdout, "  - \"d\", owner \"Ops\", remove_by \"2030-01-31\"\n  + \"d\", owner \"Web\", remove_by \"\"\n") {
+		t.Fatalf("changed details: %d %s %s", code, stdout, stderr)
+	}
+	if flags := refsCall(t, srv, "GET", "/api/flags", ""); !strings.Contains(flags, `"owner":"Web","purpose":"release","remove_by":""`) {
+		t.Fatalf("flags %s", flags)
+	}
+	_, exported, _ := flagCommand(t, srv, refsToken, "", "export", "--project", "default")
+	if code, stdout, _ := flagCommand(t, srv, refsToken, exported, "diff", "--file", "-"); code != 0 || !strings.Contains(exported, `"owner": "Web"`) {
+		t.Fatalf("diff after export: %d %s %s", code, stdout, exported)
+	}
+	if code, _, stderr := apply(`{"purpose":"temporary"}`); code != 1 || !strings.Contains(stderr, "flag f: ") {
+		t.Fatalf("unknown purpose: %d %s", code, stderr)
 	}
 }
 
@@ -294,6 +320,7 @@ func TestFlagFileArguments(t *testing.T) {
 		"no enabled":       {state(`{"default":1}`), nil, 1, "enabled is missing"},
 		"no default":       {state(`{"enabled":true}`), nil, 1, "default is missing"},
 		"unknown operator": {state(`{"enabled":true,"default":1,"rules":[{"conditions":[{"attr":"a","op":"like","value":"x"}],"value":2}]}`), nil, 1, `rule 1: operator "like" is not supported`},
+		"operand type":     {state(`{"enabled":true,"default":1,"rules":[{"conditions":[{"attr":"a","op":"in","value":"x"}],"value":2}]}`), nil, 1, `rule 1: operator "in" needs a list`},
 		"unknown env":      {flagDocument(`{"f":{"environments":{"moon":{"enabled":true,"default":1}}}}`), nil, 1, "no environment moon"},
 	} {
 		if c.args == nil && c.file != "" {
@@ -305,5 +332,48 @@ func TestFlagFileArguments(t *testing.T) {
 	}
 	if code := runFlagFile(context.Background(), "diff", []string{"--url", srv.URL, "--file", "-"}, "", strings.NewReader(""), io.Discard, io.Discard); code != 2 {
 		t.Errorf("no key: %d", code)
+	}
+}
+
+func TestApplyKeepsStoredConditionThatNeverMatches(t *testing.T) {
+	cfg := config.Config{DBPath: filepath.Join(t.TempDir(), "t.db"), AdminToken: refsToken}
+	app, err := server.New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(app.Handler())
+	refsCall(t, srv, "PUT", "/api/environments/production", `{"name":"Production"}`)
+	refsCall(t, srv, "PUT", "/api/segments/beta", `{"project":"default","conditions":[{"attr":"plan","op":"eq","value":"pro"}]}`)
+	refsCall(t, srv, "PUT", "/api/flags/f", `{}`)
+	refsCall(t, srv, "PUT", "/api/environments/production/flags/f", `{"enabled":true,"default":1,"rules":[{"conditions":[{"attr":"plan","op":"eq","value":"pro"}],"value":2}]}`)
+	srv.Close()
+	app.Close()
+
+	db, err := database.Open(cfg.DBPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, query := range []string{
+		`UPDATE segments SET conditions=replace(conditions,'"eq"','"equals"')`,
+		`UPDATE flag_env SET rules=replace(rules,'"eq"','"equals"')`,
+	} {
+		if _, err := db.Exec(query); err != nil {
+			t.Fatal(err)
+		}
+	}
+	db.Close()
+
+	if app, err = server.New(cfg); err != nil {
+		t.Fatal(err)
+	}
+	srv = httptest.NewServer(app.Handler())
+	t.Cleanup(func() {
+		srv.Close()
+		app.Close()
+	})
+	file := `{"format":1,"project":"default","segments":{"beta":{"name":"Beta","conditions":[{"attr":"plan","op":"equals","value":"pro"}]}},
+		"flags":{"f":{"environments":{"production":{"enabled":false,"default":1,"rules":[{"conditions":[{"attr":"plan","op":"equals","value":"pro"}],"value":2}]}}}}}`
+	if code, stdout, stderr := flagCommand(t, srv, refsToken, file, "apply", "--file", "-"); code != 0 {
+		t.Fatalf("%d %s %s", code, stdout, stderr)
 	}
 }

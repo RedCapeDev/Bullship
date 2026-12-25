@@ -280,6 +280,7 @@ func TestSignalManagementIsAdminOnly(t *testing.T) {
 	for _, c := range []struct{ method, path string }{
 		{"GET", "/api/signal-endpoints"},
 		{"PUT", "/api/signal-endpoints/x"},
+		{"POST", "/api/signal-endpoints/x/rotate"},
 		{"DELETE", "/api/signal-endpoints/x"},
 		{"GET", "/api/signal-endpoints/x/signals"},
 		{"GET", "/api/action-sets"},
@@ -521,5 +522,68 @@ func TestDeleteEndpointWithActionSetsConflicts(t *testing.T) {
 	}
 	if code, _ := do(t, srv, "DELETE", "/api/signal-endpoints/alertmanager", ""); code != 200 {
 		t.Fatalf("after set delete: %d", code)
+	}
+}
+
+func TestSignalTokenRotation(t *testing.T) {
+	a, srv := newTestApp(t)
+	first := mkEndpoint(t, srv, "alertmanager")
+	const path = "/api/signal-endpoints/alertmanager"
+	rotate := func(body string) string {
+		t.Helper()
+		code, out := do(t, srv, "POST", path+"/rotate", body)
+		var got struct{ Token string }
+		if err := json.Unmarshal([]byte(out), &got); code != 200 || err != nil || !strings.HasPrefix(got.Token, signalTokenPrefix) {
+			t.Fatalf("rotate: %d %s", code, out)
+		}
+		return got.Token
+	}
+	send := func(token string, want int) {
+		t.Helper()
+		if code, body := doAs(t, srv, token, "POST", "/api/signals/alertmanager", `{}`); code != want {
+			t.Fatalf("signal: %d %s, want %d", code, body, want)
+		}
+	}
+	second := rotate("")
+	send(first, 401)
+	send(second, 202)
+
+	third := rotate(`{"keep_old_seconds":60}`)
+	send(second, 202)
+	send(third, 202)
+	put(t, srv, path, `{"name":"Renamed"}`)
+	send(second, 202)
+	send(first, 401)
+	if _, list := do(t, srv, "GET", "/api/signal-endpoints", ""); !strings.Contains(list, "old_token_until") || strings.Contains(list, "hash") {
+		t.Fatalf("list during the overlap: %s", list)
+	}
+
+	_, err := a.db.Exec(`UPDATE signal_endpoints SET old_token_until=old_token_until-61000`)
+	mustNil(t, err)
+	send(second, 401)
+	send(third, 202)
+	if _, list := do(t, srv, "GET", "/api/signal-endpoints", ""); strings.Contains(list, "old_token_until") {
+		t.Fatalf("list after the overlap: %s", list)
+	}
+
+	fourth := rotate(`{"keep_old_seconds":60}`)
+	fifth := rotate("")
+	for _, token := range []string{second, third, fourth} {
+		send(token, 401)
+	}
+	send(fifth, 202)
+
+	for _, body := range []string{`{"keep_old_seconds":-1}`, `{"keep_old_seconds":604801}`, `{"keep_old_seconds":9223372036854775807}`} {
+		if code, out := do(t, srv, "POST", path+"/rotate", body); code != 400 {
+			t.Errorf("%s: %d %s", body, code, out)
+		}
+	}
+	send(fifth, 202)
+	if code, _ := do(t, srv, "POST", "/api/signal-endpoints/ghost/rotate", ""); code != 404 {
+		t.Fatalf("unknown endpoint: %d", code)
+	}
+	_, events := do(t, srv, "GET", "/api/events", "")
+	if !strings.Contains(events, "signal_endpoint.rotated") || strings.Contains(events, signalTokenPrefix) || strings.Contains(events, hashToken(fifth)) {
+		t.Fatalf("events: %s", events)
 	}
 }

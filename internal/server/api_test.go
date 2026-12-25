@@ -1,6 +1,7 @@
 package server
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -12,12 +13,12 @@ func TestFlagAndEnvCRUD(t *testing.T) {
 	put(t, srv, "/api/environments/staging", `{"name":"Staging"}`)
 	put(t, srv, "/api/flags/new-checkout", `{"description":"New checkout flow"}`)
 	code, body := do(t, srv, "GET", "/api/flags", "")
-	want := `[{"key":"new-checkout","description":"New checkout flow","project":"default","environments":{"production":{"enabled":false,"default":false,"rules":[],"version":0},"staging":{"enabled":false,"default":false,"rules":[],"version":0}}}]`
+	want := `[{"key":"new-checkout","description":"New checkout flow","project":"default","owner":"","purpose":"","remove_by":"","environments":{"production":{"enabled":false,"default":false,"rules":[],"version":0},"staging":{"enabled":false,"default":false,"rules":[],"version":0}}}]`
 	if code != 200 || strings.TrimSpace(body) != want {
 		t.Fatalf("%d %s", code, body)
 	}
 	code, body = do(t, srv, "GET", "/api/environments", "")
-	if code != 200 || strings.TrimSpace(body) != `[{"key":"production","name":"production"},{"key":"staging","name":"Staging"}]` {
+	if code != 200 || strings.TrimSpace(body) != `[{"key":"production","name":"production","production":true},{"key":"staging","name":"Staging","production":false}]` {
 		t.Fatalf("%d %s", code, body)
 	}
 	if code, _ := do(t, srv, "DELETE", "/api/flags/new-checkout", ""); code != 200 {
@@ -28,10 +29,34 @@ func TestFlagAndEnvCRUD(t *testing.T) {
 	}
 }
 
+func TestEnvProductionMark(t *testing.T) {
+	a, srv := newTestApp(t)
+	for _, step := range []struct {
+		body string
+		want bool
+	}{{`{}`, false}, {`{"production":true}`, true}, {`{"name":"Live"}`, true}, {`{"production":null}`, true}, {`{"production":false}`, false}} {
+		code, body := do(t, srv, "PUT", "/api/environments/live", step.body)
+		var saved store.Env
+		mustNil(t, json.Unmarshal([]byte(body), &saved))
+		reopened, err := store.New(a.db)
+		mustNil(t, err)
+		if code != 200 || saved.Production != step.want || a.store.Envs()[0] != saved || reopened.Envs()[0] != saved {
+			t.Fatalf("%s: %d %s, memory %+v, stored %+v", step.body, code, body, a.store.Envs()[0], reopened.Envs()[0])
+		}
+	}
+	if name := a.store.Envs()[0].Name; name != "Live" {
+		t.Fatalf("a write without a name changed it to %q", name)
+	}
+	token, _ := sessionToken(t, a, "viewer")
+	if code, _ := doSession(t, srv, token, "PUT", "/api/environments/live", `{"production":true}`); code != 403 {
+		t.Fatalf("viewer: %d, want 403", code)
+	}
+}
+
 func TestEnvNameDefaultsToKeyOnEmptyBody(t *testing.T) {
 	_, srv := newTestApp(t)
 	code, body := do(t, srv, "PUT", "/api/environments/qa", "")
-	if code != 200 || strings.TrimSpace(body) != `{"key":"qa","name":"qa"}` {
+	if code != 200 || strings.TrimSpace(body) != `{"key":"qa","name":"qa","production":false}` {
 		t.Fatalf("%d %s", code, body)
 	}
 }

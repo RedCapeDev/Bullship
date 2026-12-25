@@ -74,7 +74,7 @@ See [change requests](guides/change-requests.md), [release templates](guides/rel
 | Action set | Filters on a signal and a list of flag actions, run as a service account with a cooldown. |
 | Action run | The recorded result of one execution of an action set. |
 | Connected client | An application instance seen in the last 24 hours. |
-| Stale flag | A flag that nobody evaluated, or that only returned its default, for `stale_after_days`. |
+| Stale flag | A flag that nobody evaluated, or that only returned its default, for `stale_after_days`, or whose removal date has passed. |
 | Code reference | A file and line in your code that names a flag, found by `bullship refs`. |
 
 See [signals](guides/signals.md), [insights](guides/insights.md) and [code references](guides/code-references.md).

@@ -30,7 +30,7 @@ curl -X PUT "$BULLSHIP_URL/api/signal-endpoints/alertmanager" \
 {"key":"alertmanager","name":"Alertmanager","created_at":"2026-12-24T19:27:38.134Z","token":"bs_sig_8967bd92590ca8aa048334c8d622aaadfa103169a26f4b1e3d8deb75e378298a"}
 ```
 
-The token appears only in the response that creates the endpoint. A second `PUT` changes the name and returns no token. Bullship stores a hash of the token. There is no rotation: to replace a token, delete the action sets and the endpoint, then create them again.
+The token appears only in the response that creates the endpoint. A second `PUT` changes the name and returns no token. Bullship stores a hash of the token. To replace it, [rotate the token](#rotate-the-token).
 
 | Field | Type | Required | Rule |
 |---|---|---|---|
@@ -146,6 +146,18 @@ curl "$BULLSHIP_URL/api/action-sets/disable-checkout/runs" -H "Authorization: Be
 
 A failed action has an `error` string in its result. The response holds the newest 100 runs.
 
+## Rotate the token
+
+Use "Rotate" on the Signals page, or call the API. The answer holds the new token once. By default the old token stops working at once.
+
+```sh
+curl -X POST "$BULLSHIP_URL/api/signal-endpoints/alertmanager/rotate" \
+  -H "Authorization: Bearer $TOKEN" \
+  -d '{"keep_old_seconds":86400}'
+```
+
+`keep_old_seconds` keeps the old token valid while you update the sender, from 0 to 604800 (seven days). `old_token_until` in the answer and in the list shows when it ends. An endpoint has at most one old token: the next rotation ends the overlap of the one before. When a token leaked, rotate without `keep_old_seconds`.
+
 ## Delete
 
 - `DELETE /api/action-sets/{key}` removes the action set and its runs.
@@ -157,8 +169,9 @@ A failed action has an `error` string in its result. The response holds the newe
 | Method and path | Permission | Purpose |
 |---|---|---|
 | `POST /api/signals/{endpoint}` | Endpoint token | Send a signal |
-| `GET /api/signal-endpoints` | Admin | List endpoints (`key`, `name`, `created_at`) |
+| `GET /api/signal-endpoints` | Admin | List endpoints (`key`, `name`, `created_at`, `old_token_until`) |
 | `PUT /api/signal-endpoints/{key}` | Admin | Create or rename an endpoint |
+| `POST /api/signal-endpoints/{key}/rotate` | Admin | [Rotate the token](#rotate-the-token) |
 | `DELETE /api/signal-endpoints/{key}` | Admin | Delete an endpoint |
 | `GET /api/signal-endpoints/{key}/signals` | Admin | Newest 100 signals (`id`, `received_at`, `payload`) |
 | `GET /api/action-sets` | Admin | List action sets |

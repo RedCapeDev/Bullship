@@ -398,6 +398,10 @@ dialog[open]::backdrop { animation: fade-in var(--dur) var(--ease-out); }
 dialog b { display: block; margin-bottom: 8px; font-size: 16px; font-weight: 600; color: var(--strong); }
 dialog p { margin: 0 0 20px; font-size: 13.5px; line-height: 1.55; color: var(--label); }
 dialog div { display: flex; justify-content: flex-end; gap: 8px; }
+dialog.review { max-width: 760px; max-height: 85vh; }
+dialog.review[open] { display: flex; flex-direction: column; }
+dialog.review section { min-height: 0; overflow: auto; }
+dialog.review footer { display: flex; justify-content: flex-end; gap: 8px; margin-top: 18px; }
 
 .notice {
   display: flex; align-items: center; gap: 14px; padding: 16px 18px; border-radius: 18px;

@@ -45,6 +45,12 @@ type projectWrite struct {
 	Move        bool   `json:"move"`
 }
 
+type flagWrite struct {
+	key string
+	projectWrite
+	store.FlagDetailsPatch
+}
+
 type segmentWrite struct {
 	projectWrite
 	Name       string           `json:"name"`
@@ -55,7 +61,7 @@ type flagPlan struct {
 	project           string
 	segments          []store.SegmentDef
 	changedConditions []string
-	flags             []store.FlagDef
+	flags             []flagWrite
 	states            []stateChange
 	protected         map[string]bool
 	lines             []string
@@ -120,7 +126,7 @@ func (p *flagPlan) addSegment(key string, wanted fileSegment, s *serverState) er
 	if before == after {
 		return nil
 	}
-	if err := checkConditions(wanted.Conditions); err != nil {
+	if err := eval.CheckNewConditions(wanted.Conditions, current.Conditions); err != nil {
 		return fmt.Errorf("segment %s: %w", key, err)
 	}
 	if exists && !reflect.DeepEqual(current.Conditions, wanted.Conditions) {
@@ -137,13 +143,13 @@ func (p *flagPlan) addFlag(key string, f flagFile, s *serverState) error {
 	if exists && current.project != p.project {
 		return fmt.Errorf("flag %s belongs to project %s, not to %s", key, current.project, p.project)
 	}
-	if !exists || current.description != wanted.Description {
-		before := ""
-		if exists {
-			before = fmt.Sprintf("%q", current.description)
-		}
-		p.flags = append(p.flags, store.FlagDef{Key: key, Description: wanted.Description, Project: p.project})
-		p.show("flag "+key, before, fmt.Sprintf("%q", wanted.Description))
+	before, after := flagTexts(current, wanted)
+	if !exists {
+		before = ""
+	}
+	if before != after {
+		p.flags = append(p.flags, flagWrite{key, projectWrite{wanted.Description, p.project, false}, wanted.FlagDetailsPatch})
+		p.show("flag "+key, before, after)
 	}
 	for _, env := range sortedKeys(wanted.Environments) {
 		if !s.envs[env] {
@@ -166,7 +172,7 @@ func (p *flagPlan) addFlag(key string, f flagFile, s *serverState) error {
 		if change.before == change.after {
 			continue
 		}
-		if err := cmp.Or(checkRules(state.Rules), checkSegments(state.Rules, f, s)); err != nil {
+		if err := cmp.Or(checkRules(state.Rules, st.Rules), checkSegments(state.Rules, f, s)); err != nil {
 			return fmt.Errorf("flag %s in %s: %w", key, env, err)
 		}
 		if change.body, err = json.Marshal(change.state); err != nil {
@@ -176,6 +182,22 @@ func (p *flagPlan) addFlag(key string, f flagFile, s *serverState) error {
 		p.show(fmt.Sprintf("flag %s in %s", key, env), change.before, change.after)
 	}
 	return nil
+}
+
+func flagTexts(current serverFlag, wanted fileFlag) (before, after string) {
+	before, after = fmt.Sprintf("%q", current.description), fmt.Sprintf("%q", wanted.Description)
+	details := wanted.Apply(current.details)
+	for _, field := range []struct{ name, before, after string }{
+		{"owner", current.details.Owner, details.Owner},
+		{"purpose", current.details.Purpose, details.Purpose},
+		{"remove_by", current.details.RemoveBy, details.RemoveBy},
+	} {
+		if field.before != field.after {
+			before += fmt.Sprintf(", %s %q", field.name, field.before)
+			after += fmt.Sprintf(", %s %q", field.name, field.after)
+		}
+	}
+	return before, after
 }
 
 func checkSegments(rules []eval.Rule, f flagFile, s *serverState) error {
@@ -354,10 +376,10 @@ func (p *flagPlan) write(ctx context.Context, client *apiClient, batches []chang
 		done("wrote segment %s", d.Key)
 	}
 	for _, d := range p.flags {
-		if err := put(ctx, client, projectWrite{d.Description, d.Project, false}, "", "api", "flags", d.Key); err != nil {
+		if err := put(ctx, client, d, "", "api", "flags", d.key); err != nil {
 			return err
 		}
-		done("wrote flag %s", d.Key)
+		done("wrote flag %s", d.key)
 	}
 	for _, c := range p.states {
 		if p.protected[c.env] {

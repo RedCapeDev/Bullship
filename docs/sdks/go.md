@@ -12,7 +12,7 @@ The Go SDK is the package `github.com/redcapedev/bullship/sdk/go`, part of the s
 Add it with `go get`:
 
 ```bash
-go get github.com/redcapedev/bullship/sdk/go@v0.3.0
+go get github.com/redcapedev/bullship/sdk/go@v0.4.0
 ```
 
 From a source checkout, point your module at the checkout and run `go mod tidy`:

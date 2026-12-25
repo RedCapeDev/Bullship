@@ -1,5 +1,34 @@
 # Changelog
 
+## 0.4.0
+
+Bullship 0.4.0 adds pages to manage users and edit segments, shows who owns a flag and when it should go, and lets you replace signal tokens and webhook secrets in place.
+
+**Back up before you update. The update changes the database, and 0.3.0 cannot open it afterwards.** See "Before you update".
+
+### New
+
+- **Users page:** create users, change their role, disable them and set a new password in the UI. Before, this needed the API.
+- **Flag owner, purpose and removal date:** say whom to ask about a flag, what it is for and when it should be removed. Insights uses the date to find flags that are due.
+- **Production mark:** mark any environment as production. The UI asks before a flag is switched there and shows the differences before rules are saved. The API does not enforce the mark: use change requests for that.
+- **Edit segments:** change a segment in the UI, see which flags use it and compare the conditions before you save. API clients can send `If-Match`, so that they do not overwrite the change of another person.
+- **Rotate credentials:** replace the token of a signal endpoint or the signing secret of a webhook without creating it again. The old signal token can stay valid for up to seven days.
+- **Checked conditions:** the API refuses a new condition that can never match, for example one with an unknown operator or a value of the wrong type, and names the rule.
+
+### Changes that can affect you
+
+- **Conditions that can never match** now give status 400 when an API client or script saves them. 0.3.0 stored them without an error. Conditions that are already stored stay, and you can still turn such a flag off. Restoring an old state or copying a state that holds one needs a correction first. The requirements are in `docs/reference/evaluation.md`, "Validation on save".
+- The environment with the key `production` gets the production mark in the update. You can remove it on the Environments page.
+- The SDKs behave as in 0.3.0. Only their version number changes, so you do not have to update your applications.
+
+### Before you update
+
+Make a backup and update as described in `docs/operations/upgrade.md`. The server is down for a short time while it restarts. SDKs keep the last flags. If you update from 0.1.0 or 0.1.1, also read "Before you update" of 0.2.0.
+
+**To go back to 0.3.0:** `helm rollback bullship` alone is not enough, because 0.3.0 refuses the changed database. Restore the backup first, as described in "Roll back" in `docs/operations/upgrade.md`. Changes made after the update are lost.
+
+Install and verify: see README.md and SECURITY.md.
+
 ## 0.3.0
 
 Bullship 0.3.0 adds flags as code, a way back to an earlier flag state and A/B test events in all SDKs, and closes several gaps in sign-in and access checks.

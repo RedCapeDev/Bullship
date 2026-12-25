@@ -1,9 +1,11 @@
 package eval
 
 import (
+	"errors"
 	"fmt"
 	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -90,6 +92,57 @@ func (c Condition) checkOperand() error {
 		return nil
 	}
 	return op.check(c.Value)
+}
+
+func (c Condition) checkCanMatch() error {
+	if c.Attr == "" {
+		return errors.New("a condition has no attr")
+	}
+	if err := c.Validate(); err != nil {
+		return fmt.Errorf("%w (attribute %q)", err, c.Attr)
+	}
+	ok, needs := true, ""
+	switch c.Op {
+	case "in":
+		_, ok = c.Value.([]any)
+		needs = "a list"
+	case "contains":
+		_, ok = c.Value.(string)
+		needs = "a string"
+	case "gt", "lt":
+		_, ok = c.Value.(float64)
+		needs = "a number"
+	}
+	if !ok {
+		return fmt.Errorf("operator %q needs %s as value (attribute %q)", c.Op, needs, c.Attr)
+	}
+	return nil
+}
+
+func CheckNewConditions(next, stored []Condition) error {
+	for _, c := range next {
+		known := slices.ContainsFunc(stored, func(s Condition) bool { return reflect.DeepEqual(s, c) })
+		if known {
+			continue
+		}
+		if err := c.checkCanMatch(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func CheckNewRules(next, stored []Rule) error {
+	var conditions []Condition
+	for _, rule := range stored {
+		conditions = append(conditions, rule.Conditions...)
+	}
+	for i, rule := range next {
+		if err := CheckNewConditions(rule.Conditions, conditions); err != nil {
+			return fmt.Errorf("rule %d: %w", i+1, err)
+		}
+	}
+	return nil
 }
 
 type version struct {

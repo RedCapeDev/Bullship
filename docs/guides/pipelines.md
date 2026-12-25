@@ -454,7 +454,7 @@ curl -H "Authorization: Bearer $TOKEN" "$BULLSHIP_URL/api/releases"
 ```
 
 ```json
-{"envs":[{"key":"production","name":"production"}],"releases":[{"pipeline_id":"o7pmnim7nzz5ikq3a3qt6doy3q","env":"production","version":"1.4.0","run_id":"ru3dtqzdotswmohcypcmvt7kuy","at":"2026-12-24T19:27:40.169Z"}]}
+{"envs":[{"key":"production","name":"production","production":true}],"releases":[{"pipeline_id":"o7pmnim7nzz5ikq3a3qt6doy3q","env":"production","version":"1.4.0","run_id":"ru3dtqzdotswmohcypcmvt7kuy","at":"2026-12-24T19:27:40.169Z"}]}
 ```
 
 ### Stream a run

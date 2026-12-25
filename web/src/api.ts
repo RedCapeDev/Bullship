@@ -39,10 +39,12 @@ export type RuleExplanation = {
 }
 export type Explanation = { value: unknown; reason: string; enabled: boolean; rules: RuleExplanation[] }
 export type CRSettings = { project: string; env: string; enabled: boolean; required_approvals: number }
-export type FlagView = { key: string; description: string; project: string; environments: Record<string, State> }
+export type FlagDetails = { description: string; owner: string; purpose: '' | 'release' | 'experiment' | 'operational' | 'permission'; remove_by: string }
+export type FlagView = FlagDetails & { key: string; project: string; environments: Record<string, State> }
 export type Project = { key: string; name: string; description: string; visibility: 'open' | 'protected' | 'private' }
-export type Env = { key: string; name: string }
+export type Env = { key: string; name: string; production: boolean }
 export type Segment = { key: string; name: string; description: string; project: string; conditions: Condition[] }
+export type StoredSegment = Segment & { revision: string }
 export type SegmentUse = { flag: string; env: string; rule: number }
 
 export type KeyType = 'admin' | 'server' | 'client'
@@ -67,7 +69,7 @@ export type Assignment = {
   principal_id: string
   role: string
 }
-export type User = { id: number; email: string; name: string; root_role: string; disabled: boolean }
+export type User = { id: number; email: string; name: string; root_role: string; disabled: boolean; created_at: string }
 export type ServiceAccount = { id: number; name: string; root_role: string; created_at: string }
 
 export type Graph = { nodes: GNode[]; edges: GEdge[] }
@@ -151,7 +153,7 @@ export type FlagInsights = {
   reasons: Record<string, number>
 }
 export type ClientInfo = { key_id: string; app: string; sdk: string; last_seen: string; requests_last_hour: number; instances: number }
-export type StaleFlag = { flag: string; project: string; kind: 'unused' | 'constant'; last_evaluated?: string; value?: unknown; code_references?: number }
+export type StaleFlag = { flag: string; project: string; kind: 'unused' | 'constant' | 'overdue'; last_evaluated?: string; value?: unknown; code_references?: number; owner?: string; purpose?: string; remove_by?: string }
 export type CodePlace = { path: string; line: number }
 export type CodeFlagRepo = { repo: string; branch: string; commit: string; scanned_at: string; places: CodePlace[] }
 export type FlagCodeReferences = { flag: string; covered: boolean; places: number; repos: CodeFlagRepo[] }
@@ -175,7 +177,7 @@ export type ReleasePlan = {
 }
 export type ReleaseView = ReleasePlan & { milestones: ReleaseMilestone[]; checks?: MetricCheck[] }
 export type ReleaseVerb = 'advance' | 'pause' | 'resume' | 'rollback' | 'stop'
-export type SignalEndpoint = { key: string; name: string; created_at: string }
+export type SignalEndpoint = { key: string; name: string; created_at: string; old_token_until?: string }
 export type SignalRecord = { id: number; received_at: string; payload: unknown }
 export type Action = { type: 'enable_flag' | 'disable_flag'; project: string; env: string; flag: string }
 export type ActionSet = {
@@ -398,16 +400,16 @@ async function call<T>(method: string, path: string, body?: unknown, signal?: Ab
 
 export const listFlags = (project?: string) =>
   call<FlagView[]>('GET', project ? `/api/flags?project=${encodeURIComponent(project)}` : '/api/flags')
-export const putFlag = async (key: string, description: string, project?: string) => {
-  await call('PUT', `/api/flags/${encodeURIComponent(key)}`, { description, project })
+export const putFlag = async (key: string, body: Partial<FlagDetails> & { project: string; move?: false }) => {
+  await call('PUT', `/api/flags/${encodeURIComponent(key)}`, body)
 }
 export const deleteFlag = async (key: string) => {
   await call('DELETE', `/api/flags/${encodeURIComponent(key)}`)
 }
 
 export const listEnvs = () => call<Env[]>('GET', '/api/environments')
-export const putEnv = async (key: string, name: string) => {
-  await call('PUT', `/api/environments/${encodeURIComponent(key)}`, { name })
+export const putEnv = async ({ key, ...body }: Partial<Env> & { key: string }) => {
+  await call('PUT', `/api/environments/${encodeURIComponent(key)}`, body)
 }
 export const deleteEnv = async (key: string) => {
   await call('DELETE', `/api/environments/${encodeURIComponent(key)}`)
@@ -435,9 +437,9 @@ export const deleteProject = async (key: string) => {
   await call('DELETE', `/api/projects/${encodeURIComponent(key)}`)
 }
 
-export const listSegments = () => call<Segment[]>('GET', '/api/segments')
-export const putSegment = (segment: Segment) =>
-  call<Segment>('PUT', `/api/segments/${encodeURIComponent(segment.key)}`, segment)
+export const listSegments = () => call<StoredSegment[]>('GET', '/api/segments')
+export const putSegment = (segment: Segment, revision?: string) =>
+  call<StoredSegment>('PUT', `/api/segments/${encodeURIComponent(segment.key)}`, segment, undefined, revision ? { 'If-Match': `"${revision}"` } : undefined)
 export const deleteSegment = async (key: string) => {
   await call('DELETE', `/api/segments/${encodeURIComponent(key)}`)
 }
@@ -459,6 +461,13 @@ export const getAccess = (project: string) =>
 export const putAccess = (project: string, assignments: Assignment[]) =>
   call<Assignment[]>('PUT', `/api/projects/${encodeURIComponent(project)}/access`, assignments)
 export const listUsers = () => call<User[]>('GET', '/api/users')
+export const createUser = (b: { email: string; name: string; password: string; root_role: string }) =>
+  call<User>('POST', '/api/users', b)
+export const updateUser = (id: number, b: { name?: string; root_role?: string; password?: string; disabled?: boolean }) =>
+  call<User>('PUT', `/api/users/${id}`, b)
+export const deleteUser = async (id: number) => {
+  await call('DELETE', `/api/users/${id}`)
+}
 export const listServiceAccounts = () => call<ServiceAccount[]>('GET', '/api/service-accounts')
 export const createServiceAccount = (b: { name: string; root_role: string }) =>
   call<ServiceAccount>('POST', '/api/service-accounts', b)
@@ -550,6 +559,8 @@ const asp = (key: string) => `/api/action-sets/${encodeURIComponent(key)}`
 export const signalEndpoints = {
   list: () => call<SignalEndpoint[]>('GET', '/api/signal-endpoints'),
   put: (key: string, name: string) => call<SignalEndpoint & { token?: string }>('PUT', sep(key), { name }),
+  rotate: (key: string, keep_old_seconds: number) =>
+    call<SignalEndpoint & { token: string }>('POST', `${sep(key)}/rotate`, { keep_old_seconds }),
   del: async (key: string) => {
     await call('DELETE', sep(key))
   },
@@ -625,6 +636,7 @@ export const webhooks = {
   events: () => call<string[]>('GET', '/api/webhook-events'),
   put: (key: string, input: WebhookInput) => call<Webhook & { secret?: string }>('PUT', hook(key), input),
   test: (key: string) => call<{ ok: boolean; error?: string }>('POST', `${hook(key)}/test`),
+  rotate: (key: string) => call<Webhook & { secret: string }>('POST', `${hook(key)}/rotate`),
   del: async (key: string) => {
     await call('DELETE', hook(key))
   },

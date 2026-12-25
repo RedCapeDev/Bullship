@@ -11,7 +11,7 @@ import (
 // once released; PRAGMA user_version records how many have run.
 type migration func(tx *sql.Tx) error
 
-var migrations = []migration{migration0, migration1, migration2, migration3, migration4, migration5, migration6, migration7, migration8, migration9, migration10, migration11, migration12, migration13, migration14, migration15, migration16, migration17, migration18}
+var migrations = []migration{migration0, migration1, migration2, migration3, migration4, migration5, migration6, migration7, migration8, migration9, migration10, migration11, migration12, migration13, migration14, migration15, migration16, migration17, migration18, migration19, migration20, migration21}
 
 func migrate(db *sql.DB) error { return runMigrations(db, migrations) }
 
@@ -573,6 +573,28 @@ CREATE TABLE webhooks (
 	last_delivery_at INTEGER,
 	last_error       TEXT NOT NULL DEFAULT ''
 ) WITHOUT ROWID;`)
+	return err
+}
+
+func migration19(tx *sql.Tx) error {
+	_, err := tx.Exec(`
+ALTER TABLE flags ADD COLUMN owner TEXT NOT NULL DEFAULT '';
+ALTER TABLE flags ADD COLUMN purpose TEXT NOT NULL DEFAULT '';
+ALTER TABLE flags ADD COLUMN remove_by TEXT NOT NULL DEFAULT '';`)
+	return err
+}
+
+func migration20(tx *sql.Tx) error {
+	_, err := tx.Exec(`
+ALTER TABLE environments ADD COLUMN production INTEGER NOT NULL DEFAULT 0;
+UPDATE environments SET production=1 WHERE key='production';`)
+	return err
+}
+
+func migration21(tx *sql.Tx) error {
+	_, err := tx.Exec(`
+ALTER TABLE signal_endpoints ADD COLUMN old_token_hash TEXT NOT NULL DEFAULT '';
+ALTER TABLE signal_endpoints ADD COLUMN old_token_until INTEGER;`)
 	return err
 }
 

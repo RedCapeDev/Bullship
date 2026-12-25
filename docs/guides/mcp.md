@@ -40,7 +40,7 @@ claude mcp add --transport http bullship https://flags.example.com/mcp \
 |---|---|---|
 | `list_flags` | `project`, `search` (both optional) | See the project |
 | `get_flag` | `key` | See the project |
-| `create_flag` | `key`, `description`, `project` | `flag.create` |
+| `create_flag` | `key`, `description`, `project`, `owner`, `purpose`, `remove_by` | `flag.create` |
 | `set_flag_state` | `env`, `key`, `enabled`, `default`, `rules` | `state.write` |
 | `delete_flag` | `key` | `flag.delete` |
 | `explain_flag` | `env`, `key`, `context` | See the project |

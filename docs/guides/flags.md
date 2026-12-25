@@ -12,18 +12,22 @@ A flag has two parts:
 
 | Part | Scope | Fields |
 |---|---|---|
-| Flag | All environments | `key`, `description`, `project` |
+| Flag | All environments | `key`, `description`, `project`, `owner`, `purpose`, `remove_by` |
 | Flag state | One flag in one environment | `enabled`, `default`, `rules`, `version` |
 
 A flag value can be any JSON: boolean, string, number, array or object.
 
 A new flag is disabled with the default `false` in every environment. `version` counts the writes of a flag state and starts at 0 for a state that was never written.
 
+`owner`, `purpose` and `remove_by` say who to ask about a flag, why it exists and when it should be gone. They do not change its value and SDKs do not receive them. The [stale flag list](insights.md#stale-flags) uses them. In the UI, set them when you create a flag, or open the flag and choose **Edit details**.
+
 Keys of flags, environments, projects and segments match `^[a-z0-9._-]{1,64}$`.
 
 ## Environments
 
 An environment holds its own state for every flag. A new database has the environment `production`. At least one environment always exists. A new environment starts with every flag disabled.
+
+An environment can have a production mark. In a marked environment the Flags page asks before a toggle, and shows the differences before it saves rules. Release actions do not ask. `production` has the mark in a new database and after an update from a version without marks. Several environments can have it. The mark prevents mistakes in the UI only. It does not limit the API or who may change a flag. For that, use [access control](access-control.md) and [change requests](change-requests.md).
 
 Deleting an environment also deletes its flag states, ends its [release plans](release-templates.md), removes its stopped and draft [experiments](experiments.md) and revokes the API keys bound to it. Static keys are not revoked. Deleting an environment returns 409 when:
 
@@ -54,14 +58,16 @@ A segment edit changes every rule that uses the segment, at once. The API refuse
 |---|---|
 | Flags | Create and delete flags, toggle a flag per environment, edit `default` and rules, [go back to an earlier version](#restore-or-copy-a-flag-state), copy a state between environments, view the timeline, start a release |
 | Experiments | Run [experiments](experiments.md#experiments-in-the-web-ui) |
-| Segments | Create and delete segments |
+| Segments | Create, edit and delete segments |
 | Projects | Manage projects |
 | Environments | Manage environments |
 | Playground | [Explain a value](#test-a-context-in-the-playground) for a context |
 
 The page writes a flag state only when nobody changed it since you opened it. If someone did, you load the current state and make your change again. Turning a flag off always works on the newest state.
 
-A toggle in the `production` environment asks for confirmation. When the environment requires approval, the Flags page offers to create a change request instead.
+In an environment with a [production mark](#environments), a toggle asks for confirmation and "Save rules" shows the differences first. When the environment requires approval, the Flags page offers to create a change request instead.
+
+Before the Segments page saves changed conditions, it lists the flags and environments that use the segment and shows the differences. For a global segment the list leaves out flags of projects that you cannot see. The page does not overwrite a segment that someone changed or deleted since you opened it.
 
 The editors of rules and segments offer all [condition operators](../reference/evaluation.md#condition-operators). Version and regex operators take the value as plain text.
 
@@ -72,6 +78,7 @@ In the rule editor, a new rule has the value `false`. The first variant takes ov
 Open a flag on the Flags page and choose an environment. "View versions" lists the earlier versions of the state there. "Copy from…" takes the current state of another environment. Both load the state into the editor and show the difference to the live state. Nothing changes until you save, and the save follows the same rules as any other edit: it needs `state.write`, and a protected environment asks for a change request.
 
 - A state names its [segments](#segments) by key. The conditions of a segment are not restored or copied. When a segment no longer exists, the save returns 400.
+- A state from an earlier release can hold a [condition that can never match](../reference/evaluation.md#validation-on-save). Correct it in the editor, otherwise the save returns 400.
 - The versions come from the audit log, so its [retention](audit.md) limits how far back you can go.
 
 ## HTTP API
@@ -84,7 +91,7 @@ Open a flag on the Flags page and choose an environment. "View versions" lists t
 | `PUT /api/environments/{env}/flags/{key}` | `state.write` | Replace a flag state |
 | `GET /api/environments/{env}/flags/{key}/history` | See the project | [List earlier versions of a flag state](#list-earlier-versions-of-a-flag-state) |
 | `GET /api/environments` | Signed in user or admin key | List environments |
-| `PUT /api/environments/{env}` | `env.manage` | Create or rename an environment |
+| `PUT /api/environments/{env}` | `env.manage` | [Create or change an environment](#create-or-change-an-environment) |
 | `DELETE /api/environments/{env}` | `env.manage` | Delete an environment |
 | `GET /api/projects` | Signed in user or admin key | List the projects you can see |
 | `PUT /api/projects/{project}` | `project.manage` | Create or update a project |
@@ -107,9 +114,12 @@ Every `PUT` here replaces the object. An omitted field takes its default, except
 |---|---|---|---|---|
 | `description` | string | No | empty | |
 | `project` | string | No | `default` | Must exist |
+| `owner` | string | No | Stays as it is | At most 200 bytes, without control characters or spaces around it |
+| `purpose` | string | No | Stays as it is | `release`, `experiment`, `operational` or `permission` |
+| `remove_by` | string | No | Stays as it is | A date like `2027-01-31`. A past date is allowed |
 | `move` | boolean | No | `true` | `false` returns 409 when the flag is in another project |
 
-Send `project` on every update. A `PUT` without it moves the flag to `default`.
+Send `project` and `description` on every update. A `PUT` without `project` moves the flag to `default`, and one without `description` clears the description. `owner`, `purpose` and `remove_by` change only when you send them, and `""` clears them. Everyone who can read [webhooks](webhooks.md) or the audit log for the flag sees them too.
 
 [Moving a flag](access-control.md#giving-rights-to-others) needs `flag.update`, `flag.delete` and `state.write` for every environment in the old project, and `flag.create` in the new one. Creating a flag again in another project after it was deleted needs `state.write` for every environment in the project it was deleted from, and `flag.create` in the new one.
 
@@ -119,11 +129,11 @@ Returns 404 when the project does not exist, or when the flag is in a project th
 curl -X PUT "$BULLSHIP_URL/api/flags/new-checkout" \
   -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
-  -d '{"description":"New checkout page","project":"shop"}'
+  -d '{"description":"New checkout page","project":"shop","owner":"Team Checkout","purpose":"release","remove_by":"2027-01-31"}'
 ```
 
 ```json
-{"key":"new-checkout","description":"New checkout page","project":"shop"}
+{"key":"new-checkout","description":"New checkout page","project":"shop","owner":"Team Checkout","purpose":"release","remove_by":"2027-01-31"}
 ```
 
 ### List flags
@@ -138,6 +148,9 @@ curl "$BULLSHIP_URL/api/flags?project=shop" -H "Authorization: Bearer $TOKEN"
     "key": "new-checkout",
     "description": "New checkout page",
     "project": "shop",
+    "owner": "Team Checkout",
+    "purpose": "release",
+    "remove_by": "2027-01-31",
     "environments": {
       "production": {"enabled": false, "default": false, "rules": [], "version": 0}
     }
@@ -146,6 +159,15 @@ curl "$BULLSHIP_URL/api/flags?project=shop" -H "Authorization: Bearer $TOKEN"
 ```
 
 Returns 404 when the `project` query names a project that does not exist or that you cannot see.
+
+### Create or change an environment
+
+| Field | Type | Required | Default | Notes |
+|---|---|---|---|---|
+| `name` | string | No | Stays as it is, the key for a new environment | |
+| `production` | boolean | No | Stays as it is, `false` for a new environment | The [production mark](#environments) |
+
+The response is the environment, for example `{"key":"live","name":"Live","production":true}`.
 
 ### Delete a flag
 
@@ -268,6 +290,8 @@ curl -X PUT "$BULLSHIP_URL/api/projects/shop" \
 
 Returns 400 for missing or invalid conditions or an unknown project, and 409 in the cases listed under [segments](#segments).
 
+`GET /api/segments` and the `PUT` answer contain `revision`, a hash of the whole segment. The server ignores a `revision` in the body. To write only when nobody changed the segment since you read it, send the revision in the `If-Match` header, in double quotes. When the segment changed or no longer exists, the server writes nothing and returns 412. Any other form of the header returns 400. Without the header the last write wins.
+
 ```sh
 curl -X PUT "$BULLSHIP_URL/api/segments/beta-testers" \
   -H "Authorization: Bearer $TOKEN" \
@@ -276,7 +300,7 @@ curl -X PUT "$BULLSHIP_URL/api/segments/beta-testers" \
 ```
 
 ```json
-{"key":"beta-testers","name":"Beta testers","description":"","project":"shop","conditions":[{"attr":"plan","op":"in","value":["beta","internal"]}]}
+{"key":"beta-testers","name":"Beta testers","description":"","project":"shop","conditions":[{"attr":"plan","op":"in","value":["beta","internal"]}],"revision":"68e4d13e074a12daec0021f88021213f"}
 ```
 
 The usage endpoint lists each rule that uses a segment, without the flags of private projects that you cannot see. `rule` is the zero-based rule position.

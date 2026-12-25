@@ -2,8 +2,11 @@ package server
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
+
+	"github.com/redcapedev/bullship/internal/store"
 )
 
 func TestSegmentsHTTPCRUD(t *testing.T) {
@@ -60,5 +63,53 @@ func TestGlobalSegmentHidesPrivateProjects(t *testing.T) {
 	put(t, srv, "/api/environments/production/flags/aaa", rule)
 	if code, body := doAs(t, srv, editor, "DELETE", "/api/segments/beta", ""); code != 409 || !strings.Contains(body, "aaa") {
 		t.Errorf("delete with a visible flag: %d %s", code, body)
+	}
+}
+
+func TestSegmentRevision(t *testing.T) {
+	app, srv := newTestApp(t)
+	const body = `{"name":%q,"conditions":[{"attr":"plan","op":"in","value":["pro",12.5]}]}`
+	put(t, srv, "/api/segments/beta", fmt.Sprintf(body, "First"))
+	listed := func() string {
+		t.Helper()
+		_, out := do(t, srv, "GET", "/api/segments", "")
+		var segments []segmentView
+		mustNil(t, json.Unmarshal([]byte(out), &segments))
+		return segments[0].Revision
+	}
+	first := listed()
+	code, out := putIfMatch(t, srv, testAdminToken, "/api/segments/beta", fmt.Sprintf(body, "Second"), `"`+first+`"`)
+	var saved segmentView
+	mustNil(t, json.Unmarshal([]byte(out), &saved))
+	if code != 200 || saved.Revision == first || saved.Revision != listed() {
+		t.Fatalf("current revision: %d %s", code, out)
+	}
+	if code, out := putIfMatch(t, srv, testAdminToken, "/api/segments/beta", fmt.Sprintf(body, "Third"), `"`+first+`"`); code != 412 {
+		t.Fatalf("old revision: %d %s", code, out)
+	}
+	if segment, _ := app.store.Segment("beta"); segment.Name != "Second" {
+		t.Fatalf("a refused write changed the segment: %+v", segment)
+	}
+	for _, tag := range []string{"*", "", first, `W/"` + first + `"`, `"1"`} {
+		if code, out := putIfMatch(t, srv, testAdminToken, "/api/segments/beta", fmt.Sprintf(body, "Third"), tag); code != 400 {
+			t.Errorf("If-Match %q: %d %s", tag, code, out)
+		}
+	}
+	reopened, err := store.New(app.db)
+	mustNil(t, err)
+	segment, _ := reopened.Segment("beta")
+	if view, err := viewSegment(segment); err != nil || view.Revision != saved.Revision {
+		t.Fatalf("revision after a restart: %+v %v", view, err)
+	}
+
+	do(t, srv, "DELETE", "/api/segments/beta", "")
+	if code, out := putIfMatch(t, srv, testAdminToken, "/api/segments/beta", fmt.Sprintf(body, "Third"), `"`+saved.Revision+`"`); code != 412 {
+		t.Fatalf("deleted segment: %d %s", code, out)
+	}
+	if _, ok := app.store.Segment("beta"); ok {
+		t.Fatal("a refused write created the segment again")
+	}
+	if _, events := do(t, srv, "GET", "/api/events", ""); !strings.Contains(events, "segment.") || strings.Contains(events, "revision") {
+		t.Fatalf("events: %s", events)
 	}
 }

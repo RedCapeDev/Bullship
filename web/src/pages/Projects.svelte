@@ -17,7 +17,7 @@
     type ServiceAccount,
     type User,
   } from '../api'
-  import { db, errMsg, notify, pct, PROD, refresh, run, slug, ui, focus } from '../store.svelte'
+  import { db, errMsg, notify, onInProduction, pct, refresh, run, slug, ui, focus } from '../store.svelte'
   import RowDelete from '../RowDelete.svelte'
   import Skeleton from '../Skeleton.svelte'
   import Spinner from '../Spinner.svelte'
@@ -257,7 +257,7 @@
       {:else}
       {#each visible as p (p.key)}
         {@const flags = db.flags.filter((f) => f.project === p.key)}
-        {@const on = flags.filter((f) => f.environments[PROD]?.enabled).length}
+        {@const on = flags.filter(onInProduction).length}
         <div class="tr" in:fadeIn out:fadeOut animate:flip={{ duration: ms(DUR.base) }}>
           <div class="cell"><b class="mono">{p.key}</b><small>{p.description || p.name || 'No description'}</small></div>
           <button class="link" type="button" onclick={() => open(p.key)}

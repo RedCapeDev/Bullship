@@ -36,6 +36,13 @@ func (s *Store) Segments() []SegmentDef {
 	return out
 }
 
+func (s *Store) Segment(key string) (SegmentDef, bool) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	d, ok := s.segments[key]
+	return d, ok
+}
+
 func (s *Store) SegmentProject(key string) (string, bool) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -71,13 +78,8 @@ func (s *Store) PutSegmentTx(ctx context.Context, tx *sql.Tx, d SegmentDef) erro
 	if len(d.Conditions) == 0 {
 		return fmt.Errorf("%w: segment %s requires at least one condition", ErrInvalid, d.Key)
 	}
-	for _, c := range d.Conditions {
-		if c.Attr == "" {
-			return fmt.Errorf("%w: invalid condition for segment %s", ErrInvalid, d.Key)
-		}
-		if err := c.Validate(); err != nil {
-			return fmt.Errorf("%w: invalid condition for segment %s: %v", ErrInvalid, d.Key, err)
-		}
+	if err := eval.CheckNewConditions(d.Conditions, s.segments[d.Key].Conditions); err != nil {
+		return fmt.Errorf("%w: segment %s: %v", ErrInvalid, d.Key, err)
 	}
 	if d.Project != "" {
 		if _, ok := s.projects[d.Project]; !ok {

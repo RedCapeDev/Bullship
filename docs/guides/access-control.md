@@ -199,6 +199,8 @@ Deleting a service account revokes its keys, removes its project assignments and
 
 ## Users
 
+In the UI, open **Users**. The page creates and deletes users, and **Manage** changes the name, root role and password and disables or enables a user. Assign project roles on the **Projects** page.
+
 ```bash
 curl -X POST "$BULLSHIP_URL/api/users" \
   -H "Authorization: Bearer $TOKEN" \

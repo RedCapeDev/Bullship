@@ -1,14 +1,17 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"fmt"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/redcapedev/bullship/eval"
 	"github.com/redcapedev/bullship/internal/auth"
 	"github.com/redcapedev/bullship/internal/store"
 )
@@ -53,6 +56,24 @@ func (a *App) CreateChangeRequest(ctx context.Context, tx *sql.Tx, cr ChangeRequ
 	cr.CreatedAt = a.now().UTC()
 	cr.UpdatedAt = cr.CreatedAt
 	return a.store.CreateChangeRequest(ctx, tx, cr)
+}
+
+func (a *App) checkNewChanges(env string, changes, stored []Change) error {
+	for _, change := range changes {
+		if change.Payload == nil {
+			continue
+		}
+		var requested []eval.Rule
+		for _, old := range stored {
+			if old.Flag == change.Flag && old.Payload != nil {
+				requested = old.Payload.Rules
+			}
+		}
+		if err := a.checkNewState(env, change.Flag, *change.Payload, slices.Clone(requested)...); err != nil {
+			return fmt.Errorf("%w (flag %s)", err, change.Flag)
+		}
+	}
+	return nil
 }
 
 func (a *App) validateCRChanges(project, env string, changes []Change) error {
@@ -171,8 +192,10 @@ func (a *App) changeRequestRoutes(mux *http.ServeMux) {
 		var created store.ChangeRequest
 		err := a.withTx(r.Context(), func(tx *sql.Tx) error {
 			var err error
-			created, err = a.CreateChangeRequest(r.Context(), tx, cr)
-			return err
+			if created, err = a.CreateChangeRequest(r.Context(), tx, cr); err != nil {
+				return err
+			}
+			return a.checkNewChanges(cr.Env, cr.Changes, nil)
 		})
 		reply(w, created, err)
 	})))
@@ -202,7 +225,7 @@ func (a *App) changeRequestRoutes(mux *http.ServeMux) {
 			reply(w, nil, fmt.Errorf("%w: change request title is required", store.ErrInvalid))
 			return
 		}
-		if err := a.validateCRChanges(cr.Project, cr.Env, body.Changes); err != nil {
+		if err := cmp.Or(a.validateCRChanges(cr.Project, cr.Env, body.Changes), a.checkNewChanges(cr.Env, body.Changes, cr.Changes)); err != nil {
 			reply(w, nil, err)
 			return
 		}

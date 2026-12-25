@@ -1,7 +1,13 @@
+import type { Page } from '@playwright/test'
 import { evaluate, expect, open, row, signIn, test, type Server } from './fixtures'
 
 const serverKey = async (server: Server) =>
   (await server.api('POST', '/api/api-keys', { name: 'sdk', type: 'server', env: 'production' })).token
+
+const saveInProduction = async (page: Page) => {
+  await page.getByRole('button', { name: 'Save rules' }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Save in production' }).click()
+}
 
 test('a flag is created, turned on in production after a confirmation, and deleted', async ({ page, server }) => {
   const key = await serverKey(server)
@@ -40,7 +46,7 @@ test('a targeting rule reaches the SDK and the playground explains it', async ({
   await page.getByLabel('Attribute').fill('country')
   await page.locator('.rule-card').getByLabel('Value JSON').first().fill('"PL"')
   await page.locator('.rule-card').getByLabel('Value JSON').last().fill('true')
-  await page.getByRole('button', { name: 'Save rules' }).click()
+  await saveInProduction(page)
   await expect(page.getByRole('status')).toContainText('rules saved')
   expect(await evaluate(server, key, 'checkout', { country: 'PL' })).toBe(true)
   expect(await evaluate(server, key, 'checkout', { country: 'DE' })).toBe(false)
@@ -51,6 +57,33 @@ test('a targeting rule reaches the SDK and the playground explains it', async ({
   await expect(page.getByText('Rule 1 matched.')).toBeVisible()
   await page.getByLabel('Context JSON').fill('{"country":"DE"}')
   await expect(page.getByText('No rule matched')).toBeVisible()
+})
+
+test('changing the operator keeps the value usable', async ({ page, server }) => {
+  await server.api('PUT', '/api/flags/checkout', { project: 'default' })
+  await signIn(page)
+  await open(page, 'Flags')
+  await page.getByRole('button', { name: 'checkout No description' }).click()
+  await page.getByRole('button', { name: 'Add rule' }).click()
+  await page.getByRole('button', { name: 'Add condition' }).click()
+  await page.getByLabel('Attribute').fill('id')
+  const value = page.locator('.rule-card').getByLabel('Value JSON').first()
+  const operator = page.getByLabel('Operator')
+  await value.fill('"10"')
+  await operator.selectOption('in')
+  await expect(value).toHaveValue('["10"]')
+  await operator.selectOption('eq')
+  await expect(value).toHaveValue('"10"')
+  await value.fill('10')
+  await operator.selectOption('contains')
+  await expect(page.getByLabel('Value text')).toHaveValue('10')
+  await operator.selectOption('gt')
+  await expect(value).toHaveValue('10')
+  await operator.selectOption('in')
+  await saveInProduction(page)
+  await expect(page.getByRole('status')).toContainText('rules saved')
+  const flags = await server.api('GET', '/api/flags')
+  expect(flags[0].environments.production.rules[0].conditions).toEqual([{ attr: 'id', op: 'in', value: [10] }])
 })
 
 test('rules in a protected environment go through a change request', async ({ page, server, browser }) => {
@@ -109,7 +142,7 @@ test('values that are not JSON are refused and keep the text', async ({ page, se
     expect(await production()).toEqual(before)
     await input.fill('"PL"')
   }
-  await page.getByRole('button', { name: 'Save rules' }).click()
+  await saveInProduction(page)
   await expect(page.getByRole('status')).toContainText('rules saved')
   const { default: value, rules } = await production()
   expect({ value, rule: rules[0].value, condition: rules[0].conditions[0].value }).toEqual({ value: 'PL', rule: 'PL', condition: 'PL' })
@@ -126,7 +159,7 @@ test('removing a rule with an invalid value keeps the next rule editable', async
   await first.getByLabel('Value JSON').last().fill('broken')
   await first.locator('.panel-head').getByRole('button', { name: 'Remove' }).click()
   await expect(first.getByLabel('Value JSON').last()).toHaveValue('"DE"')
-  await page.getByRole('button', { name: 'Save rules' }).click()
+  await saveInProduction(page)
   await expect(page.getByRole('status')).toContainText('rules saved')
   expect((await server.api('GET', '/api/flags'))[0].environments.production.rules).toHaveLength(1)
 })
@@ -148,7 +181,7 @@ test('an earlier version and the state of another environment load as a draft', 
   await page.getByRole('button', { name: 'Load version 1 into' }).click()
   await expect(input).toHaveValue('"v1"')
   expect(await stored('production')).toBe('v21')
-  await page.getByRole('button', { name: 'Save rules' }).click()
+  await saveInProduction(page)
   await expect(page.getByText('Loaded from')).toHaveCount(0)
   expect(await stored('production')).toBe('v1')
 
@@ -174,7 +207,7 @@ test('switching the environment during a save keeps the states apart', async ({ 
     await route.continue()
   })
   await input.fill('"production"')
-  await page.getByRole('button', { name: 'Save rules' }).click()
+  await saveInProduction(page)
   await page.getByRole('button', { name: 'Staging', exact: true }).click()
   release()
   await expect(page.getByRole('status')).toContainText('rules saved in production')
@@ -195,13 +228,141 @@ test('a rule changes from one value to variants and back', async ({ page, server
   await card.getByRole('button', { name: 'Add variant' }).click()
   await card.getByRole('button', { name: 'Add variant' }).click()
   await card.getByLabel('Value JSON').last().fill('"new"')
-  await page.getByRole('button', { name: 'Save rules' }).click()
+  await saveInProduction(page)
   await expect(page.getByRole('status')).toContainText('rules saved')
   expect(await savedRule()).toMatchObject({ value: null, variants: [{ value: 'old', weight: 500 }, { value: 'new', weight: 500 }] })
 
   await card.getByRole('button', { name: 'Remove' }).last().click()
   await card.getByRole('button', { name: 'Remove' }).last().click()
   await expect(card.getByLabel('Value JSON')).toHaveValue('"old"')
-  await page.getByRole('button', { name: 'Save rules' }).click()
+  await saveInProduction(page)
   await expect.poll(async () => (await savedRule()).value).toBe('old')
+})
+
+test('flag details are edited and an overdue flag shows its owner in Insights', async ({ page, server }) => {
+  await server.api('PUT', '/api/projects/shop', { name: 'Shop' })
+  await server.api('PUT', '/api/flags/checkout', { project: 'shop', description: 'Old checkout' })
+  await signIn(page)
+  await open(page, 'Flags')
+  await page.getByRole('button', { name: 'checkout Old checkout' }).click()
+  await page.getByRole('button', { name: 'Edit details' }).click()
+  const form = page.getByRole('form', { name: 'Flag details' })
+  await form.getByLabel('Description').fill('New checkout')
+  await form.getByLabel('Owner').fill(' Team Pay ')
+  await form.getByLabel('Purpose').selectOption('release')
+  await form.getByLabel('Remove by').fill('2020-01-31')
+  await form.getByRole('button', { name: 'Save details' }).click()
+  await expect(page.getByText('Owner: Team Pay, Release, Remove by 2020-01-31')).toBeVisible()
+  await expect(form).toBeHidden()
+  expect((await server.api('GET', '/api/flags'))[0]).toMatchObject({
+    project: 'shop', description: 'New checkout', owner: 'Team Pay', purpose: 'release', remove_by: '2020-01-31',
+  })
+
+  await open(page, 'Insights')
+  await expect(page.getByRole('row', { name: /checkout shop Team Pay Removal date passed 2020-01-31/ })).toBeVisible()
+})
+
+test('saving flag details keeps the changes of others and does not bring back a deleted flag', async ({ page, server }) => {
+  await server.api('PUT', '/api/flags/checkout', { description: 'Old', owner: 'A' })
+  await signIn(page)
+  await open(page, 'Flags')
+  await page.getByRole('button', { name: 'checkout Old' }).click()
+  await page.getByRole('button', { name: 'Edit details' }).click()
+  await server.api('PUT', '/api/flags/checkout', { description: 'New', owner: 'B', remove_by: '2030-01-01' })
+  await page.getByRole('form', { name: 'Flag details' }).getByLabel('Purpose').selectOption('release')
+  await page.getByRole('button', { name: 'Save details' }).click()
+  await expect(page.getByText('Owner: B, Release, Remove by 2030-01-01')).toBeVisible()
+  expect((await server.api('GET', '/api/flags'))[0]).toMatchObject({ description: 'New', owner: 'B', purpose: 'release', remove_by: '2030-01-01' })
+
+  await page.getByRole('button', { name: 'Edit details' }).click()
+  await server.api('DELETE', '/api/flags/checkout')
+  await page.getByRole('button', { name: 'Save details' }).click()
+  await expect(page.getByText('checkout is no longer in project default')).toBeVisible()
+  expect(await server.api('GET', '/api/flags')).toEqual([])
+})
+
+test('details saved during a rules save leave the rules editable', async ({ page, server }) => {
+  await server.api('PUT', '/api/flags/checkout', {})
+  await signIn(page)
+  await open(page, 'Flags')
+  await page.getByRole('button', { name: 'checkout No description' }).click()
+  let release = () => {}
+  const held = new Promise<void>((resolve) => (release = resolve))
+  await page.route('**/api/environments/production/flags/checkout', async (route) => {
+    await held
+    await route.continue()
+  })
+  await page.getByLabel('Default JSON').fill('1')
+  await saveInProduction(page)
+  await page.getByRole('button', { name: 'Edit details' }).click()
+  await page.getByRole('form', { name: 'Flag details' }).getByLabel('Owner').fill('Ops')
+  await page.getByRole('button', { name: 'Save details' }).click()
+  await expect(page.getByText('Owner: Ops')).toBeVisible()
+  release()
+  const saved = async () => (await server.api('GET', '/api/flags'))[0].environments.production.default
+  await expect.poll(saved).toBe(1)
+  await expect(page.getByRole('status')).toContainText('rules saved')
+  await page.getByLabel('Default JSON').fill('2')
+  await saveInProduction(page)
+  await expect.poll(saved).toBe(2)
+})
+
+test('an environment marked as production shows the differences before a save', async ({ page, server }) => {
+  await server.api('PUT', '/api/environments/live', { name: 'Live' })
+  await server.api('PUT', '/api/flags/checkout', {})
+  const saved = async () => (await server.api('GET', '/api/flags'))[0].environments.live.default
+  await signIn(page)
+  await open(page, 'Environments')
+  await page.getByRole('switch', { name: 'Live is production' }).click()
+  await expect(page.getByRole('switch', { name: 'Live is production' })).toBeChecked()
+  await open(page, 'Flags')
+  await page.getByRole('button', { name: 'checkout No description' }).click()
+  await page.locator('.detail').getByRole('button', { name: 'Live' }).click()
+  await page.getByLabel('Default JSON').fill('1')
+  await page.getByRole('button', { name: 'Save rules' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Save checkout in live?' })
+  await expect(dialog.getByRole('row', { name: /default changed false 1/ })).toBeVisible()
+  await dialog.getByRole('button', { name: 'Cancel' }).click()
+  await expect(dialog).toBeHidden()
+  expect(await saved()).toBe(false)
+  await expect(page.getByLabel('Default JSON')).toHaveValue('1')
+
+  await page.getByRole('button', { name: 'Save rules' }).click()
+  await dialog.getByRole('button', { name: 'Save in live' }).click()
+  await expect.poll(saved).toBe(1)
+
+  await server.api('PUT', '/api/environments/live', { name: 'Live', production: false })
+  await page.reload()
+  await open(page, 'Flags')
+  await page.getByRole('button', { name: 'checkout No description' }).click()
+  await page.locator('.detail').getByRole('button', { name: 'Live' }).click()
+  await page.getByLabel('Default JSON').fill('2')
+  await page.getByRole('button', { name: 'Save rules' }).click()
+  await expect.poll(saved).toBe(2)
+})
+
+test('the production review follows late edits and starts at the title', async ({ page, server }) => {
+  const rules = Array.from({ length: 6 }, (_, i) => ({ conditions: [{ attr: 'id', op: 'eq', value: String(i) }], value: i }))
+  await server.api('PUT', '/api/flags/checkout', {})
+  await server.api('PUT', '/api/environments/staging', { name: 'Staging' })
+  await server.api('PUT', '/api/environments/staging/flags/checkout', { enabled: true, default: false, rules })
+  await signIn(page)
+  await open(page, 'Flags')
+  await page.getByRole('button', { name: 'checkout No description' }).click()
+  await page.getByLabel('Copy the state from another environment into the editor').selectOption('staging')
+  let release = () => {}
+  const held = new Promise<void>((resolve) => (release = resolve))
+  await page.route('**/api/projects/default/environments/production/change-requests', async (route) => {
+    await held
+    await route.continue()
+  })
+  await page.getByRole('button', { name: 'Save rules' }).click()
+  await expect(page.getByRole('button', { name: 'Save rules' })).toBeDisabled()
+  await page.getByLabel('Default JSON').fill('7')
+  release()
+  const dialog = page.getByRole('dialog', { name: 'Save checkout in production?' })
+  await expect(dialog.getByRole('row', { name: /default changed false 7/ })).toBeVisible()
+  await expect(dialog.getByText('Save checkout in production?')).toBeInViewport()
+  await dialog.getByRole('button', { name: 'Save in production' }).click()
+  await expect.poll(async () => (await server.api('GET', '/api/flags'))[0].environments.production.default).toBe(7)
 })

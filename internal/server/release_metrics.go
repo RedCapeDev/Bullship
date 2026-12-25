@@ -78,7 +78,7 @@ func (a *App) checkSafeguards(p auth.Principal, safeguards []Safeguard) error {
 			if s.Op != "" || s.Value != nil {
 				return invalid("a signal safeguard has no op or value")
 			}
-			if err := validateFilters(s.Filters); err != nil {
+			if err := validateFilters(s.Filters, nil); err != nil {
 				return err
 			}
 			continue

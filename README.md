@@ -15,6 +15,7 @@ Built for Kubernetes. Runs from a Helm chart. Stores everything in one SQLite fi
 [![Helm](https://img.shields.io/badge/Helm-chart-ee7b2a?style=for-the-badge&logo=helm&logoColor=white)](charts/bullship)
 [![Kubernetes](https://img.shields.io/badge/Pod%20Security-restricted-15273f?style=for-the-badge&logo=kubernetes&logoColor=white)](charts/bullship/values.yaml)
 
+[Website](https://bullship.cc) ·
 [Install](#install-on-kubernetes) ·
 [Docker](#run-with-docker) ·
 [SDKs](#use-the-sdks) ·
@@ -58,7 +59,7 @@ kubectl create secret generic bullship-admin --from-literal=admin-token=$(openss
 ```
 
 ```bash
-helm install bullship oci://ghcr.io/redcapedev/charts/bullship --version 0.3.0 --set auth.existingSecret=bullship-admin
+helm install bullship oci://ghcr.io/redcapedev/charts/bullship --version 0.4.0 --set auth.existingSecret=bullship-admin
 ```
 
 The output tells you how to open the UI and get the admin token. The
@@ -75,7 +76,7 @@ openssl rand -hex 32 > admin-token
 docker run --rm -p 127.0.0.1:8080:8080 -v bullship-data:/data \
   -v "$PWD/admin-token:/run/secrets/admin-token:ro" \
   -e BULLSHIP_ADMIN_TOKEN_FILE=/run/secrets/admin-token \
-  ghcr.io/redcapedev/bullship:0.3.0
+  ghcr.io/redcapedev/bullship:0.4.0
 ```
 
 Open http://localhost:8080 and sign in with the token in `admin-token`.

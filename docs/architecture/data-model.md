@@ -47,7 +47,7 @@ Connected clients exist in memory only. Evaluation counters are in memory and re
 
 | Table | Key | Holds |
 |---|---|---|
-| `flags` | `key` | `description`, `project`, `created_at` |
+| `flags` | `key` | `description`, `project`, `owner`, `purpose`, `remove_by`, `created_at` |
 | `flag_env` | `flag_key`, `env_key` | `enabled`, `def` (the default), `rules`, `version` |
 | `flag_env_versions` | `flag_key`, `env_key` | The last version of a removed flag state, so that versions never repeat |
 | `deleted_flags` | `flag_key` | The project of a deleted flag, for change request protection |
@@ -80,6 +80,9 @@ Migrations are the ordered list `migrations` in `internal/database/migrate.go`. 
 - A database with a higher `user_version` than the binary knows is refused.
 - A step on `develop` or `main` is never edited or moved. A schema change is a new step at the end.
 - Step 17 creates the code reference tables and step 18 creates `webhooks`.
+- Step 19 adds `owner`, `purpose` and `remove_by` to `flags`.
+- Step 20 adds `production` to `environments` and sets it for the key `production`.
+- Step 21 adds `old_token_hash` and `old_token_until` to `signal_endpoints`.
 
 A new database gets the environment `production`, the project `default` and the root roles `admin`, `editor` and `viewer`.
 

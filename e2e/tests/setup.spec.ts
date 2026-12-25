@@ -37,11 +37,79 @@ test('a new segment cannot overwrite one with the same key', async ({ page, serv
   await page.getByLabel('Value JSON').fill('"PL"')
   await page.getByRole('button', { name: 'Save' }).click()
   await expect(page.getByRole('alert')).toHaveText('"beta" already exists')
-  expect(await server.api('GET', '/api/segments')).toEqual([beta])
+  expect(await server.api('GET', '/api/segments')).toEqual([{ ...beta, revision: expect.any(String) }])
 
   await page.getByLabel('Key').fill('poland')
   await page.getByRole('button', { name: 'Save' }).click()
   await expect(row(page, 'poland')).toBeVisible()
+})
+
+test('editing a used segment shows the affected flags and keeps the change of another person', async ({ page, server }) => {
+  const beta = { name: 'Beta', description: '', project: '', conditions: [
+    { attr: 'plan', op: 'in', value: ['pro', 'team'] },
+    { attr: 'app', op: 'semver_gte', value: '2.0' },
+    { attr: 'seats', op: 'gt', value: 5 },
+  ] }
+  const stored = async () => (await server.api('GET', '/api/segments'))[0]
+  await server.api('PUT', '/api/segments/beta', beta)
+  await server.api('PUT', '/api/flags/checkout', {})
+  await server.api('PUT', '/api/environments/production/flags/checkout', { enabled: true, default: false, rules: [{ segments: ['beta'], value: true }] })
+  await signIn(page)
+  await open(page, 'Segments')
+  await page.getByRole('button', { name: 'Edit beta' }).click()
+  const form = page.getByRole('form', { name: 'Edit beta' })
+  await expect(form.getByLabel('Key')).toHaveValue('beta')
+  await expect(form.getByLabel('Key')).not.toBeEditable()
+
+  await form.getByLabel('Name').fill('Beta users')
+  await form.getByRole('button', { name: 'Save' }).click()
+  await expect(form).toBeHidden()
+  expect(await stored()).toMatchObject({ ...beta, name: 'Beta users' })
+
+  await page.getByRole('button', { name: 'Edit beta' }).click()
+  await form.getByLabel('Value JSON').first().fill('["pro"]')
+  await form.getByRole('button', { name: 'Save' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Save beta?' })
+  await expect(dialog.getByRole('listitem')).toHaveText(['checkout in production Production'])
+  await expect(dialog).toContainText('Flags in projects you cannot see may also use it.')
+  await page.keyboard.press('Escape')
+  await expect(form.getByRole('button', { name: 'Save' })).toBeFocused()
+  expect((await stored()).conditions[0].value).toEqual(['pro', 'team'])
+
+  await server.api('PUT', '/api/segments/beta', { ...beta, name: 'Changed elsewhere' })
+  await form.getByRole('button', { name: 'Save' }).click()
+  await dialog.getByRole('button', { name: 'Save segment' }).click()
+  await expect(form.getByText('beta changed after you opened it')).toBeVisible()
+  await expect(form.getByLabel('Value JSON').first()).toHaveValue('["pro"]')
+  expect((await stored()).name).toBe('Changed elsewhere')
+
+  await page.route('**/api/segments', (route) => route.abort(), { times: 1 })
+  await form.getByRole('button', { name: 'Load current segment' }).click()
+  await expect(form.getByLabel('Value JSON').first()).toHaveValue('["pro"]')
+  await form.getByRole('button', { name: 'Load current segment' }).click()
+  await expect(form.getByLabel('Name')).toHaveValue('Changed elsewhere')
+  await form.getByLabel('Value JSON').first().fill('["pro"]')
+  await form.getByRole('button', { name: 'Save' }).click()
+  await dialog.getByRole('button', { name: 'Save segment' }).click()
+  await expect(form).toBeHidden()
+  expect((await stored()).conditions).toEqual([{ attr: 'plan', op: 'in', value: ['pro'] }, ...beta.conditions.slice(1)])
+
+  let release = () => {}
+  const held = new Promise<void>((resolve) => (release = resolve))
+  await page.route('**/api/segments/beta/usage', async (route) => {
+    await held
+    await route.continue()
+  })
+  await page.getByRole('button', { name: 'Edit beta' }).click()
+  await form.getByLabel('Operator').last().selectOption('contains')
+  await expect(form.getByLabel('Value text').last()).toHaveValue('5')
+  await form.getByRole('button', { name: 'Save' }).click()
+  await expect(page.getByRole('button', { name: 'New segment' })).toBeDisabled()
+  await expect(row(page, 'beta').getByRole('button', { name: 'Delete' })).toBeDisabled()
+  release()
+  await dialog.getByRole('button', { name: 'Save segment' }).click()
+  await expect(form).toBeHidden()
+  expect((await stored()).conditions[2]).toEqual({ attr: 'seats', op: 'contains', value: '5' })
 })
 
 test('a segment is deleted only after a confirmation', async ({ page, server }) => {
@@ -54,4 +122,35 @@ test('a segment is deleted only after a confirmation', async ({ page, server }) 
   await row(page, 'beta').getByRole('button', { name: 'Delete' }).click()
   await row(page, 'beta').getByRole('button', { name: 'Delete' }).click()
   await expect(page.getByText('No segments yet')).toBeVisible()
+})
+
+test('a signal token and a webhook secret are rotated in the panel', async ({ page, server }) => {
+  const { token } = await server.api('PUT', '/api/signal-endpoints/alerts', { name: 'Alerts' })
+  const { secret } = await server.api('PUT', '/api/webhooks/feed', { url: 'http://127.0.0.1:9/feed', enabled: false })
+  const signal = async (key: string) => (await server.send('POST', '/api/signals/alerts', {}, key)).status
+  await signIn(page)
+  await open(page, 'Signals')
+  await page.getByRole('button', { name: 'Rotate token of alerts' }).click()
+  const tokenDialog = page.getByRole('dialog', { name: 'Rotate the token of alerts?' })
+  await tokenDialog.getByLabel('Old token').selectOption('Keep it for 24 hours')
+  await tokenDialog.getByRole('button', { name: 'Rotate token' }).click()
+  await expect(tokenDialog).toBeHidden()
+  const second = await page.locator('.secret code').innerText()
+  await expect(page.getByText('Old token works until')).toBeVisible()
+  expect([await signal(token), await signal(second)]).toEqual([202, 202])
+
+  await expect(page.getByRole('button', { name: 'Rotate token of alerts' })).toBeDisabled()
+  await page.getByRole('button', { name: 'Done' }).click()
+  await page.getByRole('button', { name: 'Rotate token of alerts' }).click()
+  await expect(tokenDialog).toContainText('That one stops now in any case')
+  await tokenDialog.getByRole('button', { name: 'Rotate token' }).click()
+  await expect(tokenDialog).toBeHidden()
+  const third = await page.locator('.secret code').innerText()
+  expect([await signal(token), await signal(second), await signal(third)]).toEqual([401, 401, 202])
+
+  await open(page, 'Webhooks')
+  await page.getByRole('button', { name: 'Rotate secret of feed' }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Rotate secret' }).click()
+  await expect(page.locator('.secret code')).toHaveText(/^bs_whsec_/)
+  await expect(page.locator('.secret code')).not.toHaveText(secret)
 })
