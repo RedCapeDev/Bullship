@@ -298,7 +298,7 @@
   {#if detail && detailState}
     <section class="panel detail">
       <div class="panel-head">
-        <div><b class="mono">{detail.key}</b><small>{detail.description || 'No description'}</small></div>
+        <div class="name"><b class="mono">{detail.key}</b><small>{detail.description || 'No description'}</small></div>
         <button class="secondary" type="button" onclick={() => detail = null}>Close</button>
       </div>
       <div class="tabs">
@@ -308,8 +308,8 @@
       </div>
       {#key `${detail.key}/${detailEnv}`}
       <form class="rules" bind:this={rulesForm} onsubmit={(ev) => ev.preventDefault()}>
-      <label><input type="checkbox" bind:checked={detailState.enabled} /> Enabled</label>
-      <label>Default JSON<input {@attach jsonInput(detailState.default, (value) => { if (detailState) detailState.default = value })} /></label>
+      <label class="enabled"><input type="checkbox" bind:checked={detailState.enabled} /> Enabled</label>
+      <div class="fields"><label>Default JSON<input {@attach jsonInput(detailState.default, (value) => { if (detailState) detailState.default = value })} /></label></div>
       <RuleEditor bind:rules={detailState.rules} segments={db.segments} project={detail.project} />
       </form>
       {/key}
@@ -394,7 +394,12 @@
 <style>
   .stale { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
   .stale p { margin: 0; }
+  .name { display: grid; gap: 4px; }
+  .name b { overflow-wrap: anywhere; text-transform: none; letter-spacing: 0; }
+  .detail .tabs { align-self: flex-start; }
   .rules { display: contents; }
+  .enabled { align-self: flex-start; display: flex; align-items: center; gap: 8px; }
+  .enabled input { accent-color: var(--accent); }
   .draft { display: grid; gap: 10px; padding: 14px; border: 1px solid var(--steel-line); border-radius: 14px; font-size: 13px; }
   .tools { display: flex; flex-wrap: wrap; gap: 8px; }
   .experiment { align-self: flex-start; max-width: 100%; margin-top: 3px; border: 1px solid var(--steel-line); background: var(--steel-wash); }

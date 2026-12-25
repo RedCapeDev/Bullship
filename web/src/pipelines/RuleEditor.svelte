@@ -28,9 +28,7 @@
   {#each rules as rule, i (i)}
     <div class="rule-card">
       <div class="panel-head"><b>Rule {i + 1}</b>
-        <div>
-          <button class="secondary" type="button" onclick={() => rules = rules.filter((_, n) => n !== i)}>Remove</button>
-        </div>
+        <button class="secondary" type="button" onclick={() => rules = rules.filter((_, n) => n !== i)}>Remove</button>
       </div>
       {#each rule.conditions as condition, ci (ci)}
         <div class="fields">
@@ -52,22 +50,24 @@
         </div>
       {/each}
       <button class="secondary" type="button" onclick={() => addCondition(i)}>Add condition</button>
-      <label>Segments
-        <select multiple value={rule.segments ?? []} onchange={(e) => {
-          rule.segments = Array.from(e.currentTarget.selectedOptions).map((o) => o.value)
-        }}>
-          {#each segments.filter((s) => s.project === '' || s.project === project) as segment (segment.key)}
-            <option value={segment.key}>{segment.name || segment.key}</option>
-          {/each}
-        </select>
-      </label>
-      <label>Value JSON
-        <input {@attach jsonInput(rule.value, (value) => (rule.value = value))} />
-      </label>
-      <label>Rollout
-        <input type="range" min="0" max="100" step="0.01" value={rule.rollout?.percent ?? 100} oninput={(e) => setRollout(rule, Number(e.currentTarget.value))} />
-        <small>{rule.rollout?.percent ?? 100}%</small>
-      </label>
+      <div class="fields">
+        <label>Segments
+          <select multiple value={rule.segments ?? []} onchange={(e) => {
+            rule.segments = Array.from(e.currentTarget.selectedOptions).map((o) => o.value)
+          }}>
+            {#each segments.filter((s) => s.project === '' || s.project === project) as segment (segment.key)}
+              <option value={segment.key}>{segment.name || segment.key}</option>
+            {/each}
+          </select>
+        </label>
+        <label>Value JSON
+          <input {@attach jsonInput(rule.value, (value) => (rule.value = value))} />
+        </label>
+        <label>Rollout
+          <input type="range" min="0" max="100" step="0.01" value={rule.rollout?.percent ?? 100} oninput={(e) => setRollout(rule, Number(e.currentTarget.value))} />
+          <small>{rule.rollout?.percent ?? 100}%</small>
+        </label>
+      </div>
       {#if rule.variants?.length}
         <div class="panel-head"><b>Variants</b></div>
         {#each rule.variants as variant, vi (vi)}
@@ -83,3 +83,15 @@
   {/each}
   <button class="secondary" type="button" onclick={addRule}>Add rule</button>
 </div>
+
+<style>
+  .rule-editor, .rule-card { display: flex; flex-direction: column; gap: 14px; }
+  .rule-card { padding: 16px; border: 1px solid var(--line-strong); border-radius: var(--r-field); }
+  .rule-editor > button, .rule-card > button { align-self: flex-start; }
+  .fields { align-items: start; }
+  .fields > button { place-self: end start; }
+  select[multiple] { height: 84px; padding: 6px; background-image: none; }
+  select[multiple] option { padding: 4px 8px; border-radius: 6px; background: transparent; }
+  select[multiple] option:checked { background: var(--accent); color: var(--on-accent); }
+  input[type='range'] { padding: 0; accent-color: var(--accent); }
+</style>
