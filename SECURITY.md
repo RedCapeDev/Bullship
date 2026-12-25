@@ -43,7 +43,7 @@ The steps for TLS, the first admin, network rules, keys and audit are in
 
 ## What the project checks
 
-The `security` workflow runs on each pull request, on `main` and every week:
+The `security` workflow runs on each pull request, on `develop` and `main`, and every week:
 
 - `govulncheck` and `npm audit` for known vulnerabilities in the dependencies,
 - Trivy for secrets in the files, for unsafe settings in the Dockerfile and the
@@ -63,15 +63,19 @@ SBOM attestation.
 ```bash
 cosign verify ghcr.io/redcapedev/bullship:0.2.0 \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
-  --certificate-identity-regexp '^https://github\.com/(?i)redcapedev/bullship/\.github/workflows/release\.yml@refs/tags/v'
+  --certificate-identity-regexp '^https://github\.com/(?i)redcapedev/bullship/\.github/workflows/release\.yml@refs/heads/main$'
 ```
 
 ```bash
 cosign verify ghcr.io/redcapedev/charts/bullship:0.2.0 \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
-  --certificate-identity-regexp '^https://github\.com/(?i)redcapedev/bullship/\.github/workflows/release\.yml@refs/tags/v'
+  --certificate-identity-regexp '^https://github\.com/(?i)redcapedev/bullship/\.github/workflows/release\.yml@refs/heads/main$'
 ```
 
-The organization was named `bullship-industries` when `0.1.0` and `0.1.1` were
-signed. To verify them, write `bullship-industries` instead of `redcapedev` in
-`--certificate-identity-regexp`. The image and chart addresses stay as above.
+`0.1.0` and `0.1.1` were signed under the old name of the organization, by a
+workflow that ran on a tag. To verify them, use the image and chart addresses
+above with this option:
+
+```bash
+  --certificate-identity-regexp '^https://github\.com/(?i)bullship-industries/bullship/\.github/workflows/release\.yml@refs/tags/v'
+```

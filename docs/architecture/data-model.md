@@ -78,7 +78,7 @@ Migrations are the ordered list `migrations` in `internal/database/migrate.go`. 
 
 - At start, the server runs all pending steps in one transaction. A failed step leaves the database unchanged, and the server does not start.
 - A database with a higher `user_version` than the binary knows is refused.
-- A step on `main` is never edited or moved. A schema change is a new step at the end.
+- A step on `develop` or `main` is never edited or moved. A schema change is a new step at the end.
 - Step 17 creates the code reference tables and step 18 creates `webhooks`.
 
 A new database gets the environment `production`, the project `default` and the root roles `admin`, `editor` and `viewer`.
