@@ -17,6 +17,7 @@
   import ReleasePanel from '../components/ReleasePanel.svelte'
   import StateHistory from '../components/StateHistory.svelte'
   import JsonDiff from '../components/JsonDiff.svelte'
+  import { stateContent } from '../lib/diff'
   import CodeReferences from '../components/CodeReferences.svelte'
   import FlagFields, { purposes } from '../components/FlagFields.svelte'
 
@@ -168,7 +169,6 @@
     draftSource = source
   }
 
-  const content = (state?: State) => state && { enabled: state.enabled, default: state.default, rules: state.rules }
 
   async function reloadDetail() {
     await refresh()
@@ -401,7 +401,7 @@
             <p>Loaded from {draftSource}. Nothing has changed in {detailEnv} yet. Save the rules to apply this:</p>
             <button class="secondary" type="button" onclick={() => selectDetailEnv(detailEnv)}>Discard</button>
           </div>
-          <JsonDiff before={content(detail.environments[detailEnv])} after={content(detailState)} />
+          <JsonDiff before={stateContent(detail.environments[detailEnv])} after={stateContent(detailState)} />
         </div>
       {/if}
       {#if detailError}<p class="error" role="alert">{detailError}</p>{/if}
@@ -468,7 +468,7 @@
     {@const { flag, env, draft } = review}
     <b id="review-title">Save {flag.key} in {env}?</b>
     <p>This applies at once in a production environment.</p>
-    <section><JsonDiff before={content(flag.environments[env])} after={content(draft)} /></section>
+    <section><JsonDiff before={stateContent(flag.environments[env])} after={stateContent(draft)} /></section>
     <footer>
       <button class="secondary" type="button" onclick={() => (review = null)}>Cancel</button>
       <button class="primary" type="button" onclick={() => writeState(flag, env, draft)}>Save in {env}</button>

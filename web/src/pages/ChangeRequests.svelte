@@ -11,6 +11,7 @@
     me,
     putCRSettings,
     type ChangeRequest,
+    type Change,
     type CRSettings,
     type Env,
     type Project,
@@ -18,6 +19,8 @@
   } from '../api'
   import { db, errMsg, notify, ui } from '../store.svelte'
   import Spinner from '../Spinner.svelte'
+  import JsonDiff from '../components/JsonDiff.svelte'
+  import { stateContent } from '../lib/diff'
 
   type SettingRow = CRSettings & { error: string; saving: boolean; loaded: boolean }
 
@@ -39,6 +42,10 @@
   const selected = $derived(requests.find((cr) => cr.id === selectedID) ?? null)
   const terminal = (state: ChangeRequest['state']) =>
     ['applied', 'rejected', 'cancelled', 'conflict', 'failed'].includes(state)
+  const clearedState = { enabled: false, default: false, rules: [] }
+  const targetState = (change: Change) => (change.op === 'clear_state' ? clearedState : change.payload)
+  const liveState = (cr: ChangeRequest, change: Change) =>
+    db.flags.find((flag) => flag.key === change.flag && flag.project === cr.project)?.environments[cr.env]
   const isForbidden = (e: unknown) =>
     typeof e === 'object' && e !== null && 'status' in e && e.status === 403
 
@@ -276,11 +283,22 @@
             </div>
             <p class="dim">Created by {authorName(selected.author_id)} · {new Date(selected.created_at).toLocaleString()}</p>
             {#if selected.scheduled_at}<p class="dim">Scheduled for {new Date(selected.scheduled_at).toLocaleString()}</p>{/if}
-            <h3>Changes</h3>
+            <h3>{terminal(selected.state) ? 'Requested state' : 'Changes to the live state'}</h3>
             {#each selected.changes as change (change.flag)}
+              {@const live = liveState(selected, change)}
               <article class="change">
                 <div><b class="mono">{change.flag}</b><span class="pill">{change.op.replace('_', ' ')}</span></div>
-                {#if change.payload}<pre>{JSON.stringify(change.payload, null, 2)}</pre>{/if}
+                {#if terminal(selected.state) || !live}
+                  {#if !terminal(selected.state)}
+                    <p class="error" role="alert">{change.flag} is no longer in {selected.project}. This request cannot be applied.</p>
+                  {/if}
+                  {#if change.payload}<pre>{JSON.stringify(change.payload, null, 2)}</pre>{/if}
+                {:else}
+                  {#if live.version !== change.base_version}
+                    <p class="error" role="alert">{change.flag} changed after this request was written (version {change.base_version}, now {live.version}). Applying the request will end in a conflict.</p>
+                  {/if}
+                  <JsonDiff before={stateContent(live)} after={stateContent(targetState(change))} />
+                {/if}
               </article>
             {/each}
             {#if selected.error}<p class="error" role="alert">{selected.error}</p>{/if}

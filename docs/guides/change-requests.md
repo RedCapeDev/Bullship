@@ -69,6 +69,8 @@ Of the built-in roles only `admin` has `changerequest.approve`. See [access cont
 
 Each request has a `revision`, a hash of the title, the changes and the segments the changes use. An approval must send the `revision` that the reviewer read. If the request was edited since, the approval returns 409.
 
+For an open request the web UI shows the differences between the live flag state and the requested state. It warns when a flag state changed after the request was written, because an apply then ends in `conflict`. A finished request shows the requested state.
+
 A request moves to `approved` when the number of distinct approvals reaches `required_approvals`. Raising `required_approvals` also applies to requests that are already approved: a manual apply returns 409 and a scheduled apply ends in `failed`. Edit the request to start a new review.
 
 ## Apply and schedule
