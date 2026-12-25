@@ -10,6 +10,7 @@
     type Action,
     type ActionRun,
     type ActionSet,
+    type ActionSetCheck,
     type Condition,
     type ServiceAccount,
     type SignalEndpoint,
@@ -21,7 +22,7 @@
   import Spinner from '../Spinner.svelte'
 
   type FilterRow = { attr: string; op: string; value: string }
-  type SetForm = Omit<ActionSet, 'filters' | 'last_fired_at'> & { filters: FilterRow[] }
+  type SetForm = Omit<ActionSet, 'filters' | 'last_fired_at' | 'problems'> & { filters: FilterRow[] }
 
   let endpoints = $state<SignalEndpoint[]>([])
   let sets = $state<ActionSet[]>([])
@@ -44,8 +45,15 @@
   let payloads = $state<SignalRecord[] | null>(null)
   let runsOf = $state('')
   let runs = $state<ActionRun[] | null>(null)
+  let checkingKey = $state('')
+  let checking = $derived(sets.find((s) => s.key === checkingKey))
+  let checkPayload = $state('')
+  let checkResult = $state<ActionSetCheck | null>(null)
+  let checkError = $state('')
+  let checkBusy = $state(false)
 
   const url = (key: string) => `${location.origin}/api/signals/${key}`
+  const target = (a: Action) => `${a.project}/${a.env}/${a.flag}`
   const when = (at: string) => new Date(at).toLocaleString()
 
   onMount(() => void load())
@@ -55,6 +63,7 @@
     error = ''
     try {
       ;[endpoints, sets, accounts] = await Promise.all([signalEndpoints.list(), actionSets.list(), listServiceAccounts()])
+      checkResult = null
     } catch (e) {
       error = errMsg(e)
     } finally {
@@ -155,6 +164,48 @@
     } catch (e) {
       notify(errMsg(e), 'err')
       runsOf = ''
+    }
+  }
+
+  async function openCheck(set: ActionSet) {
+    checkingKey = set.key
+    checkResult = null
+    checkError = ''
+    checkPayload = ''
+    checkBusy = true
+    try {
+      const [latest] = await signalEndpoints.signals(set.endpoint)
+      if (checkingKey === set.key) checkPayload = JSON.stringify(latest?.payload ?? { status: 'firing' }, null, 2)
+    } catch (e) {
+      if (checkingKey === set.key) checkError = errMsg(e)
+    } finally {
+      if (checkingKey === set.key) checkBusy = false
+    }
+  }
+
+  async function runCheck(ev: SubmitEvent) {
+    ev.preventDefault()
+    const key = checkingKey
+    checkResult = null
+    checkError = ''
+    let payload: unknown
+    try {
+      payload = JSON.parse(checkPayload)
+    } catch {
+      payload = null
+    }
+    if (typeof payload !== 'object' || payload === null || Array.isArray(payload)) {
+      checkError = 'The payload must be a JSON object'
+      return
+    }
+    checkBusy = true
+    try {
+      const result = await actionSets.check(key, payload)
+      if (checkingKey === key) checkResult = result
+    } catch (e) {
+      if (checkingKey === key) checkError = errMsg(e)
+    } finally {
+      if (checkingKey === key) checkBusy = false
     }
   }
 
@@ -429,16 +480,20 @@
   {/if}
 
   <div class="table" aria-busy={loading}>
-    <div class="grid" style="--cols: minmax(0,1.5fr) minmax(0,1fr) 90px 90px 170px 220px; --min: 900px">
+    <div class="grid" style="--cols: minmax(0,1.5fr) minmax(0,1fr) 90px 90px 170px 290px; --min: 970px">
       <div class="tr th"><span>Action set</span><span>Endpoint</span><span>State</span><span>Cooldown</span><span>Last fired</span><span></span></div>
       {#each sets as s (s.key)}
         <div class="tr">
-          <div class="cell"><b class="mono">{s.key}</b><small>{s.name}</small></div>
+          <div class="cell">
+            <b class="mono">{s.key}</b><small>{s.name}</small>
+            {#each s.problems as p}<small class="problem">{target(p.action)}: {p.error}</small>{/each}
+          </div>
           <span class="mono clip">{s.endpoint}</span>
-          <div><span class="pill">{s.enabled ? 'Enabled' : 'Disabled'}</span></div>
+          <div><span class="pill" class:failed={s.enabled && s.problems.length > 0}>{!s.enabled ? 'Disabled' : s.problems.length ? 'Broken' : 'Enabled'}</span></div>
           <span class="dim">{s.cooldown_seconds}s</span>
           <span class="dim">{s.last_fired_at ? when(s.last_fired_at) : 'Never'}</span>
           <div class="row-end">
+            <button class="sm" type="button" aria-label="Check {s.key}" onclick={() => openCheck(s)}>Check</button>
             <button class="sm" type="button" onclick={() => showRuns(s.key)}>Runs</button>
             <button class="sm" type="button" onclick={() => editSet(s)}>Edit</button>
             <RowDelete onconfirm={() => remove(() => actionSets.del(s.key), `${s.key} deleted`)} />
@@ -449,6 +504,32 @@
       {/each}
     </div>
   </div>
+
+  {#if checking}
+    <form class="panel" aria-label="Check {checking.key}" onsubmit={runCheck}>
+      <div class="panel-head"><b>Check {checking.key}</b><small>Nothing runs and no flag changes</small></div>
+      <label class="payload">Payload<textarea class="mono" rows="8" required readonly={checkBusy} bind:value={checkPayload} oninput={() => (checkResult = null)}></textarea></label>
+      {#if checkResult}
+        {@const { matches, filters, problems } = checkResult}
+        <div role="status">
+          <p><b>{matches ? 'This payload matches.' : 'This payload does not match, so the set would not run.'}</b></p>
+          <ul>
+            {#each filters as f}<li class:problem={!f.matches}><span class="mono">{f.attr} {f.op} {JSON.stringify(f.value)}</span>: {f.matches ? 'matches' : 'does not match'}</li>{/each}
+            {#each problems as p}<li class="problem"><span class="mono">{target(p.action)}</span>: {p.error}</li>{/each}
+          </ul>
+          {#if !problems.length}<p>The service account may write every flag in the actions.</p>{/if}
+          {#if !checking.enabled}<p>The set is disabled and does not run.</p>{/if}
+        </div>
+      {/if}
+      <div class="panel-foot">
+        <span class="error" role="alert">{checkError}</span>
+        <div>
+          <button class="secondary" type="button" onclick={() => (checkingKey = '')}>Close</button>
+          <button class="primary" type="submit" disabled={checkBusy} aria-busy={checkBusy}>{#if checkBusy}<Spinner />{/if}Check payload</button>
+        </div>
+      </div>
+    </form>
+  {/if}
 
   {#if runsOf}
     <section class="panel">
@@ -513,6 +594,9 @@
 </dialog>
 
 <style>
+  .problem, .cell .problem { color: var(--danger-text-soft); overflow-wrap: anywhere; white-space: normal; }
+  .payload textarea { padding: 12px; border: 1px solid var(--input-line); border-radius: var(--r-field); background: var(--field); color: var(--text); font-size: 12px; resize: vertical; }
+  .payload { display: grid; gap: 6px; color: var(--label); font-size: 12px; }
   .overlap { display: grid; gap: 6px; margin-bottom: 16px; }
   .fields .check { flex-direction: row; align-items: center; align-self: end; height: 42px; }
   .fields .check input { height: auto; }

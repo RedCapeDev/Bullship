@@ -67,7 +67,7 @@ Each row is a limit that the code has on purpose or for now. Add a row in the sa
 | Each request reads SQLite, also a rejected one | A flood of signals slows writes |
 | A key with a dot can have the same path as a nested value | Which one a filter sees is not defined |
 | Action runs are deleted only with their action set | The table grows. The API returns the newest 100 |
-| Deleting a service account, flag, environment or project does not check action sets | The next run fails and records why |
+| Deleting a service account, flag, environment or project does not check action sets | The Signals page marks the set as broken. The next run fails and records why |
 
 ## Release plans
 

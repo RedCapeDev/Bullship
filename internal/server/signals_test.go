@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"github.com/redcapedev/bullship/eval"
+	"github.com/redcapedev/bullship/internal/auth"
 	"github.com/redcapedev/bullship/internal/store"
 )
 
@@ -287,6 +289,7 @@ func TestSignalManagementIsAdminOnly(t *testing.T) {
 		{"PUT", "/api/action-sets/x"},
 		{"DELETE", "/api/action-sets/x"},
 		{"GET", "/api/action-sets/x/runs"},
+		{"POST", "/api/action-sets/x/check"},
 	} {
 		if code, _ := doAs(t, srv, editor, c.method, c.path, `{}`); code != 403 {
 			t.Errorf("%s %s as editor: %d, want 403", c.method, c.path, code)
@@ -456,6 +459,91 @@ func TestFailedActionIsRecordedAndOthersStillRun(t *testing.T) {
 	if len(r) != 2 || r[0].Status != "failed" || !strings.Contains(r[0].Results[3].Error, "no longer exists") {
 		t.Fatalf("run without account = %+v", r)
 	}
+}
+
+func TestActionSetProblemsAndCheck(t *testing.T) {
+	a, srv := newTestApp(t)
+	mkEndpoint(t, srv, "alertmanager")
+	sa := seedKillSwitch(t, a, srv, "admin")
+	put(t, srv, "/api/environments/spare", `{}`)
+	body := strings.Replace(actionSetBody(sa, 60), `"actions":[`, `"actions":[{"type":"enable_flag","project":"default","env":"spare","flag":"kill-switch"},`, 1)
+	put(t, srv, "/api/action-sets/s", body)
+	problems := func() []ActionProblem {
+		t.Helper()
+		code, out := do(t, srv, "GET", "/api/action-sets", "")
+		var sets []ActionSetView
+		if err := json.Unmarshal([]byte(out), &sets); code != 200 || err != nil || len(sets) != 1 || sets[0].Problems == nil {
+			t.Fatalf("list: %d %s", code, out)
+		}
+		return sets[0].Problems
+	}
+	check := func(payload string) ActionSetCheck {
+		t.Helper()
+		code, out := do(t, srv, "POST", "/api/action-sets/s/check", `{"payload":`+payload+`}`)
+		var got ActionSetCheck
+		if err := json.Unmarshal([]byte(out), &got); code != 200 || err != nil {
+			t.Fatalf("check: %d %s", code, out)
+		}
+		return got
+	}
+	if got := problems(); len(got) != 0 {
+		t.Fatalf("problems of a working set: %+v", got)
+	}
+	matched := func(c ActionSetCheck) []bool {
+		out := []bool{}
+		for _, f := range c.Filters {
+			out = append(out, f.Matches)
+		}
+		return out
+	}
+	if got := check(alertJSON(t)); !got.Matches || !slices.Equal(matched(got), []bool{true, true}) || got.Filters[0].Attr != "status" || len(got.Problems) != 0 {
+		t.Errorf("matching payload: %+v", got)
+	}
+	if got := check(`{"status":"firing"}`); got.Matches || !slices.Equal(matched(got), []bool{true, false}) {
+		t.Errorf("other payload: %+v", got)
+	}
+	runs, err := a.ActionRuns("s", 10)
+	mustNil(t, err)
+	events, err := a.store.Events(store.EventQuery{Type: "action.run"})
+	mustNil(t, err)
+	sets, err := a.ActionSets(bg)
+	mustNil(t, err)
+	if !killSwitchOn(t, a) || len(runs) != 0 || len(events) != 0 || sets[0].LastFiredAt != nil {
+		t.Errorf("a check ran the set: runs %+v, events %+v, fired %v", runs, events, sets[0].LastFiredAt)
+	}
+	for path, body := range map[string]string{"s": `{}`, "ghost": `{"payload":{}}`} {
+		want := map[string]int{"s": 400, "ghost": 404}[path]
+		if code, _ := do(t, srv, "POST", "/api/action-sets/"+path+"/check", body); code != want {
+			t.Errorf("check of %s with %s: %d, want %d", path, body, code, want)
+		}
+	}
+
+	if code, _ := do(t, srv, "DELETE", "/api/environments/spare", ""); code != 200 {
+		t.Fatalf("delete environment: %d", code)
+	}
+	if got := problems(); len(got) != 1 || got[0].Action.Env != "spare" || !strings.Contains(got[0].Error, "environment spare") {
+		t.Errorf("without the environment: %+v", got)
+	}
+	if code, _ := do(t, srv, "DELETE", "/api/flags/kill-switch", ""); code != 200 {
+		t.Fatalf("delete flag: %d", code)
+	}
+	if got := problems(); len(got) != 2 || !strings.Contains(got[1].Error, "flag kill-switch") {
+		t.Errorf("without the flag: %+v", got)
+	}
+	viewer := auth.ServiceAccountUpdate{RootRole: stringPtr("viewer")}
+	_, err = a.authz.UpdateServiceAccount(bg, sa, viewer)
+	mustNil(t, err)
+	if got := problems(); len(got) != 2 || !strings.Contains(got[0].Error, "forbidden") {
+		t.Errorf("without the permission: %+v", got)
+	}
+	mustNil(t, a.authz.DeleteServiceAccount(bg, sa))
+	if got := check(alertJSON(t)); !got.Matches || len(got.Problems) != 2 || !strings.Contains(got.Problems[0].Error, "no longer exists") {
+		t.Errorf("without the account: %+v", got)
+	}
+	if code, _ := do(t, srv, "PUT", "/api/action-sets/s", body); code != 400 {
+		t.Errorf("save a broken set as enabled: %d, want 400", code)
+	}
+	put(t, srv, "/api/action-sets/s", strings.Replace(body, `"enabled":true`, `"enabled":false`, 1))
 }
 
 func TestNoopWhenAlreadyInTargetState(t *testing.T) {
