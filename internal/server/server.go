@@ -117,6 +117,7 @@ func New(cfg config.Config) (*App, error) {
 	a.ops.started = time.Now()
 	a.sched = scheduler.New(db, func() time.Time { return a.now() })
 	a.sched.Every("audit.purge", 24*time.Hour, a.purgeAudit)
+	a.sched.Every("logs.purge", 24*time.Hour, pipes.PurgeLogs)
 	a.sched.Every("insights.flush", insightsFlushEvery, func(ctx context.Context) error { return a.flushInsights(ctx, a.now()) })
 	a.sched.Every("insights.rollup", insightsRollupEvery, func(ctx context.Context) error { return rollupCounts(ctx, a.db, a.now()) })
 	st.InitCR(a.sched, func() time.Time { return a.now() })

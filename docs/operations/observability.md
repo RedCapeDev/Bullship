@@ -53,7 +53,7 @@ increase(bullship_background_runs_total{result="failed"}[30m]) > 0
 | `cr.apply` | [Scheduled change requests](../guides/change-requests.md) at their time | The request ended in `conflict` or `failed`, so the flags did not change, or it had an internal error |
 | `release.advance` | Timed steps of [release plans](../guides/release-templates.md) | The step was refused and the plan is paused, or it had an internal error |
 | `webhook` | Delivery attempts of [webhooks](../guides/webhooks.md), without tests | The receiver did not accept the events, or there was an internal error. Bullship tries again until it [disables the webhook](../guides/webhooks.md#delivery-and-retries). The counter then stays the same |
-| `audit.purge`, `experiments.purge`, `insights.flush`, `insights.rollup` | Regular tasks | The task had an error. It runs again at its next time |
+| `audit.purge`, `experiments.purge`, `insights.flush`, `insights.rollup`, `logs.purge` | Regular tasks | The task had an error. It runs again at its next time |
 
 The counters start at 0 with the server. The log and the [audit events](../guides/audit.md) name the action set, request, plan or webhook.
 

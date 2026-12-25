@@ -169,7 +169,7 @@ curl "$BULLSHIP_URL/api/action-sets/disable-checkout/runs" -H "Authorization: Be
 [{"id":1,"action_set":"disable-checkout","at":"2026-12-24T19:27:38.216Z","signal_id":1,"status":"ok","results":[{"action":{"type":"disable_flag","project":"default","env":"production","flag":"new-checkout"},"changed":true}]}]
 ```
 
-A failed action has an `error` string in its result. The response holds the newest 100 runs.
+A failed action has an `error` string in its result. Bullship keeps the newest 100 runs of each action set. The [audit log](audit.md) has the older ones.
 
 ## Rotate the token
 
