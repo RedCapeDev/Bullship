@@ -36,16 +36,18 @@ A process that starts while the server is down has no flags. The Go SDK can keep
 
 | SDK | 401 or 403 | Longest reconnect wait | Honours `Retry-After` | Replaces a silent stream after | Reports errors through |
 |---|---|---|---|---|---|
-| Go | retries forever | 30 s, configurable | no | 50 s | `OnError` |
-| TypeScript | stops, `ready()` rejects | 30 s, configurable | yes, capped at the longest wait | 50 s, configurable | `ready()`; `onError` covers only experiment events and [storage](typescript.md#keep-values-across-restarts) |
-| Python | stops, `ready()` raises | 30 s, configurable | no | 50 s, configurable | `on_error` |
-| Java | stops, `ready()` throws | 30 s, configurable | no | 50 s | `java.util.logging` |
-| .NET | stops, `ReadyAsync` throws | 30 s, configurable | no | 50 s, configurable | `onError`, else stderr |
-| Rust | stops, `ready` returns `Err` | 30 s | no | 50 s | stderr |
-| PHP | `run()` throws | 30 s, configurable | no | 55 s | `error_log` |
-| Ruby | stops, `ready` raises | 30 s, configurable | no | 50 s, configurable | `on_error`, else stderr |
+| Go | retries forever | 30 s, configurable | yes | 50 s | `OnError` |
+| TypeScript | stops, `ready()` rejects | 30 s, configurable | yes | 50 s, configurable | `ready()`; `onError` covers only experiment events and [storage](typescript.md#keep-values-across-restarts) |
+| Python | stops, `ready()` raises | 30 s, configurable | yes | 50 s, configurable | `on_error` |
+| Java | stops, `ready()` throws | 30 s, configurable | yes | 50 s, configurable | `java.util.logging` |
+| .NET | stops, `ReadyAsync` throws | 30 s, configurable | yes | 50 s, configurable | `onError`, else stderr |
+| Rust | stops, `ready` returns `Err` | 30 s, configurable | yes | 50 s, configurable | stderr |
+| PHP | `run()` throws | 30 s, configurable | yes | 50 s, configurable | `error_log` |
+| Ruby | stops, `ready` raises | 30 s, configurable | yes | 50 s, configurable | `on_error`, else stderr |
 
-Every SDK waits a random time before it reconnects, so that clients do not all return at the same moment after a restart. The first wait is below 1 s, and the limit doubles after each failed attempt, up to the longest wait. The wait starts again below 1 s only after flags arrive, so a server that answers with errors is asked less and less often.
+Every SDK waits a random time before it reconnects, so that clients do not all return at the same moment after a restart. The first wait is below 1 s, and the limit doubles after each failed attempt, up to the longest wait. The wait starts again below 1 s only after flags arrive, so a server that answers with errors is asked less and less often. A `Retry-After` header with a number of seconds adds that time to the wait, up to the longest wait.
+
+Every SDK runs the same contract tests in `sdk/contract`. They cover the request, the values, the stream format, reconnects and `close`.
 
 ## Gate readiness on the first config
 
@@ -93,6 +95,6 @@ Set both to the value that is safe when nobody has decided anything: the old cod
 - A server key or client key that names another environment gets 403.
 - A 401 also follows when the key is revoked or its environment is deleted. A client that was ready keeps its last values. TypeScript reports nothing then, because its `ready()` promise has already resolved, unless it still serves [stored values](typescript.md#keep-values-across-restarts).
 - A 404, a 5xx and a connection error are retried.
-- A server with no free stream answers 503 with `Retry-After`. The TypeScript SDK waits that long before it tries again. The Go SDK reads the config with plain requests until it gets a stream.
+- A server with no free stream answers 503 with `Retry-After`. Each SDK waits that long before it asks for a stream again. The Go SDK also reads the config with a plain request before each wait.
 
 Status codes are listed in the [protocol](protocol.md#status-codes-and-retries-of-an-sdk-request).

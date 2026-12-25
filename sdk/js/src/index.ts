@@ -259,9 +259,11 @@ export class BullshipClient {
       timer = setTimeout(stop, this.#idleMs)
     }
     kick()
+    let reader: ReadableStreamDefaultReader<string> | undefined
     try {
       const res = await fetch(`${this.#url}${path}`, {
         signal: ac.signal,
+        redirect: 'error',
         headers: {
           Accept: 'text/event-stream',
           Authorization: `Bearer ${this.#key}`,
@@ -278,32 +280,37 @@ export class BullshipClient {
         // Anything else can pass: an environment created later (404), a restart (502),
         // a full server (503, with Retry-After in seconds). A proxy may send a much
         // longer Retry-After, so it is capped like any other wait.
-        this.#retryAfterMs = Math.min((Number(res.headers.get('Retry-After')) || 0) * 1000, this.#reconnectMs)
+        this.#retryAfterMs = Math.min(Math.max(Number(res.headers.get('Retry-After')) || 0, 0) * 1000, this.#reconnectMs)
         throw new Error(msg)
       }
 
-      const reader = res.body.pipeThrough(new TextDecoderStream()).getReader()
-      let buf = ''
+      reader = res.body.pipeThrough(new TextDecoderStream()).getReader()
+      const delimiter = /\r?\n\r?\n/
+      let parts: string[] = []
+      let size = 0
+      let tail = ''
       for (;;) {
         const { done, value } = await reader.read()
         if (done) return
         kick() // a heartbeat comment counts
-        // Only the new text can finish a delimiter: scan from 3 characters before it, not from the start.
-        const from = Math.max(0, buf.length - 3)
-        buf += value
-        const delimiter = /\r?\n\r?\n/g
-        delimiter.lastIndex = from
-        for (let m = delimiter.exec(buf); m; m = delimiter.exec(buf)) {
-          const block = buf.slice(0, m.index)
-          buf = buf.slice(m.index + m[0].length)
-          delimiter.lastIndex = 0
-          this.#handle(block, sent)
+        parts.push(value)
+        size += value.length
+        tail += value
+        if (delimiter.test(tail)) {
+          const blocks = parts.join('').split(delimiter)
+          const rest = blocks.pop()!
+          for (const block of blocks) this.#handle(block, sent)
+          parts = [rest]
+          size = rest.length
+          tail = rest
         }
-        if (buf.length > MAX_EVENT_CHARS) throw new Error(`bullship: ${path} sent an event over ${MAX_EVENT_CHARS} characters`)
+        tail = tail.slice(-3)
+        if (size > MAX_EVENT_CHARS) throw new Error(`bullship: ${path} sent an event over ${MAX_EVENT_CHARS} characters`)
       }
     } finally {
       clearTimeout(timer)
       signal.removeEventListener('abort', stop)
+      reader?.cancel().catch(() => {})
       stop() // closes the connection also when the body was not read to the end
     }
   }
@@ -320,6 +327,7 @@ export class BullshipClient {
     if (event === 'experiments') this.#reporter?.assign(JSON.parse(data.join('\n')) as Assignments)
     if (event !== 'flags') return
     const next = JSON.parse(data.join('\n')) as Values
+    if (next === null || typeof next !== 'object' || Array.isArray(next)) throw new Error('bullship: flags must be a JSON object')
     const first = !this.#received
     const changed = first || JSON.stringify(next) !== JSON.stringify(this.#values)
     this.#values = next

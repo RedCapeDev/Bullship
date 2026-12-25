@@ -15,4 +15,5 @@ try (BullshipClient flags = new BullshipClient(
 
 `ready(Duration)` waits for the first snapshot; `getValue(key, fallback)` reads
 typed JSON values. Existing values remain available during reconnects. A 401/403
-fails readiness permanently. The SDK uses Java's HTTP client and Jackson.
+fails readiness permanently. `BullshipClient.builder(url, key, env)`
+also sets the reconnect and idle limits. The SDK uses Java's HTTP client and Jackson.

@@ -26,3 +26,4 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 
 `get_value(key)` returns a cloned JSON value. The last snapshot remains
 available during reconnects; HTTP 401/403 permanently fails `ready`.
+`BullshipClient::with_options` also sets the reconnect and idle limits.

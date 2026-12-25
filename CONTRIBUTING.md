@@ -49,6 +49,7 @@ end-to-end test needs [kind](https://kind.sigs.k8s.io).
 | `make test` | `go vet` and the Go tests with the race detector. |
 | `cd web && npm ci && npm run check` | Type-checks the UI. |
 | `cd sdk/js && npm ci && npm test` | Tests the TypeScript SDK. |
+| `BULLSHIP_CONTRACT_SDKS=all go test ./sdk/contract` | Runs the same behaviour tests against each SDK. Needs the toolchains of all SDKs; name one, such as `python`, to run only that. |
 | `make chart` | Lints the chart and checks the rendered objects. |
 | `make chart-e2e` | Installs the chart on a throwaway kind cluster and runs the checks in `hack/chart-e2e.sh`. |
 | `make run` | Runs the image locally on http://localhost:8080. |

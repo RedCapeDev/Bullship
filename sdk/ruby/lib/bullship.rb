@@ -1,12 +1,14 @@
 require "base64"
 require "json"
 require "net/http"
+require "securerandom"
 require "thread"
 require "timeout"
 require "uri"
 
 module Bullship
   class Client
+    VERSION = "0.2.0"
     MAX_EVENT_BYTES = 16 * 1024 * 1024
 
     def initialize(url:, key:, env:, context: {}, reconnect_max: 30, idle_timeout: 50, on_change: nil, on_error: nil)
@@ -14,12 +16,15 @@ module Bullship
       raise ArgumentError, "url must be an absolute http(s) base URL" unless %w[http https].include?(parsed.scheme) && parsed.host && !parsed.query && !parsed.fragment
       raise ArgumentError, "key and env are required" if [key, env].any?(&:empty?)
       raise ArgumentError, "context must be a JSON object" unless context.is_a?(Hash)
-      raise ArgumentError, "context exceeds the 8 KiB limit" if JSON.generate(context).bytesize > 8 * 1024
+
+      context_json = JSON.generate(context)
+      raise ArgumentError, "context exceeds the 8 KiB limit" if context_json.bytesize > 8 * 1024
 
       @url = url.sub(%r{/+$}, "")
       @key = key
       @env = env
-      @context = context
+      @context = Base64.strict_encode64(context_json)
+      @instance = SecureRandom.hex(8)
       @reconnect_max = [reconnect_max.to_f, 0.01].max
       @idle_timeout = [idle_timeout.to_f, 0.1].max
       @on_change = on_change
@@ -29,6 +34,7 @@ module Bullship
       @closed = false
       @permanent_error = nil
       @attempt = 0
+      @retry_after = 0
       @mutex = Mutex.new
       @condition = ConditionVariable.new
       @worker = Thread.new { run }
@@ -65,15 +71,16 @@ module Bullship
     private
 
     def run
-      path = "/api/environments/#{URI::DEFAULT_PARSER.escape(@env)}/stream"
-      context = Base64.strict_encode64(JSON.generate(@context))
+      path = "/api/environments/#{URI.encode_www_form_component(@env).gsub("+", "%20")}/stream"
       until closed?
         begin
           uri = URI("#{@url}#{path}")
           request = Net::HTTP::Get.new(uri)
           request["Accept"] = "text/event-stream"
           request["Authorization"] = "Bearer #{@key}"
-          request["Bullship-Context"] = context
+          request["Bullship-Context"] = @context
+          request["User-Agent"] = "bullship-ruby/#{VERSION}"
+          request["X-Bullship-Instance"] = @instance
           http = Net::HTTP.new(uri.host, uri.port)
           http.use_ssl = uri.scheme == "https"
           http.open_timeout = 10
@@ -90,7 +97,10 @@ module Bullship
                 permanent = true
                 next
               end
-              raise IOError, "bullship: stream returned #{response.code}" unless response.code.to_i == 200
+              unless response.code.to_i == 200
+                @retry_after = seconds(response["Retry-After"])
+                raise IOError, "bullship: stream returned #{response.code}"
+              end
 
               consume(response)
             end
@@ -101,9 +111,14 @@ module Bullship
           report(error)
         end
         ceiling = [@reconnect_max, 2**[@attempt, 16].min].min
-        sleep(rand * ceiling)
+        sleep(@retry_after + rand * ceiling)
+        @retry_after = 0
         @attempt += 1
       end
+    end
+
+    def seconds(header)
+      header.to_s.match?(/\A\d{1,9}\z/) ? [header.to_i, @reconnect_max].min : 0
     end
 
     def report(error)

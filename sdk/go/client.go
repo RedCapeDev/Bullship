@@ -13,6 +13,7 @@ import (
 	"math/rand/v2"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -53,6 +54,8 @@ const configTimeout = 10 * time.Second
 // maxConfigBytes caps one config snapshot, as a stream line or as a response
 // body, so that a server that never ends a line cannot fill the memory.
 const maxConfigBytes = 16 << 20
+
+var errNoConfig = errors.New("bullship: the config must be a JSON object")
 
 // sameOriginOnly refuses every redirect to another origin, and so a Bearer key
 // never goes to another host, port or scheme. Go's own rule keeps the
@@ -205,7 +208,7 @@ func (c *Client) run() {
 	defer close(c.done)
 	first := true
 	for attempt := 0; ; attempt++ {
-		got, err := c.consumeStream()
+		got, retryAfter, err := c.consumeStream()
 		if c.ctx.Err() != nil {
 			return
 		}
@@ -224,7 +227,7 @@ func (c *Client) run() {
 		select {
 		case <-c.ctx.Done():
 			return
-		case <-time.After(backoff(attempt, c.opts.PollInterval)):
+		case <-time.After(retryAfter + backoff(attempt, c.opts.PollInterval)):
 		}
 	}
 }
@@ -234,9 +237,17 @@ func backoff(attempt int, limit time.Duration) time.Duration {
 	return rand.N(min(limit, min(time.Second, limit)<<min(attempt, 16)))
 }
 
+func (c *Client) retryAfter(h http.Header) time.Duration {
+	seconds, err := strconv.ParseUint(strings.TrimSpace(h.Get("Retry-After")), 10, 32)
+	if err != nil {
+		return 0
+	}
+	return min(time.Duration(seconds)*time.Second, c.opts.PollInterval)
+}
+
 // consumeStream reads the config stream until it ends. got reports whether a
 // config arrived on it.
-func (c *Client) consumeStream() (got bool, err error) {
+func (c *Client) consumeStream() (got bool, retryAfter time.Duration, err error) {
 	path := "/api/environments/" + url.PathEscape(c.opts.Env) + "/config/stream"
 	ctx, cancel := context.WithCancel(c.ctx)
 	defer cancel()
@@ -251,40 +262,49 @@ func (c *Client) consumeStream() (got bool, err error) {
 	}()
 	req, err := http.NewRequestWithContext(ctx, "GET", strings.TrimRight(c.opts.URL, "/")+path, nil)
 	if err != nil {
-		return false, err
+		return false, 0, err
 	}
 	req.Header.Set("Authorization", "Bearer "+c.opts.Key)
 	res, err := c.opts.HTTPClient.Do(req)
 	if err != nil {
-		return false, err
+		return false, 0, err
 	}
 	defer res.Body.Close()
 	if res.StatusCode != 200 {
 		c.denyCacheOn(res.StatusCode)
-		return false, fmt.Errorf("bullship: %s returned %d", path, res.StatusCode)
+		return false, c.retryAfter(res.Header), fmt.Errorf("bullship: %s returned %d", path, res.StatusCode)
 	}
 	r := bufio.NewReader(res.Body)
-	event := ""
+	event, size := "", 0
+	var data []byte
 	for {
-		line, err := readLine(r, maxConfigBytes)
+		line, err := readLine(r, maxConfigBytes-size)
 		if err != nil {
-			return got, err
+			return got, 0, err
 		}
 		idle.Reset(staleAfter) // a heartbeat comment counts
+		size += len(line)
 		line = strings.TrimRight(line, "\r\n")
-		switch {
-		case line == "":
-			event = ""
-		case strings.HasPrefix(line, "event: "):
-			event = strings.TrimPrefix(line, "event: ")
-		case strings.HasPrefix(line, "data: ") && event == "config":
-			var cfg eval.Config
-			if err := json.Unmarshal([]byte(strings.TrimPrefix(line, "data: ")), &cfg); err != nil {
-				return got, fmt.Errorf("bullship: config stream: %w", err)
+		if part, ok := strings.CutPrefix(line, "event:"); ok {
+			event = strings.TrimSpace(part)
+		} else if part, ok := strings.CutPrefix(line, "data:"); ok {
+			data = append(append(data, strings.TrimPrefix(part, " ")...), '\n')
+		}
+		if line != "" {
+			continue
+		}
+		if event == "config" && len(data) > 0 {
+			var cfg *eval.Config
+			if err := json.Unmarshal(data, &cfg); err != nil {
+				return got, 0, fmt.Errorf("bullship: config stream: %w", err)
 			}
-			c.apply(&cfg)
+			if cfg == nil {
+				return got, 0, errNoConfig
+			}
+			c.apply(cfg)
 			got = true
 		}
+		event, data, size = "", nil, 0
 	}
 }
 
@@ -306,11 +326,14 @@ func (c *Client) fetchConfig() (*eval.Config, error) {
 		c.denyCacheOn(res.StatusCode)
 		return nil, fmt.Errorf("bullship: %s returned %d", path, res.StatusCode)
 	}
-	var cfg eval.Config
+	var cfg *eval.Config
 	if err := json.NewDecoder(io.LimitReader(res.Body, maxConfigBytes)).Decode(&cfg); err != nil {
 		return nil, fmt.Errorf("bullship: %s: %w", path, err)
 	}
-	return &cfg, nil
+	if cfg == nil {
+		return nil, errNoConfig
+	}
+	return cfg, nil
 }
 
 // readLine reads up to the next newline, and fails when the line is longer than limit.
@@ -320,7 +343,7 @@ func readLine(r *bufio.Reader, limit int) (string, error) {
 		chunk, err := r.ReadSlice('\n')
 		line = append(line, chunk...)
 		if len(line) > limit {
-			return "", fmt.Errorf("bullship: config stream: a line is longer than %d bytes", limit)
+			return "", fmt.Errorf("bullship: config stream: an event is longer than %d bytes", maxConfigBytes)
 		}
 		if err == bufio.ErrBufferFull {
 			continue

@@ -16,6 +16,7 @@ Run from the repository root.
 | UI types and unit tests | `(cd web && npm ci && npm run check && npm test)` |
 | UI build | `(cd web && npm run build)` |
 | TypeScript SDK | `(cd sdk/js && npm ci && npm test && npm run build)` |
+| SDK contract, for each SDK you touch | `BULLSHIP_CONTRACT_SDKS=python go test -count=1 ./sdk/contract` |
 | Other SDKs | the `sdk-languages` job in `.github/workflows/ci.yml` |
 | Helm chart | `make chart` |
 
