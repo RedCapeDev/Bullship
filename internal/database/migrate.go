@@ -11,7 +11,7 @@ import (
 // once released; PRAGMA user_version records how many have run.
 type migration func(tx *sql.Tx) error
 
-var migrations = []migration{migration0, migration1, migration2, migration3, migration4, migration5, migration6, migration7, migration8, migration9, migration10, migration11, migration12, migration13, migration14, migration15, migration16, migration17, migration18, migration19}
+var migrations = []migration{migration0, migration1, migration2, migration3, migration4, migration5, migration6, migration7, migration8, migration9, migration10, migration11, migration12, migration13, migration14, migration15, migration16, migration17, migration18, migration19, migration20}
 
 func migrate(db *sql.DB) error { return runMigrations(db, migrations) }
 
@@ -581,6 +581,13 @@ func migration19(tx *sql.Tx) error {
 ALTER TABLE flags ADD COLUMN owner TEXT NOT NULL DEFAULT '';
 ALTER TABLE flags ADD COLUMN purpose TEXT NOT NULL DEFAULT '';
 ALTER TABLE flags ADD COLUMN remove_by TEXT NOT NULL DEFAULT '';`)
+	return err
+}
+
+func migration20(tx *sql.Tx) error {
+	_, err := tx.Exec(`
+ALTER TABLE environments ADD COLUMN production INTEGER NOT NULL DEFAULT 0;
+UPDATE environments SET production=1 WHERE key='production';`)
 	return err
 }
 

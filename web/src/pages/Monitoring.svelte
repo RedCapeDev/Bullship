@@ -20,7 +20,7 @@
     type Release,
     type Run,
   } from '../api'
-  import { db, errMsg, go, PROD, type Page } from '../store.svelte'
+  import { db, errMsg, go, onInProduction, type Page } from '../store.svelte'
   import MetricChart from '../monitoring/MetricChart.svelte'
   import PodTable from '../monitoring/PodTable.svelte'
   import CountUp from '../monitoring/CountUp.svelte'
@@ -146,7 +146,7 @@
   })
   const share = (n: number) => (split.total ? Math.round((n / split.total) * 100) : 0)
   const latest = $derived([...releases].sort((a, b) => Date.parse(b.at) - Date.parse(a.at)))
-  const prodOn = $derived(db.flags.filter((f) => f.environments[PROD]?.enabled).length)
+  const prodOn = $derived(db.flags.filter(onInProduction).length)
   const dateLine = $derived(now.toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }))
 
   async function init() {

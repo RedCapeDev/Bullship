@@ -145,7 +145,7 @@ func TestMigration1UpgradesM1Database(t *testing.T) {
 	if err := runMigrations(db, migrations); err != nil {
 		t.Fatal(err)
 	}
-	if v := version(t, db); v != 20 {
+	if v := version(t, db); v != 21 {
 		t.Fatalf("version = %d, want 19", v)
 	}
 	var p string
@@ -173,7 +173,7 @@ func TestMigration3Tables(t *testing.T) {
 	if err := runMigrations(db, migrations); err != nil {
 		t.Fatal(err)
 	}
-	if v := version(t, db); v != 20 {
+	if v := version(t, db); v != 21 {
 		t.Fatalf("version = %d, want 19", v)
 	}
 	for _, name := range []string{"pipelines", "pipeline_versions", "runs", "run_steps", "releases", "events", "jobs", "segments", "users", "sessions", "service_accounts", "login_events", "settings", "roles", "groups", "group_members", "assignments", "signal_endpoints", "signals", "action_sets", "action_runs", "release_templates", "release_plans", "experiments", "experiment_units", "experiment_values", "experiment_totals", "experiment_pending", "experiment_batches", "experiment_purges", "code_repos", "code_repo_flags", "code_refs", "webhooks"} {
@@ -226,7 +226,7 @@ func TestMigration17KeepsExistingRows(t *testing.T) {
 	if err := db.QueryRow(`SELECT f.description,e.state,e.created_at,
 		(SELECT count(*) FROM code_repos)+(SELECT count(*) FROM code_repo_flags)+(SELECT count(*) FROM code_refs)
 		FROM flags f JOIN experiments e ON e.flag=f.key`).Scan(&description, &state, &created, &refs); err != nil ||
-		description != "text" || state != "stopped" || created != 9 || refs != 0 || version(t, db) != 20 {
+		description != "text" || state != "stopped" || created != 9 || refs != 0 || version(t, db) != 21 {
 		t.Fatalf("%q %q %d %d err %v", description, state, created, refs, err)
 	}
 	for _, q := range []string{
@@ -260,5 +260,24 @@ func TestMigration19KeepsExistingRows(t *testing.T) {
 	if err := db.QueryRow(`SELECT description,created_at,owner||purpose||remove_by FROM flags WHERE key='kept'`).
 		Scan(&description, &created, &details); err != nil || description != "text" || created != 9 || details != "" {
 		t.Fatalf("%q %d %q err %v", description, created, details, err)
+	}
+}
+
+func TestMigration20MarksProduction(t *testing.T) {
+	db := rawDB(t)
+	if err := runMigrations(db, migrations[:20]); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO environments(key,name) VALUES('live','Live')`); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := runMigrations(db, migrations); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var marked string
+	if err := db.QueryRow(`SELECT group_concat(key) FROM environments WHERE production`).Scan(&marked); err != nil || marked != "production" {
+		t.Fatalf("marked %q err %v", marked, err)
 	}
 }

@@ -3,7 +3,7 @@
   import Copy from '@lucide/svelte/icons/copy'
   import Plus from '@lucide/svelte/icons/plus'
   import { createKey, revokeKey, type KeyType } from '../api'
-  import { db, errMsg, notify, PROD, refresh, run, focus } from '../store.svelte'
+  import { db, errMsg, notify, refresh, run, focus } from '../store.svelte'
   import RowDelete from '../RowDelete.svelte'
   import Skeleton from '../Skeleton.svelte'
   import Spinner from '../Spinner.svelte'
@@ -11,7 +11,7 @@
   import { DUR, fadeIn, fadeOut, ms, pop } from '../motion'
 
   let creating = $state(false)
-  let form = $state({ name: '', type: 'server' as KeyType, env: PROD, projects: '*' })
+  let form = $state({ name: '', type: 'server' as KeyType, env: '', projects: '*' })
   let formError = $state('')
   let saving = $state(false)
   let secret = $state<{ name: string; token: string } | null>(null)
@@ -21,7 +21,7 @@
 
   function toggleCreate() {
     creating = !creating
-    const env = db.envs.some((e) => e.key === PROD) ? PROD : (db.envs[0]?.key ?? '')
+    const env = (db.envs.find((e) => e.production) ?? db.envs[0])?.key ?? ''
     form = { name: '', type: 'server', env, projects: '*' }
     formError = ''
   }

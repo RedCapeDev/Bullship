@@ -37,9 +37,14 @@ func mustNil(t *testing.T, err error) {
 	}
 }
 
+func putEnv(st *Store, key, name string) error {
+	_, err := st.PutEnv(bg, key, name, nil)
+	return err
+}
+
 func TestSameFlagDiffersByEnv(t *testing.T) {
 	st, _ := testStore(t)
-	mustNil(t, st.PutEnv(bg, Env{Key: "staging"}))
+	mustNil(t, putEnv(st, "staging", ""))
 	mustNil(t, st.PutFlag(bg, FlagDef{Key: "f"}))
 	mustNil(t, st.PutState(bg, "staging", "f", State{Enabled: true, Default: json.RawMessage(`true`)}))
 	for env, want := range map[string]string{"staging": "true", "production": "false"} {
@@ -113,7 +118,7 @@ func TestPutStateDefaults(t *testing.T) {
 
 func TestDeleteEnvRemovesState(t *testing.T) {
 	st, _ := testStore(t)
-	mustNil(t, st.PutEnv(bg, Env{Key: "staging"}))
+	mustNil(t, putEnv(st, "staging", ""))
 	mustNil(t, st.PutFlag(bg, FlagDef{Key: "f"}))
 	mustNil(t, st.PutState(bg, "staging", "f", State{Enabled: true}))
 	mustNil(t, st.DeleteEnv(bg, "staging"))
@@ -125,7 +130,7 @@ func TestDeleteEnvRemovesState(t *testing.T) {
 	if _, ok := st.Get("staging", "f"); ok {
 		t.Fatal("env still resolvable")
 	}
-	mustNil(t, st.PutEnv(bg, Env{Key: "staging"})) // recreate: no resurrected state
+	mustNil(t, putEnv(st, "staging", "")) // recreate: no resurrected state
 	if f, _ := st.Get("staging", "f"); f.Enabled {
 		t.Fatal("state resurrected")
 	}
@@ -162,7 +167,7 @@ func TestRedefiningFlagOrRenamingEnvKeepsState(t *testing.T) {
 	mustNil(t, st.PutFlag(bg, FlagDef{Key: "f", Description: "one"}))
 	mustNil(t, st.PutState(bg, "production", "f", State{Enabled: true}))
 	mustNil(t, st.PutFlag(bg, FlagDef{Key: "f", Description: "two"}))
-	mustNil(t, st.PutEnv(bg, Env{Key: "production", Name: "Prod"}))
+	mustNil(t, putEnv(st, "production", "Prod"))
 	f, _ := st.Get("production", "f")
 	if !f.Enabled || f.Description != "two" || st.Envs()[0].Name != "Prod" {
 		t.Fatalf("%+v %+v", f, st.Envs())
@@ -174,7 +179,7 @@ func TestStoreErrors(t *testing.T) {
 	mustNil(t, st.PutFlag(bg, FlagDef{Key: "f"}))
 	checks := map[string]struct{ got, want error }{
 		"bad flag key":        {st.PutFlag(bg, FlagDef{Key: "Bad Key"}), ErrInvalid},
-		"bad env key":         {st.PutEnv(bg, Env{Key: ""}), ErrInvalid},
+		"bad env key":         {putEnv(st, "", ""), ErrInvalid},
 		"state unknown env":   {st.PutState(bg, "nope", "f", State{}), ErrNotFound},
 		"state unknown flag":  {st.PutState(bg, "production", "nope", State{}), ErrNotFound},
 		"delete unknown flag": {st.DeleteFlag(bg, "nope"), ErrNotFound},

@@ -2,10 +2,6 @@ import { listEnvs, listFlags, listKeys, listProjects, listSegments, type ApiKey,
 
 export type Page = 'flags' | 'experiments' | 'segments' | 'playground' | 'projects' | 'environments' | 'change-requests' | 'insights' | 'release-templates' | 'signals' | 'webhooks' | 'apikeys' | 'users' | 'service-accounts' | 'roles' | 'pipelines' | 'runs' | 'releases' | 'audit' | 'monitoring'
 
-// Seeded by migration0. Toggles here ask for confirmation and the environment cannot be deleted from the UI.
-// ponytail: client-side guard only; move to a server-side `protected` column when more environments need it.
-export const PROD = 'production'
-
 export const ui = $state({ page: 'monitoring' as Page, project: 'all', pipeline: '', run: '', cr: '', auditFlag: '', experiment: '', dirty: false, create: '' as '' | 'flag' | 'pipeline' })
 export const leave = () => !ui.dirty || confirm('Discard unsaved pipeline changes?')
 export function go(page: Page, create: typeof ui.create = '') {
@@ -21,6 +17,7 @@ export function go(page: Page, create: typeof ui.create = '') {
   ui.create = create
 }
 export const db = $state({ flags: [] as FlagView[], projects: [] as Project[], segments: [] as Segment[], envs: [] as Env[], keys: [] as ApiKey[], keysReadable: true, loaded: false })
+export const onInProduction = (flag: FlagView) => db.envs.some((e) => e.production && flag.environments[e.key]?.enabled)
 export const toast = $state({ msg: '', tone: 'on' as 'on' | 'off' | 'err' })
 
 export const errMsg = (e: unknown) => String(e instanceof Error ? e.message : e)
