@@ -46,7 +46,7 @@ client.close()
 - At most 10,000 events wait. The client drops further events and reports the number where it reports other errors, at most once a minute.
 - A failed batch is sent again with the same id for up to 30 minutes. A 4xx answer other than 408 and 429 drops the batch.
 - Units longer than 128 bytes, and values that are not finite or above 1e12 in absolute value, are ignored without an error.
-- PHP has no thread. `run()` sends the events between reads of the stream and when it ends, and one request can hold the stream for up to 5 s.
+- PHP has no thread. `run()` sends the events between reads of the stream and when it ends, and one request can hold the stream for up to 2 s.
 
 ## Python SDK
 

@@ -30,6 +30,6 @@ events. It needs a server key. Reading a flag records an exposure, and
 `track('purchase', 12.5)` records a metric value. The value defaults to 1.
 
 `run()` sends the events every 10 seconds, when 500 wait, and when it ends. PHP
-has no thread here, so a request blocks the stream for at most 5 seconds.
+has no thread here, so a request blocks the stream for at most 2 seconds.
 `close()` inside a running `run()` only stops the loop, and `run()` sends the
 rest. Failed requests are written to `error_log`.

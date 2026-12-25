@@ -390,7 +390,7 @@ final class ExperimentReporter
     private const CLOSE_NANOSECONDS = 5_000_000_000;
     private const MAX_BATCH_AGE_NANOSECONDS = 30 * 60 * 1_000_000_000;
     private const DROP_REPORT_NANOSECONDS = 60_000_000_000;
-    private const REQUEST_SECONDS = 5.0;
+    private const REQUEST_SECONDS = 2.0;
     private const BATCH = 500;
     private const MAX_QUEUED = 10_000;
     private const MAX_SEEN = 10_000;
@@ -475,7 +475,7 @@ final class ExperimentReporter
             $this->reportDropped();
             while ($this->take()) {
                 $limit = $this->deadline ?? $until;
-                $seconds = $limit === null ? self::REQUEST_SECONDS : min(self::REQUEST_SECONDS, ($limit - hrtime(true)) / 1e9);
+                $seconds = $limit === null ? self::REQUEST_SECONDS : ($limit - hrtime(true)) / 1e9;
                 if ($seconds <= 0 || !$this->post($seconds)) {
                     return;
                 }
