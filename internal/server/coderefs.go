@@ -27,39 +27,33 @@ type codeUploadResult struct {
 }
 
 type codeAccess struct {
-	app       *App
-	r         *http.Request
-	principal auth.Principal
-	projects  map[string]bool
+	store                 *store.Store
+	visibleIn, writableIn map[string]bool
 }
 
 func (a *App) codeAccess(r *http.Request) *codeAccess {
 	p, _ := auth.PrincipalFrom(r.Context())
-	return &codeAccess{app: a, r: r, principal: p, projects: map[string]bool{}}
+	c := &codeAccess{store: a.store, visibleIn: map[string]bool{}, writableIn: map[string]bool{}}
+	for _, project := range a.store.Projects() {
+		c.visibleIn[project.Key] = a.authz.CanSeeProject(p, project.Key)
+		c.writableIn[project.Key] = c.visibleIn[project.Key] && a.authorize(r, auth.PermFlagUpdate, project.Key, "") == nil
+	}
+	return c
 }
 
 func (c *codeAccess) visible(flag string) bool {
-	project, ok := c.app.store.FlagProject(flag)
-	return ok && c.app.authz.CanSeeProject(c.principal, project)
-}
-
-func (c *codeAccess) mayUpdate(project string) bool {
-	allowed, ok := c.projects[project]
-	if !ok {
-		allowed = c.app.authz.CanSeeProject(c.principal, project) && c.app.authorize(c.r, auth.PermFlagUpdate, project, "") == nil
-		c.projects[project] = allowed
-	}
-	return allowed
+	project, ok := c.store.FlagProject(flag)
+	return ok && c.visibleIn[project]
 }
 
 func (c *codeAccess) writable(flag string) bool {
-	project, ok := c.app.store.FlagProject(flag)
-	return ok && c.mayUpdate(project)
+	project, ok := c.store.FlagProject(flag)
+	return ok && c.writableIn[project]
 }
 
 func (c *codeAccess) requireWriter() error {
-	for _, project := range c.app.store.Projects() {
-		if c.mayUpdate(project.Key) {
+	for _, writable := range c.writableIn {
+		if writable {
 			return nil
 		}
 	}
@@ -101,6 +95,7 @@ func (a *App) putCodeRefs(w http.ResponseWriter, r *http.Request) (codeUploadRes
 	if err != nil {
 		return out, err
 	}
+	access = a.codeAccess(r)
 	err = a.withTx(r.Context(), func(tx *sql.Tx) error {
 		out.Skipped = 0
 		for flag := range upload.Flags {
