@@ -22,3 +22,8 @@ client.close()
 `TimeoutError` without stopping reconnect attempts. `get_value(key, default)`
 returns a typed JSON value or the supplied default. HTTP 401/403 permanently
 reject readiness. `close()` is safe to call repeatedly.
+
+With `experiments=True` and a server key, the client reports which variant of a
+running experiment the context saw, and `track(metric, value=1.0)` records a value.
+Events are sent every 10 seconds, when 500 wait, and on `close()`, which takes 5
+seconds at most.

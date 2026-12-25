@@ -77,6 +77,7 @@ export class BullshipClient {
   #abort: AbortController | null = null
   #retry: Timer = undefined
   #reporter: ExperimentReporter | null = null
+  #assigned: Assignments = {}
   #listeners = new Set<Listener>()
   #ready: Promise<void>
   #resolveReady!: () => void
@@ -259,6 +260,7 @@ export class BullshipClient {
       timer = setTimeout(stop, this.#idleMs)
     }
     kick()
+    this.#assigned = {}
     let reader: ReadableStreamDefaultReader<string> | undefined
     try {
       const res = await fetch(`${this.#url}${path}`, {
@@ -324,13 +326,15 @@ export class BullshipClient {
       else if (line.startsWith('data:')) data.push(line.slice(5).replace(/^ /, ''))
     }
     if (data.length === 0) return
-    if (event === 'experiments') this.#reporter?.assign(JSON.parse(data.join('\n')) as Assignments)
+    if (event === 'experiments') this.#assigned = JSON.parse(data.join('\n')) as Assignments
     if (event !== 'flags') return
     const next = JSON.parse(data.join('\n')) as Values
     if (next === null || typeof next !== 'object' || Array.isArray(next)) throw new Error('bullship: flags must be a JSON object')
     const first = !this.#received
     const changed = first || JSON.stringify(next) !== JSON.stringify(this.#values)
     this.#values = next
+    this.#reporter?.assign(this.#assigned)
+    this.#assigned = {}
     this.#received = true
     this.#live = true
     this.#attempt = 0

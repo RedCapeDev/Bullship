@@ -50,8 +50,9 @@ public final class BullshipClient implements AutoCloseable {
     private final long idleMillis;
     private final HttpClient http;
     private final AtomicBoolean closed = new AtomicBoolean();
-    private final AtomicReference<Map<String, Object>> values =
-            new AtomicReference<>(Collections.emptyMap());
+    private final AtomicReference<ExperimentReporter.Snapshot> state =
+            new AtomicReference<>(ExperimentReporter.Snapshot.EMPTY);
+    private final ExperimentReporter reporter;
     private final AtomicReference<IOException> permanentError = new AtomicReference<>();
     private final AtomicReference<InputStream> activeBody = new AtomicReference<>();
     private final CountDownLatch ready = new CountDownLatch(1);
@@ -75,6 +76,7 @@ public final class BullshipClient implements AutoCloseable {
         private Map<String, ?> context = Collections.emptyMap();
         private Duration reconnectMax = Duration.ofSeconds(30);
         private Duration idleTimeout = Duration.ofSeconds(50);
+        private boolean experiments;
 
         private Builder(String url, String key, String env) {
             this.url = url;
@@ -97,8 +99,13 @@ public final class BullshipClient implements AutoCloseable {
             return this;
         }
 
+        public Builder experiments(boolean experiments) {
+            this.experiments = experiments;
+            return this;
+        }
+
         public BullshipClient build() {
-            return new BullshipClient(url, key, env, context, reconnectMax, idleTimeout);
+            return new BullshipClient(url, key, env, context, reconnectMax, idleTimeout, experiments);
         }
     }
 
@@ -107,10 +114,11 @@ public final class BullshipClient implements AutoCloseable {
     }
 
     public BullshipClient(String url, String key, String env, Map<String, ?> context, Duration reconnectMax) {
-        this(url, key, env, context, reconnectMax, Duration.ofSeconds(50));
+        this(url, key, env, context, reconnectMax, Duration.ofSeconds(50), false);
     }
 
-    BullshipClient(String url, String key, String env, Map<String, ?> context, Duration reconnectMax, Duration idleTimeout) {
+    BullshipClient(String url, String key, String env, Map<String, ?> context, Duration reconnectMax,
+            Duration idleTimeout, boolean experiments) {
         try {
             URI parsedUri = URI.create(url);
             URL parsed = parsedUri.toURL();
@@ -144,6 +152,7 @@ public final class BullshipClient implements AutoCloseable {
                 .connectTimeout(Duration.ofSeconds(10))
                 .followRedirects(HttpClient.Redirect.NEVER)
                 .build();
+        this.reporter = experiments ? new ExperimentReporter(http, this.url, identified(), state) : null;
         this.worker = new Thread(this::run, "bullship-sdk");
         this.worker.setDaemon(true);
         this.worker.start();
@@ -158,18 +167,42 @@ public final class BullshipClient implements AutoCloseable {
     }
 
     public boolean isEnabled(String flag) {
-        return Boolean.TRUE.equals(values.get().get(flag));
+        return Boolean.TRUE.equals(read(flag).values.get(flag));
     }
 
     @SuppressWarnings("unchecked")
     public <T> T getValue(String flag, T fallback) {
-        Map<String, Object> snapshot = values.get();
+        Map<String, Object> snapshot = read(flag).values;
         return snapshot.containsKey(flag) ? (T) snapshot.get(flag) : fallback;
+    }
+
+    public void track(String metric) {
+        track(metric, 1);
+    }
+
+    public void track(String metric, double value) {
+        if (reporter != null) reporter.track(metric, value);
     }
 
     @Override
     public void close() {
-        if (!closed.compareAndSet(false, true)) return;
+        if (reporter != null) reporter.stop();
+        if (closed.compareAndSet(false, true)) stopStream();
+        if (reporter != null) reporter.join();
+    }
+
+    private ExperimentReporter.Snapshot read(String flag) {
+        return reporter == null ? state.get() : reporter.expose(flag);
+    }
+
+    private HttpRequest.Builder identified() {
+        return HttpRequest.newBuilder()
+                .header("Authorization", "Bearer " + key)
+                .header("User-Agent", "bullship-java/" + VERSION)
+                .header("X-Bullship-Instance", instance);
+    }
+
+    private void stopStream() {
         InputStream body = activeBody.getAndSet(null);
         if (body != null) {
             try { body.close(); } catch (IOException ignored) { }
@@ -183,13 +216,11 @@ public final class BullshipClient implements AutoCloseable {
         String path = "/api/environments/" + URLEncoder.encode(env, StandardCharsets.UTF_8).replace("+", "%20") + "/stream";
         while (!closed.get()) {
             try {
-                HttpRequest request = HttpRequest.newBuilder(URI.create(url + path))
+                HttpRequest.Builder stream = identified().uri(URI.create(url + path))
                         .header("Accept", "text/event-stream")
-                        .header("Authorization", "Bearer " + key)
-                        .header("Bullship-Context", contextHeader)
-                        .header("User-Agent", "bullship-java/" + VERSION)
-                        .header("X-Bullship-Instance", instance)
-                        .GET().build();
+                        .header("Bullship-Context", contextHeader);
+                if (reporter != null) stream.header("Bullship-Experiments", "1");
+                HttpRequest request = stream.GET().build();
                 HttpResponse<InputStream> response = send(request);
                 if (response.statusCode() == 401 || response.statusCode() == 403) {
                     permanentError.set(new IOException("bullship: stream returned " + response.statusCode()));
@@ -245,6 +276,7 @@ public final class BullshipClient implements AutoCloseable {
         StringBuilder data = new StringBuilder();
         ByteArrayOutputStream line = new ByteArrayOutputStream();
         int size = 0;
+        Map<String, ExperimentReporter.Assignment> staged = Collections.emptyMap();
         AtomicReference<ScheduledFuture<?>> idle = new AtomicReference<>();
         Runnable resetIdle = () -> {
             if (closed.get()) return;
@@ -275,7 +307,12 @@ public final class BullshipClient implements AutoCloseable {
                     line.reset();
                     if (text.endsWith("\r")) text = text.substring(0, text.length() - 1);
                     if (text.isEmpty()) {
-                        if ("flags".equals(event) && data.length() > 0) apply(data.toString());
+                        if ("flags".equals(event) && data.length() > 0) {
+                            apply(data.toString(), staged);
+                            staged = Collections.emptyMap();
+                        } else if (reporter != null && "experiments".equals(event) && data.length() > 0) {
+                            staged = assignments(data.toString());
+                        }
                         event = "";
                         data.setLength(0);
                         size = 0;
@@ -300,10 +337,21 @@ public final class BullshipClient implements AutoCloseable {
         if (size > MAX_EVENT_BYTES) throw new IOException("bullship: SSE event exceeds size limit");
     }
 
-    private void apply(String json) throws IOException {
+    private static Map<String, ExperimentReporter.Assignment> assignments(String json) throws IOException {
+        Map<String, ExperimentReporter.Assignment> assignments =
+                JSON.readValue(json, new TypeReference<Map<String, ExperimentReporter.Assignment>>() {});
+        if (assignments == null || assignments.containsValue(null)) {
+            throw new IOException("bullship: experiments event must map flags to assignments");
+        }
+        return assignments;
+    }
+
+    private void apply(String json, Map<String, ExperimentReporter.Assignment> assignments) throws IOException {
         Map<String, Object> snapshot = JSON.readValue(json, new TypeReference<Map<String, Object>>() {});
         if (snapshot == null) throw new IOException("bullship: flags event must be a JSON object");
-        values.set(Collections.unmodifiableMap(snapshot));
+        ExperimentReporter.Snapshot next = new ExperimentReporter.Snapshot(snapshot, assignments);
+        if (reporter == null) state.set(next);
+        else reporter.publish(next);
         attempt = 0;
         ready.countDown();
     }

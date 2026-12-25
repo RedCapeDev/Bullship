@@ -337,8 +337,8 @@
 
 {#snippet sdkNote()}
   <p class="note">
-    Only the Go SDK, and the TypeScript SDK on a server with <code>experiments: true</code>, send data. Users of other
-    SDKs are missing from the results.
+    The Go SDK sends data by default. The other SDKs send it only with the option <code>experiments</code> and a server
+    key. Users of SDKs older than this version, and of clients without the option, are missing from the results.
   </p>
 {/snippet}
 

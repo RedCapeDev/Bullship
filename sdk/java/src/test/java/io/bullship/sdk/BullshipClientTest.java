@@ -61,7 +61,7 @@ class BullshipClientTest {
 
     private static BullshipClient connect(HttpServer server, Duration reconnectMax, Duration idleTimeout) {
         return new BullshipClient("http://127.0.0.1:" + server.getAddress().getPort(),
-                "test-key", "prod", Map.of(), reconnectMax, idleTimeout);
+                "test-key", "prod", Map.of(), reconnectMax, idleTimeout, false);
     }
 
     private static void write(HttpExchange exchange, String text) throws IOException {
@@ -116,6 +116,37 @@ class BullshipClientTest {
         });
         try (BullshipClient client = connect(server, Duration.ofMillis(20), Duration.ofMillis(200))) {
             assertTrue(connections.await(2, TimeUnit.SECONDS));
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    void sendsTheLastEventsWhenTheClosingThreadIsInterrupted() throws Exception {
+        CountDownLatch posted = new CountDownLatch(1);
+        HttpServer server = startServer(exchange -> {
+            if ("POST".equals(exchange.getRequestMethod())) {
+                pause(300);
+                posted.countDown();
+                exchange.sendResponseHeaders(204, -1);
+                return;
+            }
+            exchange.sendResponseHeaders(200, 0);
+            write(exchange, "event: experiments\ndata: {\"a\":{\"experiment\":\"e\",\"unit\":\"1\","
+                    + "\"variant\":0,\"metrics\":[]}}\n\nevent: flags\ndata: {\"a\":true}\n\n");
+            pause(5_000);
+        });
+        BullshipClient client = BullshipClient
+                .builder("http://127.0.0.1:" + server.getAddress().getPort(), "test-key", "prod")
+                .experiments(true)
+                .build();
+        try {
+            client.ready(Duration.ofSeconds(2));
+            assertTrue(client.isEnabled("a"));
+            Thread.currentThread().interrupt();
+            client.close();
+            assertTrue(Thread.interrupted());
+            assertEquals(0, posted.getCount());
         } finally {
             server.stop(0);
         }

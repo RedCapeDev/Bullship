@@ -44,6 +44,23 @@ var cases = []struct {
 	{"close", false, testClose},
 	{"close before an answer", false, testCloseBeforeAnswer},
 	{"close during a wait", false, testCloseDuringWait},
+	{"experiment events", false, testExperimentEvents},
+	{"experiment events off", false, testExperimentEventsOff},
+	{"no running experiment", false, testNoRunningExperiment},
+	{"experiment values", false, testExperimentValues},
+	{"concurrent reads", false, testConcurrentReads},
+	{"long units", false, testLongUnits},
+	{"restarted experiment", false, testRestartedExperiment},
+	{"early assignments", true, testEarlyAssignments},
+	{"experiment outage", false, testExperimentOutage},
+	{"flush on a timer", false, testFlushOnTimer},
+	{"many events", false, testManyEvents},
+	{"retried batch", false, testRetriedBatch},
+	{"refused batch", false, testRefusedBatch},
+	{"full queue", false, testFullQueue},
+	{"hanging events", false, testHangingEvents},
+	{"redirected events", false, testRedirectedEvents},
+	{"real server", false, testRealServer},
 }
 
 func TestContract(t *testing.T) {
