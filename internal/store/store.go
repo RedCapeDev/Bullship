@@ -795,7 +795,7 @@ func (s *Store) PutEnv(ctx context.Context, key, name string, production *bool) 
 }
 
 // DeleteEnv removes an environment and its state; the last environment cannot be deleted.
-func (s *Store) DeleteEnv(ctx context.Context, key string) error {
+func (s *Store) DeleteEnv(ctx context.Context, key string, inTx ...func(*sql.Tx) error) error {
 	if !ValidKey(key) {
 		return fmt.Errorf("%w: environment key %q", ErrInvalid, key)
 	}
@@ -852,6 +852,11 @@ func (s *Store) DeleteEnv(ctx context.Context, key string) error {
 		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM environments WHERE key=?`, key); err != nil {
 			return err
+		}
+		for _, fn := range inTx {
+			if err := fn(tx); err != nil {
+				return err
+			}
 		}
 		return recordEvent(ctx, tx, Event{Type: "env.deleted", Env: key, Before: beforeJSON})
 	})

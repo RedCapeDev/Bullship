@@ -43,11 +43,13 @@ func (a *App) envRoutes(mux *http.ServeMux) {
 			return
 		}
 		env := r.PathValue("env")
-		err := a.store.DeleteEnv(r.Context(), env)
+		var revoked auth.RevokedKeys
+		err := a.store.DeleteEnv(r.Context(), env, func(tx *sql.Tx) (err error) {
+			revoked, err = a.auth.RevokeEnvTx(r.Context(), tx, env)
+			return err
+		})
 		if err == nil {
-			// Else a new environment with the same key would bring the old keys back
-			// to life, client keys included. DeleteEnv ended the streams already.
-			err = a.auth.RevokeEnv(r.Context(), env)
+			a.auth.Forget(revoked)
 		}
 		reply(w, map[string]bool{"ok": true}, err)
 	})))
