@@ -55,6 +55,9 @@ const MAX_EVENT_CHARS = 16 << 20
  * The last values stay in use while the server cannot be reached.
  */
 export class BullshipClient {
+  readonly #instance = typeof process !== 'undefined' && process.release?.name === 'node'
+    ? Array.from(crypto.getRandomValues(new Uint8Array(8)), (b) => b.toString(16).padStart(2, '0')).join('')
+    : undefined
   readonly #url: string
   readonly #key: string
   readonly #env: string
@@ -270,6 +273,7 @@ export class BullshipClient {
           Accept: 'text/event-stream',
           Authorization: `Bearer ${this.#key}`,
           'Bullship-Context': btoa(ctx),
+          ...(this.#instance && { 'User-Agent': 'bullship-js/0.3.0', 'X-Bullship-Instance': this.#instance }),
           ...(this.#reporter && { 'Bullship-Experiments': '1' }),
         },
       })

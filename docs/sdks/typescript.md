@@ -44,6 +44,8 @@ await flags.close()
 
 A browser application needs its origin in `BULLSHIP_CORS_ORIGINS` on the server, unless it has the same origin as the server. Use a client key in a browser.
 
+In Node, [Insights](../guides/insights.md) shows `bullship-js` with its version. Each client keeps its instance ID across reconnects. In a browser, Insights shows the browser user agent and has no instance ID.
+
 ## TypeScript SDK options
 
 | Option | Type | Default | Meaning |

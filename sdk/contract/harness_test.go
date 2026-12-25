@@ -32,7 +32,6 @@ type sdk struct {
 	env             []string
 	manifest        string
 	evaluatesConfig bool
-	hidesIdentity   bool
 	closeEndsReads  bool
 }
 
@@ -45,10 +44,10 @@ var sdks = []sdk{
 		evaluatesConfig: true,
 	},
 	{
-		name:          "js",
-		build:         [][]string{{"npm", "--prefix", "sdk/js", "run", "build"}},
-		run:           []string{"node", "sdk/contract/drivers/driver.mjs"},
-		hidesIdentity: true,
+		name:     "js",
+		build:    [][]string{{"npm", "--prefix", "sdk/js", "run", "build"}},
+		run:      []string{"node", "sdk/contract/drivers/driver.mjs"},
+		manifest: "sdk/js/package.json",
 	},
 	{
 		name:     "python",

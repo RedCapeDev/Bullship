@@ -148,14 +148,11 @@ func testRequest(t *testing.T, s sdk) {
 }
 
 func testIdentity(t *testing.T, s sdk) {
-	if s.hidesIdentity {
-		t.Skip("a browser cannot send the identity headers without a CORS change")
-	}
 	raw, err := os.ReadFile(filepath.Join(repositoryRoot(t), s.manifest))
 	if err != nil {
 		t.Fatal(err)
 	}
-	version := regexp.MustCompile(`(?i)(?:sdkVersion|\bversion)\s*(?:=\s*"|>)(\d+\.\d+\.\d+)`).FindSubmatch(raw)
+	version := regexp.MustCompile(`(?i)(?:sdkVersion|\bversion)\s*(?:=\s*"|>|":\s*")(\d+\.\d+\.\d+)`).FindSubmatch(raw)
 	if version == nil {
 		t.Fatalf("no version in %s", s.manifest)
 	}
