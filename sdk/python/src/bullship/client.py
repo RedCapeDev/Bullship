@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+import hmac
 import json
 import logging
 import random
@@ -13,6 +14,7 @@ from urllib.error import HTTPError
 from urllib.parse import quote, urlsplit
 from urllib.request import HTTPHandler, HTTPRedirectHandler, HTTPSHandler, Request, build_opener
 
+from .cache import ValueCache
 from .experiments import ExperimentReporter
 
 _VERSION = "0.4.0"
@@ -84,6 +86,7 @@ class Client:
         reconnect_max: float = 30.0,
         idle_timeout: float = 50.0,
         experiments: bool = False,
+        cache_file: str | None = None,
         on_error: Callable[[Exception], None] | None = None,
     ):
         parsed_url = urlsplit(url)
@@ -135,7 +138,19 @@ class Client:
             else None
         )
         self._thread = threading.Thread(target=self._run, name="bullship-sdk", daemon=True)
+        self._cache = None
+        self._from_cache = False
+        if cache_file:
+            scope = json.dumps([self._url, env, json.loads(context_json)], sort_keys=True).encode()
+            self._cache = ValueCache(cache_file, hmac.digest(key.encode(), scope, "sha256"), self._restore, self._report)
         self._thread.start()
+
+    def _restore(self, values: dict[str, Any]) -> None:
+        with self._lock:
+            if not self._ready.is_set() and not self._closed.is_set():
+                self._values = values
+                self._from_cache = True
+                self._ready.set()
 
     def ready(self, timeout: float | None = None) -> None:
         if not self._ready.wait(timeout):
@@ -163,6 +178,8 @@ class Client:
         self._socket.close()
         if threading.current_thread() is not self._thread:
             self._thread.join(timeout=_CLOSE_SECONDS)
+        if self._cache is not None:
+            self._cache.close()
         if self._reporter is not None:
             self._reporter.join()
 
@@ -202,10 +219,13 @@ class Client:
                                     raise ValueError("bullship: flags event must be a JSON object")
                                 with self._lock:
                                     self._values = values
+                                    self._from_cache = False
                                     if self._reporter is not None:
                                         self._reporter.assign(assignments)
+                                    self._ready.set()
                                 assignments = {}
-                                self._ready.set()
+                                if self._cache is not None:
+                                    self._cache.save("\n".join(data))
                                 attempt = 0
                             elif event == "experiments" and data:
                                 assignments = json.loads("\n".join(data))
@@ -221,8 +241,11 @@ class Client:
             except HTTPError as exc:
                 exc.close()
                 if exc.code in (401, 403):
-                    self._error = RuntimeError(f"bullship: stream returned {exc.code}")
-                    self._ready.set()
+                    with self._lock:
+                        if self._from_cache:
+                            self._values = {}
+                        self._error = RuntimeError(f"bullship: stream returned {exc.code}")
+                        self._ready.set()
                     return
                 retry_after = self._retry_after(exc.headers.get("Retry-After"))
                 self._report(exc)
@@ -230,6 +253,8 @@ class Client:
                 if self._closed.is_set():
                     return
                 self._report(exc)
+            if self._cache is not None:
+                self._cache.first_attempt.set()
             if self._closed.wait(retry_after + random.uniform(0, min(self._reconnect_max, 2 ** min(attempt, 16)))):
                 return
             attempt += 1
