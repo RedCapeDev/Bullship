@@ -498,10 +498,6 @@
   .edit .tools { justify-content: flex-end; }
   .enabled { align-self: flex-start; display: flex; align-items: center; gap: 8px; }
   .enabled input { accent-color: var(--accent); }
-  .review { max-width: 760px; max-height: 85vh; }
-  .review[open] { display: flex; flex-direction: column; }
-  .review section { min-height: 0; overflow: auto; }
-  .review footer { display: flex; justify-content: flex-end; gap: 8px; margin-top: 18px; }
   .draft { display: grid; gap: 10px; padding: 14px; border: 1px solid var(--steel-line); border-radius: 14px; font-size: 13px; }
   .tools { display: flex; flex-wrap: wrap; gap: 8px; }
   .experiment { align-self: flex-start; max-width: 100%; margin-top: 3px; border: 1px solid var(--steel-line); background: var(--steel-wash); }

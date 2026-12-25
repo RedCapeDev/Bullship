@@ -1,23 +1,75 @@
 package server
 
 import (
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"net/http"
+	"regexp"
 
 	"github.com/redcapedev/bullship/internal/auth"
 	"github.com/redcapedev/bullship/internal/store"
 )
+
+type segmentView struct {
+	store.SegmentDef
+	Revision string `json:"revision"`
+}
+
+func viewSegment(d store.SegmentDef) (segmentView, error) {
+	definition, err := json.Marshal(d)
+	if err != nil {
+		return segmentView{}, err
+	}
+	sum := sha256.Sum256(definition)
+	return segmentView{SegmentDef: d, Revision: hex.EncodeToString(sum[:16])}, nil
+}
+
+var segmentTagRE = regexp.MustCompile(`^"([0-9a-f]{32})"$`)
+
+func ifMatchRevision(r *http.Request) (string, error) {
+	values := r.Header.Values("If-Match")
+	if len(values) == 0 {
+		return "", nil
+	}
+	tag := segmentTagRE.FindStringSubmatch(values[0])
+	if len(values) > 1 || tag == nil {
+		return "", fmt.Errorf("%w: If-Match must be one segment revision in double quotes", store.ErrInvalid)
+	}
+	return tag[1], nil
+}
+
+func (a *App) checkSegmentRevision(key, revision string) error {
+	d, ok := a.store.Segment(key)
+	if !ok {
+		return fmt.Errorf("%w: segment %s no longer exists", store.ErrPreconditionFailed, key)
+	}
+	current, err := viewSegment(d)
+	if err != nil {
+		return err
+	}
+	if current.Revision != revision {
+		return fmt.Errorf("%w: segment %s has revision %s, not %s", store.ErrPreconditionFailed, key, current.Revision, revision)
+	}
+	return nil
+}
 
 func (a *App) segmentRoutes(mux *http.ServeMux) {
 	admin := a.require()
 	mux.Handle("GET /api/segments", admin(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p, _ := auth.PrincipalFrom(r.Context())
 		all := a.store.Segments()
-		visible := make([]store.SegmentDef, 0, len(all))
+		visible := make([]segmentView, 0, len(all))
 		for _, segment := range all {
 			if segment.Project == "" || a.authz.CanSeeProject(p, segment.Project) {
-				visible = append(visible, segment)
+				view, err := viewSegment(segment)
+				if err != nil {
+					reply(w, nil, err)
+					return
+				}
+				visible = append(visible, view)
 			}
 		}
 		reply(w, visible, nil)
@@ -50,14 +102,25 @@ func (a *App) segmentRoutes(mux *http.ServeMux) {
 			reply(w, nil, fmt.Errorf("%w: segment %s is not in project %s", store.ErrConflict, d.Key, d.Project))
 			return
 		}
-		err := a.segmentTx(r, d.Key, project, exists, func(tx *sql.Tx) error {
+		revision, err := ifMatchRevision(r)
+		if err != nil {
+			reply(w, nil, err)
+			return
+		}
+		err = a.segmentTx(r, d.Key, project, exists, func(tx *sql.Tx) error {
+			if revision != "" {
+				if err := a.checkSegmentRevision(d.Key, revision); err != nil {
+					return err
+				}
+			}
 			return a.store.PutSegmentTx(r.Context(), tx, d)
 		})
 		if err != nil {
 			reply(w, nil, err)
 			return
 		}
-		reply(w, d, nil)
+		view, err := viewSegment(d)
+		reply(w, view, err)
 	})))
 	mux.Handle("DELETE /api/segments/{key}", admin(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		key := r.PathValue("key")

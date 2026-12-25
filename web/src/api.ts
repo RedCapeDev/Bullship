@@ -44,6 +44,7 @@ export type FlagView = FlagDetails & { key: string; project: string; environment
 export type Project = { key: string; name: string; description: string; visibility: 'open' | 'protected' | 'private' }
 export type Env = { key: string; name: string; production: boolean }
 export type Segment = { key: string; name: string; description: string; project: string; conditions: Condition[] }
+export type StoredSegment = Segment & { revision: string }
 export type SegmentUse = { flag: string; env: string; rule: number }
 
 export type KeyType = 'admin' | 'server' | 'client'
@@ -436,9 +437,9 @@ export const deleteProject = async (key: string) => {
   await call('DELETE', `/api/projects/${encodeURIComponent(key)}`)
 }
 
-export const listSegments = () => call<Segment[]>('GET', '/api/segments')
-export const putSegment = (segment: Segment) =>
-  call<Segment>('PUT', `/api/segments/${encodeURIComponent(segment.key)}`, segment)
+export const listSegments = () => call<StoredSegment[]>('GET', '/api/segments')
+export const putSegment = (segment: Segment, revision?: string) =>
+  call<StoredSegment>('PUT', `/api/segments/${encodeURIComponent(segment.key)}`, segment, undefined, revision ? { 'If-Match': `"${revision}"` } : undefined)
 export const deleteSegment = async (key: string) => {
   await call('DELETE', `/api/segments/${encodeURIComponent(key)}`)
 }
