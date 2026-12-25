@@ -32,6 +32,7 @@ This documentation describes the code in the same commit. A released version can
 | [Audit log](guides/audit.md) | Events, filters, export, retention |
 | [Webhooks](guides/webhooks.md) | Audit events sent to other systems |
 | [Code references](guides/code-references.md) | Where your code names each flag |
+| [Flags as code](guides/flags-as-code.md) | Flags in Git with `bullship export`, `diff` and `apply` |
 | [MCP server](guides/mcp.md) | Flags for AI agents |
 | [Pipelines](guides/pipelines.md) | Blocks, runs, Kubernetes Jobs, Git export |
 | [Monitoring](guides/monitoring.md) | Pod table and Prometheus charts |

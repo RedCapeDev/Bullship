@@ -107,6 +107,7 @@ Every `PUT` here replaces the object. An omitted field takes its default, except
 |---|---|---|---|---|
 | `description` | string | No | empty | |
 | `project` | string | No | `default` | Must exist |
+| `move` | boolean | No | `true` | `false` returns 409 when the flag is in another project |
 
 Send `project` on every update. A `PUT` without it moves the flag to `default`.
 
@@ -262,6 +263,7 @@ curl -X PUT "$BULLSHIP_URL/api/projects/shop" \
 | `name` | string | No | empty | |
 | `description` | string | No | empty | |
 | `project` | string | No | empty (global) | Must exist |
+| `move` | boolean | No | `true` | `false` returns 409 when the segment exists with another `project` |
 | `conditions` | array | Yes | | At least one. Each needs a non-empty `attr`, a known `op` and a [valid value for it](../reference/evaluation.md#validation-on-save) |
 
 Returns 400 for missing or invalid conditions or an unknown project, and 409 in the cases listed under [segments](#segments).

@@ -10,14 +10,12 @@ import (
 	"io"
 	"io/fs"
 	"net/http"
-	"net/url"
 	"os"
 	"os/signal"
 	"path/filepath"
 	"slices"
 	"strings"
 	"syscall"
-	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -25,11 +23,9 @@ import (
 )
 
 const (
-	refsTimeout     = 30 * time.Second
-	refsMaxFile     = 1 << 20
-	refsMaxFlagList = 64 << 20
-	refsMaxAnswer   = 64 << 10
-	refsUsage       = "usage: bullship refs --repo <name> --url <server> [--dir <path>] [--branch <name>] [--commit <id>] [--dry-run]\nThe API key is read from BULLSHIP_API_KEY."
+	refsMaxFile   = 1 << 20
+	refsMaxAnswer = 64 << 10
+	refsUsage     = "usage: bullship refs --repo <name> --url <server> [--dir <path>] [--branch <name>] [--commit <id>] [--dry-run]\nThe API key is read from BULLSHIP_API_KEY."
 )
 
 var refsSkippedDirs = map[string]bool{".git": true, "node_modules": true, "vendor": true, "dist": true}
@@ -171,57 +167,6 @@ func (s *refsScan) upload(branch, commit string) (store.CodeUpload, []byte, int,
 	}
 }
 
-type refsClient struct {
-	base *url.URL
-	key  string
-	http *http.Client
-}
-
-func newRefsClient(raw, key string) (*refsClient, error) {
-	base, err := url.Parse(raw)
-	if err != nil || base.Scheme != "http" && base.Scheme != "https" || base.Host == "" || base.User != nil || base.RawQuery != "" || base.Fragment != "" {
-		return nil, errors.New("--url must be an http or https URL without user, query or fragment")
-	}
-	return &refsClient{base: base, key: key, http: &http.Client{
-		Timeout: refsTimeout,
-		CheckRedirect: func(req *http.Request, via []*http.Request) error {
-			switch {
-			case req.URL.Scheme != via[0].URL.Scheme || req.URL.Host != via[0].URL.Host:
-				return errors.New("redirect to another origin refused")
-			case req.Method != via[0].Method:
-				return errors.New("redirect that changes the method refused")
-			case len(via) >= 5:
-				return errors.New("too many redirects")
-			}
-			return nil
-		},
-	}}, nil
-}
-
-func (c *refsClient) call(ctx context.Context, method string, body []byte, limit int64, out any, path ...string) error {
-	req, err := http.NewRequestWithContext(ctx, method, c.base.JoinPath(path...).String(), bytes.NewReader(body))
-	if err != nil {
-		return err
-	}
-	req.Header.Set("Authorization", "Bearer "+c.key)
-	if body != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
-	res, err := c.http.Do(req)
-	if err != nil {
-		return err
-	}
-	defer res.Body.Close()
-	if res.StatusCode != http.StatusOK {
-		text, _ := io.ReadAll(io.LimitReader(res.Body, 500))
-		return fmt.Errorf("%s %s: %s: %s", method, req.URL.Path, res.Status, strings.TrimSpace(string(text)))
-	}
-	if err := json.NewDecoder(io.LimitReader(res.Body, limit)).Decode(out); err != nil {
-		return fmt.Errorf("%s %s: read the answer: %w", method, req.URL.Path, err)
-	}
-	return nil
-}
-
 func refsCommand(args []string) int {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
 	defer stop()
@@ -230,13 +175,7 @@ func refsCommand(args []string) int {
 
 func runRefs(ctx context.Context, args []string, key string, stdout, stderr io.Writer) int {
 	key = strings.TrimSpace(key)
-	say := func(w io.Writer, format string, a ...any) {
-		text := fmt.Sprintf(format, a...)
-		if key != "" {
-			text = strings.ReplaceAll(text, key, "[key]")
-		}
-		fmt.Fprintln(w, text)
-	}
+	say := printer(key)
 	flags := flag.NewFlagSet("refs", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	repo := flags.String("repo", "", "")
@@ -267,7 +206,7 @@ func runRefs(ctx context.Context, args []string, key string, stdout, stderr io.W
 	if err := (store.CodeUpload{Branch: *branch, Commit: *commit}).Validate(); err != nil {
 		return usage(err.Error())
 	}
-	client, err := newRefsClient(*server, key)
+	client, err := newAPIClient(*server, key)
 	if err != nil {
 		return usage(err.Error())
 	}
@@ -278,7 +217,7 @@ func runRefs(ctx context.Context, args []string, key string, stdout, stderr io.W
 	var list []struct {
 		Key string `json:"key"`
 	}
-	if err := client.call(ctx, http.MethodGet, nil, refsMaxFlagList, &list, "api", "flags"); err != nil {
+	if err := client.call(ctx, apiRequest{method: http.MethodGet, path: []string{"api", "flags"}}, apiMaxAnswer, &list); err != nil {
 		return fail(err)
 	}
 	keys := make([]string, len(list))
@@ -323,7 +262,7 @@ func runRefs(ctx context.Context, args []string, key string, stdout, stderr io.W
 		Places  int `json:"places"`
 		Skipped int `json:"skipped"`
 	}
-	if err := client.call(ctx, http.MethodPut, body, refsMaxAnswer, &answer, "api", "code-references", *repo); err != nil {
+	if err := client.call(ctx, apiRequest{method: http.MethodPut, path: []string{"api", "code-references", *repo}, body: body}, refsMaxAnswer, &answer); err != nil {
 		return fail(err)
 	}
 	say(stdout, "refs: stored %d places for %d flags of %s, %d flags skipped", answer.Places, answer.Flags, *repo, answer.Skipped)

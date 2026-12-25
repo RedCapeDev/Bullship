@@ -8,7 +8,7 @@ description: The subcommands of the bullship binary, their arguments, exit codes
 The `bullship` binary is the server and its operator commands. In the container image the binary is `/bullship`. The image has no shell.
 
 ```text
-bullship [version | healthcheck [url] | backup <file | -> | restore <file | -> | refs <options>]
+bullship [version | healthcheck [url] | backup <file | -> | restore <file | -> | refs <options> | export <options> | diff <options> | apply <options>]
 ```
 
 | Command | What it does | Reads | Exit code |
@@ -19,6 +19,9 @@ bullship [version | healthcheck [url] | backup <file | -> | restore <file | -> |
 | `bullship backup <file \| ->` | Writes a copy of the database to a file or stdout. | `BULLSHIP_DB` | 0, 1 on failure, 2 on wrong arguments |
 | `bullship restore <file \| ->` | Checks a backup and stages it for the next server start. | `BULLSHIP_DB` | 0, 1 on failure, 2 on wrong arguments |
 | `bullship refs` | Searches code for flag keys and uploads [code references](../guides/code-references.md). | `BULLSHIP_API_KEY` | 0, 1 on failure, 2 on wrong arguments |
+| `bullship export` | Prints the flags and segments of a project as a [flag file](../guides/flags-as-code.md). | `BULLSHIP_API_KEY` | 0, 1 on failure, 2 on wrong arguments |
+| `bullship diff` | Compares a flag file with the server and changes nothing. | `BULLSHIP_API_KEY` | 0 without differences, 1 on failure, 2 on wrong arguments, 3 with differences |
+| `bullship apply` | Writes the differences to the server. | `BULLSHIP_API_KEY` | 0 when the server matches the file, 1 on failure, 2 on wrong arguments, 3 when a change request waits for approval |
 
 An unknown command prints the usage line and exits with code 2.
 
@@ -55,6 +58,22 @@ bullship refs --repo <name> --url <server> [--dir <path>] [--branch <name>] [--c
 | `--dry-run` | off | Prints the upload as JSON and sends nothing |
 
 The API key comes from `BULLSHIP_API_KEY`. `--dry-run` also needs it, because the command reads the flag keys from the server. A redirect to another origin is refused. A summary goes to stderr. When the limits leave places out, the summary says so.
+
+## bullship export, diff and apply
+
+```text
+bullship export --url <server> --project <key>
+bullship diff --url <server> --file <path | ->
+bullship apply --url <server> --file <path | ->
+```
+
+| Flag | Default | Meaning |
+|---|---|---|
+| `--url` | required | Server URL, `http` or `https`, without user, query or fragment |
+| `--project` | required for `export` | Project to print |
+| `--file` | required for `diff` and `apply` | Flag file, `-` for stdin |
+
+The API key comes from `BULLSHIP_API_KEY`. A redirect to another origin is refused. The result goes to stdout. Errors and the list of objects that the file does not name go to stderr.
 
 ## bullship version
 
