@@ -5,11 +5,17 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"regexp"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -392,4 +398,129 @@ func TestConfigStreamSnapshotThenUpdate(t *testing.T) {
 	if code, _ := doAs(t, srv, client, "GET", "/api/environments/production/config/stream", ""); code != 403 {
 		t.Fatal(code)
 	}
+}
+
+var loadValue = regexp.MustCompile(`"v(\d+)"`)
+
+func followUntil(ctx context.Context, srv *httptest.Server, path, token string, last int, connected func()) error {
+	req, err := http.NewRequestWithContext(ctx, "GET", srv.URL+path, nil)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	res, err := srv.Client().Do(req)
+	if err != nil {
+		return err
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		return fmt.Errorf("%s: status %d", path, res.StatusCode)
+	}
+	seen := -1
+	lines := bufio.NewScanner(res.Body)
+	for lines.Scan() {
+		m := loadValue.FindStringSubmatch(lines.Text())
+		if m == nil {
+			continue
+		}
+		v, err := strconv.Atoi(m[1])
+		if err != nil {
+			return err
+		}
+		if v < seen {
+			return fmt.Errorf("%s: value %d came after %d", path, v, seen)
+		}
+		if seen < 0 {
+			connected()
+		}
+		seen = v
+		if v == last {
+			return nil
+		}
+	}
+	return fmt.Errorf("%s: stream ended at value %d of %d: %w", path, seen, last, errors.Join(lines.Err(), ctx.Err()))
+}
+
+func openStalledStream(t *testing.T, srv *httptest.Server, path, token string) {
+	t.Helper()
+	conn, err := net.Dial("tcp", srv.Listener.Addr().String())
+	mustNil(t, err)
+	t.Cleanup(func() { conn.Close() })
+	mustNil(t, conn.(*net.TCPConn).SetReadBuffer(4096))
+	_, err = fmt.Fprintf(conn, "GET %s HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer %s\r\n\r\n", path, token)
+	mustNil(t, err)
+}
+
+func waitForStreams(t *testing.T, app *App, want int) {
+	t.Helper()
+	deadline := time.Now().Add(30 * time.Second)
+	for app.store.Broker.Total() != want {
+		if time.Now().After(deadline) {
+			t.Fatalf("%d open streams, want %d", app.store.Broker.Total(), want)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func TestStreamsUnderLoad(t *testing.T) {
+	const clients, churners, writes = 200, 20, 30
+	app, srv := newTestApp(t)
+	put(t, srv, "/api/flags/f", `{"project":"default"}`)
+	setValue := func(v int) {
+		put(t, srv, "/api/environments/production/flags/f", fmt.Sprintf(`{"enabled":true,"default":"v%d"}`, v))
+	}
+	setValue(0)
+	put(t, srv, "/api/projects/big", `{"name":"Big"}`)
+	big := strings.Repeat("x", 1<<20-1024)
+	for i := range 12 {
+		put(t, srv, fmt.Sprintf("/api/flags/big%d", i), `{"project":"big"}`)
+		put(t, srv, fmt.Sprintf("/api/environments/production/flags/big%d", i), fmt.Sprintf(`{"enabled":true,"default":%q}`, big))
+	}
+	key := mkKey(t, srv, `{"name":"load","type":"server","env":"production","projects":["default"]}`)
+	stalledKey := mkKey(t, srv, `{"name":"stalled","type":"server","env":"production","projects":["big"]}`)
+	paths := []string{"/api/environments/production/stream", "/api/environments/production/config/stream"}
+
+	openStalledStream(t, srv, paths[1], stalledKey)
+	waitForStreams(t, app, 1)
+
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	results := make(chan error, clients)
+	var connected, churning sync.WaitGroup
+	connected.Add(clients)
+	for i := range clients {
+		go func() {
+			once := sync.OnceFunc(connected.Done)
+			defer once()
+			results <- followUntil(ctx, srv, paths[i%2], key, writes, once)
+		}()
+	}
+	connected.Wait()
+
+	churnCtx, stopChurn := context.WithCancel(ctx)
+	defer stopChurn()
+	for i := range churners {
+		churning.Go(func() {
+			for churnCtx.Err() == nil {
+				one, drop := context.WithCancel(churnCtx)
+				err := followUntil(one, srv, paths[i%2], key, writes+1, drop)
+				drop()
+				if !errors.Is(err, context.Canceled) {
+					t.Errorf("client that disconnects: %v", err)
+					return
+				}
+			}
+		})
+	}
+	for v := 1; v <= writes; v++ {
+		setValue(v)
+	}
+	for range clients {
+		if err := <-results; err != nil {
+			t.Error(err)
+		}
+	}
+	stopChurn()
+	churning.Wait()
+	waitForStreams(t, app, 0)
 }

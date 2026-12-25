@@ -55,9 +55,18 @@ func zeroState() State {
 
 // envSnap is an immutable snapshot of one environment plus memoised project-scoped views.
 type envSnap struct {
-	cfg     *eval.Config
+	all     *configView
 	project map[string]string // flag key -> project
-	views   sync.Map          // key "a,b" -> *eval.Config
+	views   sync.Map          // key "a,b" -> *configView
+}
+
+type configView struct {
+	cfg  *eval.Config
+	json func() ([]byte, error)
+}
+
+func newConfigView(cfg *eval.Config) *configView {
+	return &configView{cfg: cfg, json: sync.OnceValues(func() ([]byte, error) { return json.Marshal(cfg) })}
 }
 
 // Store keeps flag definitions, environments and per-environment state in memory
@@ -239,7 +248,7 @@ func (s *Store) rebuild(env string) {
 	}
 	s.versions[env]++
 	s.snaps[env] = &envSnap{
-		cfg:     &eval.Config{Version: s.versions[env], Flags: flags, Segments: segments},
+		all:     newConfigView(&eval.Config{Version: s.versions[env], Flags: flags, Segments: segments}),
 		project: projects,
 	}
 }
@@ -255,6 +264,22 @@ func (s *Store) rebuildAll() {
 // nil projects or any element "*" means all projects. The second result is false
 // for an unknown environment.
 func (s *Store) Config(env string, projects []string) (*eval.Config, bool) {
+	v, ok := s.view(env, projects)
+	if !ok {
+		return nil, false
+	}
+	return v.cfg, true
+}
+
+func (s *Store) ConfigJSON(env string, projects []string) ([]byte, error) {
+	v, ok := s.view(env, projects)
+	if !ok {
+		return nil, fmt.Errorf("%w: environment %s", ErrNotFound, env)
+	}
+	return v.json()
+}
+
+func (s *Store) view(env string, projects []string) (*configView, bool) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	snap, ok := s.snaps[env]
@@ -273,14 +298,14 @@ func (s *Store) Config(env string, projects []string) (*eval.Config, bool) {
 		}
 	}
 	if all {
-		return snap.cfg, true
+		return snap.all, true
 	}
 	sorted := make([]string, len(projects))
 	copy(sorted, projects)
 	sort.Strings(sorted)
 	key := strings.Join(sorted, ",")
 	if v, ok := snap.views.Load(key); ok {
-		return v.(*eval.Config), true
+		return v.(*configView), true
 	}
 	allowed := make(map[string]struct{}, len(sorted))
 	for _, p := range sorted {
@@ -288,21 +313,20 @@ func (s *Store) Config(env string, projects []string) (*eval.Config, bool) {
 	}
 	filtered := make(map[string]eval.Flag, len(sorted))
 	segments := make(map[string]eval.Segment)
-	for k, f := range snap.cfg.Flags {
+	for k, f := range snap.all.cfg.Flags {
 		if _, ok := allowed[snap.project[k]]; ok {
 			filtered[k] = f
 			for _, rule := range f.Rules {
 				for _, key := range rule.Segments {
-					if segment, ok := snap.cfg.Segments[key]; ok {
+					if segment, ok := snap.all.cfg.Segments[key]; ok {
 						segments[key] = segment
 					}
 				}
 			}
 		}
 	}
-	cfg := &eval.Config{Version: snap.cfg.Version, Flags: filtered, Segments: segments}
-	snap.views.Store(key, cfg)
-	return cfg, true
+	v, _ := snap.views.LoadOrStore(key, newConfigView(&eval.Config{Version: snap.all.cfg.Version, Flags: filtered, Segments: segments}))
+	return v.(*configView), true
 }
 
 // merged builds the evaluable Flag; caller holds s.mu.
