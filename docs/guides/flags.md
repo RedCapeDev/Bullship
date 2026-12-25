@@ -58,7 +58,7 @@ A segment edit changes every rule that uses the segment, at once. The API refuse
 |---|---|
 | Flags | Create and delete flags, toggle a flag per environment, edit `default` and rules, [go back to an earlier version](#restore-or-copy-a-flag-state), copy a state between environments, view the timeline, start a release |
 | Experiments | Run [experiments](experiments.md#experiments-in-the-web-ui) |
-| Segments | Create and delete segments |
+| Segments | Create, edit and delete segments |
 | Projects | Manage projects |
 | Environments | Manage environments |
 | Playground | [Explain a value](#test-a-context-in-the-playground) for a context |
@@ -66,6 +66,8 @@ A segment edit changes every rule that uses the segment, at once. The API refuse
 The page writes a flag state only when nobody changed it since you opened it. If someone did, you load the current state and make your change again. Turning a flag off always works on the newest state.
 
 In an environment with a [production mark](#environments), a toggle asks for confirmation and "Save rules" shows the differences first. When the environment requires approval, the Flags page offers to create a change request instead.
+
+Before the Segments page saves changed conditions, it lists the flags and environments that use the segment and shows the differences. For a global segment the list leaves out flags of projects that you cannot see. The page does not overwrite a segment that someone changed or deleted since you opened it.
 
 The editors of rules and segments offer all [condition operators](../reference/evaluation.md#condition-operators). Version and regex operators take the value as plain text.
 
@@ -288,6 +290,8 @@ curl -X PUT "$BULLSHIP_URL/api/projects/shop" \
 
 Returns 400 for missing or invalid conditions or an unknown project, and 409 in the cases listed under [segments](#segments).
 
+`GET /api/segments` and the `PUT` answer contain `revision`, a hash of the whole segment. The server ignores a `revision` in the body. To write only when nobody changed the segment since you read it, send the revision in the `If-Match` header, in double quotes. When the segment changed or no longer exists, the server writes nothing and returns 412. Any other form of the header returns 400. Without the header the last write wins.
+
 ```sh
 curl -X PUT "$BULLSHIP_URL/api/segments/beta-testers" \
   -H "Authorization: Bearer $TOKEN" \
@@ -296,7 +300,7 @@ curl -X PUT "$BULLSHIP_URL/api/segments/beta-testers" \
 ```
 
 ```json
-{"key":"beta-testers","name":"Beta testers","description":"","project":"shop","conditions":[{"attr":"plan","op":"in","value":["beta","internal"]}]}
+{"key":"beta-testers","name":"Beta testers","description":"","project":"shop","conditions":[{"attr":"plan","op":"in","value":["beta","internal"]}],"revision":"68e4d13e074a12daec0021f88021213f"}
 ```
 
 The usage endpoint lists each rule that uses a segment, without the flags of private projects that you cannot see. `rule` is the zero-based rule position.

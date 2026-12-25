@@ -1,7 +1,7 @@
 <script lang="ts">
-  import type { Condition, Rule, Segment } from '../api'
+  import type { Rule, Segment } from '../api'
   import { jsonInput } from '../store.svelte'
-  import { keepsTextValue, olderSdkNote, valueForOperator, versionAndRegexOperators } from '../operators'
+  import ConditionFields from '../components/ConditionFields.svelte'
 
   let { rules = $bindable<Rule[]>([]), segments = [], project = 'default' }:
     { rules: Rule[]; segments: Segment[]; project: string } = $props()
@@ -13,16 +13,6 @@
   function addCondition(ruleIndex: number) {
     const rule = rules[ruleIndex]
     rule.conditions = [...rule.conditions, { attr: '', op: 'eq', value: true }]
-  }
-
-  const conversions = new WeakMap<Condition, { from: unknown; to: string }>()
-
-  function setOperator(condition: Condition, op: string) {
-    const last = conversions.get(condition)
-    const entered = last?.to === JSON.stringify(condition.value) ? last.from : $state.snapshot(condition.value)
-    condition.op = op
-    condition.value = valueForOperator(op, entered)
-    conversions.set(condition, { from: entered, to: JSON.stringify(condition.value) })
   }
 
   function setRollout(rule: Rule, percent: number) {
@@ -48,24 +38,8 @@
       <div class="panel-head"><b>Rule {i + 1}</b>
         <button class="secondary" type="button" onclick={() => rules = rules.filter((_, n) => n !== i)}>Remove</button>
       </div>
-      {#each rule.conditions as condition, ci (ci)}
-        <div class="fields">
-          <label>Attribute<input bind:value={condition.attr} placeholder="country" /></label>
-          <label>Operator
-            <select value={condition.op} onchange={(e) => setOperator(condition, e.currentTarget.value)}>
-              <option value="eq">equals</option><option value="neq">not equals</option>
-              <option value="in">in</option><option value="contains">contains</option>
-              <option value="gt">greater than</option><option value="lt">less than</option>
-              {#each versionAndRegexOperators as o (o.op)}<option value={o.op}>{o.label}</option>{/each}
-            </select>
-          </label>
-          {#if keepsTextValue(condition.op)}
-            <label>Value text<input value={String(condition.value ?? '')} oninput={(e) => (condition.value = e.currentTarget.value)} /></label>
-          {:else}
-            <label>Value JSON<input {@attach jsonInput(condition.value, (value) => (condition.value = value))} /></label>
-          {/if}
-          <button class="secondary" type="button" onclick={() => rule.conditions = rule.conditions.filter((_, n) => n !== ci)}>Remove</button>
-        </div>
+      {#each rule.conditions as _, ci (ci)}
+        <ConditionFields bind:condition={rule.conditions[ci]} onremove={() => (rule.conditions = rule.conditions.filter((_, n) => n !== ci))} />
       {/each}
       <button class="secondary" type="button" onclick={() => addCondition(i)}>Add condition</button>
       <div class="fields">

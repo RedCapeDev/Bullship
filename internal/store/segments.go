@@ -36,6 +36,13 @@ func (s *Store) Segments() []SegmentDef {
 	return out
 }
 
+func (s *Store) Segment(key string) (SegmentDef, bool) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	d, ok := s.segments[key]
+	return d, ok
+}
+
 func (s *Store) SegmentProject(key string) (string, bool) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()

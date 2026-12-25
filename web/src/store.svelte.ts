@@ -1,4 +1,4 @@
-import { listEnvs, listFlags, listKeys, listProjects, listSegments, type ApiKey, type Env, type FlagView, type Project, type Segment } from './api'
+import { listEnvs, listFlags, listKeys, listProjects, listSegments, type ApiKey, type Env, type FlagView, type Project, type StoredSegment } from './api'
 
 export type Page = 'flags' | 'experiments' | 'segments' | 'playground' | 'projects' | 'environments' | 'change-requests' | 'insights' | 'release-templates' | 'signals' | 'webhooks' | 'apikeys' | 'users' | 'service-accounts' | 'roles' | 'pipelines' | 'runs' | 'releases' | 'audit' | 'monitoring'
 
@@ -16,7 +16,7 @@ export function go(page: Page, create: typeof ui.create = '') {
   ui.experiment = ''
   ui.create = create
 }
-export const db = $state({ flags: [] as FlagView[], projects: [] as Project[], segments: [] as Segment[], envs: [] as Env[], keys: [] as ApiKey[], keysReadable: true, loaded: false })
+export const db = $state({ flags: [] as FlagView[], projects: [] as Project[], segments: [] as StoredSegment[], envs: [] as Env[], keys: [] as ApiKey[], keysReadable: true, loaded: false })
 export const onInProduction = (flag: FlagView) => db.envs.some((e) => e.production && flag.environments[e.key]?.enabled)
 export const toast = $state({ msg: '', tone: 'on' as 'on' | 'off' | 'err' })
 
