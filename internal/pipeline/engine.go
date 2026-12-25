@@ -2,6 +2,7 @@ package pipeline
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -21,7 +22,8 @@ var (
 
 type Flags interface {
 	StateOf(env, key string) (store.State, bool)
-	PutState(ctx context.Context, env, key string, st store.State) error
+	WithTx(ctx context.Context, fn func(*sql.Tx) error) error
+	PutStateTx(ctx context.Context, tx *sql.Tx, env, key string, st store.State) error
 	Envs() []store.Env
 }
 
@@ -128,11 +130,8 @@ func (e *Engine) startRun(ctx context.Context, pipelineID string, version int, g
 	if err != nil {
 		return Run{}, err
 	}
-	run, err := e.repo.CreateRun(ctx, Run{PipelineID: pipelineID, Version: version, ParentRunID: parent, ParentNode: node, Params: params, Actor: a.Name})
+	run, err := e.repo.CreateRun(ctx, Run{PipelineID: pipelineID, Version: version, ParentRunID: parent, ParentNode: node, Params: params}, a)
 	if err != nil {
-		return Run{}, err
-	}
-	if err := e.repo.Record(ctx, a, "run.started", run.ID, map[string]any{"pipeline": pipelineID, "version": version, "params": params}); err != nil {
 		return Run{}, err
 	}
 	e.launch(run, g)
@@ -146,7 +145,7 @@ func (e *Engine) Cancel(ctx context.Context, runID string, a Actor) error {
 		err = fmt.Errorf("%w: run %q is %s", store.ErrConflict, runID, run.Status)
 	}
 	if err == nil {
-		err = e.repo.SetRun(ctx, runID, "cancelled", "cancelled by "+a.Name)
+		err = e.repo.FinishRun(ctx, runID, "cancelled", "cancelled by "+a.Name, a, "run.cancelled", map[string]any{})
 	}
 	if err == nil {
 		if act := e.runs[runID]; act != nil {
@@ -159,32 +158,30 @@ func (e *Engine) Cancel(ctx context.Context, runID string, a Actor) error {
 		return err
 	}
 	e.publish(runID)
-	return e.repo.Record(ctx, a, "run.cancelled", runID, map[string]any{})
+	return nil
 }
 
 func (e *Engine) Decide(ctx context.Context, runID, nodeID string, approve bool, comment string, a Actor) error {
 	if _, err := e.repo.GetRun(ctx, runID); err != nil {
 		return err
 	}
-	key := runID + "/" + nodeID
-	e.mu.Lock()
-	ch := e.decisions[key]
-	if act := e.runs[runID]; act == nil || act.cancelled {
-		ch = nil
-	}
-	if ch != nil {
-		delete(e.decisions, key)
-		ch <- decision{approve, comment}
-	}
-	e.mu.Unlock()
-	if ch == nil {
-		return fmt.Errorf("%w: step %q of run %q does not wait for approval", store.ErrConflict, nodeID, runID)
-	}
 	typ := "step.approved"
 	if !approve {
 		typ = "step.rejected"
 	}
-	return e.repo.Record(ctx, a, typ, runID, map[string]any{"node": nodeID, "comment": comment})
+	key := runID + "/" + nodeID
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	ch := e.decisions[key]
+	if act := e.runs[runID]; act == nil || act.cancelled || ch == nil {
+		return fmt.Errorf("%w: step %q of run %q does not wait for approval", store.ErrConflict, nodeID, runID)
+	}
+	if err := e.repo.Record(ctx, a, typ, runID, map[string]any{"node": nodeID, "comment": comment}); err != nil {
+		return err
+	}
+	delete(e.decisions, key)
+	ch <- decision{approve, comment}
+	return nil
 }
 
 func (e *Engine) awaitDecision(ctx context.Context, runID, nodeID string, waiting func()) (decision, error) {
@@ -274,19 +271,18 @@ func (e *Engine) put(s Step) {
 	e.publish(s.RunID)
 }
 
-func (e *Engine) setRun(act *active, runID, status, msg string) bool {
+func (e *Engine) setRun(act *active, runID string, set func(context.Context) error) {
 	e.mu.Lock()
 	if act.cancelled {
 		e.mu.Unlock()
-		return false
+		return
 	}
-	err := e.repo.SetRun(context.Background(), runID, status, msg)
+	err := set(context.Background())
 	e.mu.Unlock()
 	if err != nil {
 		slog.Error("pipeline: store run", "run", runID, "err", err)
 	}
 	e.publish(runID)
-	return err == nil
 }
 
 func runStatus(states map[string]StepState) string {
@@ -345,7 +341,7 @@ func (e *Engine) drive(ctx context.Context, act *active, run Run, g Graph) {
 			break
 		}
 		if next := runStatus(states); next != status {
-			e.setRun(act, run.ID, next, "")
+			e.setRun(act, run.ID, func(ctx context.Context) error { return e.repo.SetRun(ctx, run.ID, next, "") })
 			status = next
 		}
 		u := <-upd
@@ -369,11 +365,9 @@ func (e *Engine) drive(ctx context.Context, act *active, run Run, g Graph) {
 			break
 		}
 	}
-	if e.setRun(act, run.ID, result, msg) {
-		if err := e.repo.Record(context.Background(), Actor{Name: run.Actor}, "run.finished", run.ID, map[string]any{"status": result}); err != nil {
-			slog.Error("pipeline: record event", "run", run.ID, "err", err)
-		}
-	}
+	e.setRun(act, run.ID, func(ctx context.Context) error {
+		return e.repo.FinishRun(ctx, run.ID, result, msg, Actor{Name: run.Actor}, "run.finished", map[string]any{"status": result})
+	})
 }
 
 func rescued(g Graph, id string, params map[string]string) bool {

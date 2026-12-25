@@ -7,6 +7,7 @@ namespace Bullship\Sdk;
 final class RecordedWaits
 {
     public static array $seconds = [];
+    public static int $skipped = 0;
 }
 
 function lcg_value(): float
@@ -17,4 +18,10 @@ function lcg_value(): float
 function usleep(int $microseconds): void
 {
     RecordedWaits::$seconds[] = $microseconds / 1_000_000;
+    RecordedWaits::$skipped += $microseconds * 1000;
+}
+
+function hrtime(bool $asNumber): int
+{
+    return \hrtime($asNumber) + RecordedWaits::$skipped;
 }

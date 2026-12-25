@@ -98,6 +98,23 @@ public class BullshipClientTests
     }
 
     [Fact]
+    public async Task ClosesFromTheErrorCallbackWithoutDeadlock()
+    {
+        using var closed = new SemaphoreSlim(0);
+        BullshipClient? client = null;
+        client = new BullshipClient("http://127.0.0.1:1", "test-key", "prod",
+            reconnectMax: TimeSpan.FromMilliseconds(10),
+            onError: _ =>
+            {
+                if (Volatile.Read(ref client) is not { } running) return;
+                running.DisposeAsync().AsTask().GetAwaiter().GetResult();
+                closed.Release();
+            },
+            experiments: true);
+        Assert.True(await closed.WaitAsync(TimeSpan.FromSeconds(4)));
+    }
+
+    [Fact]
     public async Task ClosesQuietlyWhileABrokenEventArrives()
     {
         var response = Encoding.UTF8.GetBytes(StreamHead + "event: flags\ndata: {\"a\":[" + string.Concat(Enumerable.Repeat("0,", 400_000)) + "\n\n");

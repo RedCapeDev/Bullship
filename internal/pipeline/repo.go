@@ -331,7 +331,23 @@ func (r *Repo) Delete(ctx context.Context, id string, a Actor) error {
 	return tx.Commit()
 }
 
-func (r *Repo) CreateRun(ctx context.Context, run Run) (Run, error) {
+func (r *Repo) writeWithEvent(ctx context.Context, a Actor, typ, target string, data any, write func(*sql.Tx) error) error {
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err := write(tx); err != nil {
+		return err
+	}
+	if err := r.record(ctx, tx, a, typ, target, data); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func (r *Repo) CreateRun(ctx context.Context, run Run, a Actor) (Run, error) {
+	run.Actor = a.Name
 	if run.ID == "" {
 		run.ID = newID()
 	}
@@ -348,10 +364,14 @@ func (r *Repo) CreateRun(ctx context.Context, run Run) (Run, error) {
 	if err != nil {
 		return Run{}, err
 	}
-	_, err = r.db.ExecContext(ctx, `INSERT INTO runs (id, pipeline_id, version, parent_run_id, parent_node, params, status, actor, created_at, started_at, finished_at, error)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		run.ID, run.PipelineID, run.Version, run.ParentRunID, run.ParentNode, string(params), run.Status, run.Actor,
-		ms(run.CreatedAt), optMs(run.StartedAt), optMs(run.FinishedAt), run.Error)
+	started := map[string]any{"pipeline": run.PipelineID, "version": run.Version, "params": run.Params}
+	err = r.writeWithEvent(ctx, a, "run.started", run.ID, started, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `INSERT INTO runs (id, pipeline_id, version, parent_run_id, parent_node, params, status, actor, created_at, started_at, finished_at, error)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			run.ID, run.PipelineID, run.Version, run.ParentRunID, run.ParentNode, string(params), run.Status, run.Actor,
+			ms(run.CreatedAt), optMs(run.StartedAt), optMs(run.FinishedAt), run.Error)
+		return err
+	})
 	if err != nil {
 		return Run{}, err
 	}
@@ -359,21 +379,45 @@ func (r *Repo) CreateRun(ctx context.Context, run Run) (Run, error) {
 }
 
 func (r *Repo) SetRun(ctx context.Context, id, status, errMsg string) error {
-	now := ms(r.now())
-	done := status == "succeeded" || status == "failed" || status == "cancelled"
-	res, err := r.db.ExecContext(ctx, `UPDATE runs SET status = ?, error = ?,
-		started_at = CASE WHEN ? = 'running' AND started_at IS NULL THEN ? ELSE started_at END,
-		finished_at = CASE WHEN ? THEN ? ELSE finished_at END WHERE id = ? AND status NOT IN ('succeeded','failed','cancelled')`,
-		status, errMsg, status, now, done, now, id)
+	n, err := r.setRun(ctx, r.db, id, status, errMsg)
 	if err != nil {
 		return err
 	}
-	if n, _ := res.RowsAffected(); n == 0 {
+	if n == 0 {
 		if _, err := r.GetRun(ctx, id); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+func (r *Repo) FinishRun(ctx context.Context, id, status, errMsg string, a Actor, typ string, data any) error {
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	n, err := r.setRun(ctx, tx, id, status, errMsg)
+	if err != nil || n == 0 {
+		return err
+	}
+	if err := r.record(ctx, tx, a, typ, id, data); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func (r *Repo) setRun(ctx context.Context, x execer, id, status, errMsg string) (int64, error) {
+	now := ms(r.now())
+	done := status == "succeeded" || status == "failed" || status == "cancelled"
+	res, err := x.ExecContext(ctx, `UPDATE runs SET status = ?, error = ?,
+		started_at = CASE WHEN ? = 'running' AND started_at IS NULL THEN ? ELSE started_at END,
+		finished_at = CASE WHEN ? THEN ? ELSE finished_at END WHERE id = ? AND status NOT IN ('succeeded','failed','cancelled')`,
+		status, errMsg, status, now, done, now, id)
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
 }
 
 func (r *Repo) PutStep(ctx context.Context, s Step) error {
@@ -498,13 +542,16 @@ func (r *Repo) ChildRun(ctx context.Context, parentRunID, node string) (Run, boo
 	return runs[0], true, nil
 }
 
-func (r *Repo) AddRelease(ctx context.Context, rel Release) error {
+func (r *Repo) AddRelease(ctx context.Context, rel Release, a Actor) error {
 	if rel.At.IsZero() {
 		rel.At = r.now()
 	}
-	_, err := r.db.ExecContext(ctx, `INSERT INTO releases (pipeline_id, env, version, run_id, at) VALUES (?, ?, ?, ?, ?)`,
-		rel.PipelineID, rel.Env, rel.Version, rel.RunID, ms(rel.At))
-	return err
+	promoted := map[string]any{"env": rel.Env, "version": rel.Version, "run": rel.RunID}
+	return r.writeWithEvent(ctx, a, "release.promoted", rel.PipelineID, promoted, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `INSERT INTO releases (pipeline_id, env, version, run_id, at) VALUES (?, ?, ?, ?, ?)`,
+			rel.PipelineID, rel.Env, rel.Version, rel.RunID, ms(rel.At))
+		return err
+	})
 }
 
 func (r *Repo) queryReleases(ctx context.Context, query string, args ...any) ([]Release, error) {

@@ -112,7 +112,7 @@ func TestDeleteRefusedWhenCalled(t *testing.T) {
 	if err := r.Delete(ctx, child.ID, tester); !errors.Is(err, store.ErrConflict) {
 		t.Fatalf("err = %v", err)
 	}
-	if _, err := r.CreateRun(ctx, Run{PipelineID: parent.ID, Version: 1, Status: "running"}); err != nil {
+	if _, err := r.CreateRun(ctx, Run{PipelineID: parent.ID, Version: 1, Status: "running"}, tester); err != nil {
 		t.Fatal(err)
 	}
 	if err := r.Delete(ctx, parent.ID, tester); !errors.Is(err, store.ErrConflict) {
@@ -181,7 +181,7 @@ func TestReleasesLatestPerEnv(t *testing.T) {
 		{PipelineID: "p", Env: "dev", Version: "1.1", RunID: "r2"},
 		{PipelineID: "p", Env: "prod", Version: "1.0", RunID: "r1"},
 	} {
-		if err := r.AddRelease(ctx, rel); err != nil {
+		if err := r.AddRelease(ctx, rel, tester); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -226,7 +226,7 @@ func TestEventsFilter(t *testing.T) {
 func TestAppendLogKeepsTail(t *testing.T) {
 	ctx := context.Background()
 	r := newRepo(t)
-	run, err := r.CreateRun(ctx, Run{PipelineID: "p", Version: 1})
+	run, err := r.CreateRun(ctx, Run{PipelineID: "p", Version: 1}, tester)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -263,7 +263,7 @@ func TestAppendLogKeepsTail(t *testing.T) {
 func TestRunLifecycle(t *testing.T) {
 	ctx := context.Background()
 	r := newRepo(t)
-	run, err := r.CreateRun(ctx, Run{PipelineID: "p", Version: 1, Params: map[string]string{"a": "b"}, Actor: "tester"})
+	run, err := r.CreateRun(ctx, Run{PipelineID: "p", Version: 1, Params: map[string]string{"a": "b"}}, tester)
 	if err != nil || run.Status != "pending" || run.StartedAt != nil {
 		t.Fatalf("%+v, %v", run, err)
 	}
@@ -302,17 +302,55 @@ func TestRunLifecycle(t *testing.T) {
 	}
 }
 
+func TestFinishRunStoresStatusAndEventTogether(t *testing.T) {
+	ctx := context.Background()
+	r := newRepo(t)
+	run, err := r.CreateRun(ctx, Run{PipelineID: "p", Version: 1}, tester)
+	if err != nil {
+		t.Fatal(err)
+	}
+	finish := func(status string) error {
+		return r.FinishRun(ctx, run.ID, status, "", Actor{Name: "tester"}, "run.finished", map[string]any{"status": status})
+	}
+	check := func(status string, events int) {
+		t.Helper()
+		got, err := r.GetRun(ctx, run.ID)
+		if err != nil || string(got.Status) != status {
+			t.Fatalf("status %q, want %q, %v", got.Status, status, err)
+		}
+		if evs, err := r.Events(ctx, "run.finished", run.ID, 0); err != nil || len(evs) != events {
+			t.Fatalf("events %+v, want %d, %v", evs, events, err)
+		}
+	}
+	if _, err := r.db.Exec(`CREATE TRIGGER no_events BEFORE INSERT ON events BEGIN SELECT RAISE(ABORT, 'disk full'); END`); err != nil {
+		t.Fatal(err)
+	}
+	if err := finish("succeeded"); err == nil {
+		t.Fatal("the run ended although its event was not stored")
+	}
+	check("pending", 0)
+	if _, err := r.db.Exec(`DROP TRIGGER no_events`); err != nil {
+		t.Fatal(err)
+	}
+	for _, status := range []string{"succeeded", "failed"} {
+		if err := finish(status); err != nil {
+			t.Fatal(err)
+		}
+		check("succeeded", 1)
+	}
+}
+
 func TestChildRun(t *testing.T) {
 	ctx := context.Background()
 	r := newRepo(t)
 	if _, ok, err := r.ChildRun(ctx, "p1", "sub"); ok || err != nil {
 		t.Fatalf("got %v %v", ok, err)
 	}
-	c, err := r.CreateRun(ctx, Run{PipelineID: "x", Version: 1, ParentRunID: "p1", ParentNode: "sub", Actor: "tester"})
+	c, err := r.CreateRun(ctx, Run{PipelineID: "x", Version: 1, ParentRunID: "p1", ParentNode: "sub"}, tester)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.CreateRun(ctx, Run{PipelineID: "x", Version: 1, ParentRunID: "p1", ParentNode: "other", Actor: "tester"}); err != nil {
+	if _, err := r.CreateRun(ctx, Run{PipelineID: "x", Version: 1, ParentRunID: "p1", ParentNode: "other"}, tester); err != nil {
 		t.Fatal(err)
 	}
 	got, ok, err := r.ChildRun(ctx, "p1", "sub")

@@ -4,21 +4,71 @@ import base64
 import json
 import logging
 import random
+import secrets
+import socket
 import threading
-import time
-from http.client import HTTPException
+from http.client import HTTPConnection, HTTPSConnection
 from typing import Any, Callable
-from urllib.error import HTTPError, URLError
+from urllib.error import HTTPError
 from urllib.parse import quote, urlsplit
-from urllib.request import HTTPRedirectHandler, Request, build_opener
+from urllib.request import HTTPHandler, HTTPRedirectHandler, HTTPSHandler, Request, build_opener
 
+from .experiments import ExperimentReporter
+
+_VERSION = "0.3.0"
 _MAX_EVENT_BYTES = 16 << 20
+_CLOSE_SECONDS = 2
 _LOG = logging.getLogger("bullship")
 
 
 class _NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
+
+
+class _Socket:
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._socket: socket.socket | None = None
+        self._closed = False
+
+    def opened(self, connected: socket.socket) -> None:
+        with self._lock:
+            self._socket = connected
+            if self._closed:
+                raise OSError("bullship: client is closed")
+
+    def close(self) -> None:
+        with self._lock:
+            self._closed = True
+            if self._socket is None:
+                return
+            try:
+                socket.socket.shutdown(self._socket, socket.SHUT_RDWR)
+            except OSError:
+                return
+
+
+def _handlers(tracked: _Socket) -> tuple[HTTPHandler, HTTPSHandler]:
+    class PlainConnection(HTTPConnection):
+        def connect(self) -> None:
+            super().connect()
+            tracked.opened(self.sock)
+
+    class SecureConnection(HTTPSConnection):
+        def connect(self) -> None:
+            super().connect()
+            tracked.opened(self.sock)
+
+    class PlainHandler(HTTPHandler):
+        def http_open(self, req):
+            return self.do_open(PlainConnection, req)
+
+    class SecureHandler(HTTPSHandler):
+        def https_open(self, req):
+            return self.do_open(SecureConnection, req)
+
+    return PlainHandler(), SecureHandler()
 
 
 class Client:
@@ -33,6 +83,7 @@ class Client:
         context: dict[str, Any] | None = None,
         reconnect_max: float = 30.0,
         idle_timeout: float = 50.0,
+        experiments: bool = False,
         on_error: Callable[[Exception], None] | None = None,
     ):
         parsed_url = urlsplit(url)
@@ -67,7 +118,22 @@ class Client:
         self._ready = threading.Event()
         self._closed = threading.Event()
         self._error: Exception | None = None
-        self._opener = build_opener(_NoRedirect)
+        self._identity = {
+            "User-Agent": f"bullship-python/{_VERSION}",
+            "X-Bullship-Instance": secrets.token_hex(8),
+        }
+        self._socket = _Socket()
+        self._opener = build_opener(_NoRedirect, *_handlers(self._socket))
+        self._reporter = (
+            ExperimentReporter(
+                build_opener(_NoRedirect),
+                self._url,
+                {**self._identity, "Authorization": f"Bearer {key}"},
+                self._report,
+            )
+            if experiments
+            else None
+        )
         self._thread = threading.Thread(target=self._run, name="bullship-sdk", daemon=True)
         self._thread.start()
 
@@ -82,17 +148,29 @@ class Client:
 
     def get_value(self, key: str, default: Any = None) -> Any:
         with self._lock:
+            if self._reporter is not None:
+                self._reporter.expose(key)
             return self._values.get(key, default)
 
+    def track(self, metric: str, value: float = 1.0) -> None:
+        if self._reporter is not None:
+            self._reporter.track(metric, value)
+
     def close(self) -> None:
+        if self._reporter is not None:
+            self._reporter.stop()
         self._closed.set()
+        self._socket.close()
         if threading.current_thread() is not self._thread:
-            self._thread.join(timeout=self._idle_timeout + 1)
+            self._thread.join(timeout=_CLOSE_SECONDS)
+        if self._reporter is not None:
+            self._reporter.join()
 
     def _run(self) -> None:
         attempt = 0
         path = f"/api/environments/{quote(self._env, safe='')}/stream"
         while not self._closed.is_set():
+            retry_after = 0.0
             try:
                 req = Request(
                     self._url + path,
@@ -100,14 +178,19 @@ class Client:
                         "Accept": "text/event-stream",
                         "Authorization": f"Bearer {self._key}",
                         "Bullship-Context": self._context_header,
+                        **self._identity,
+                        **({"Bullship-Experiments": "1"} if self._reporter else {}),
                     },
                 )
                 with self._opener.open(req, timeout=self._idle_timeout) as response:
                     event = ""
                     data: list[str] = []
+                    size = 0
+                    assignments: dict[str, Any] = {}
                     while not self._closed.is_set():
-                        line = response.readline(_MAX_EVENT_BYTES + 1)
-                        if len(line) > _MAX_EVENT_BYTES:
+                        line = response.readline(_MAX_EVENT_BYTES - size + 1)
+                        size += len(line)
+                        if size > _MAX_EVENT_BYTES:
                             raise ValueError("bullship: SSE event exceeds size limit")
                         if not line:
                             break
@@ -119,9 +202,14 @@ class Client:
                                     raise ValueError("bullship: flags event must be a JSON object")
                                 with self._lock:
                                     self._values = values
+                                    if self._reporter is not None:
+                                        self._reporter.assign(assignments)
+                                assignments = {}
                                 self._ready.set()
                                 attempt = 0
-                            event, data = "", []
+                            elif event == "experiments" and data:
+                                assignments = json.loads("\n".join(data))
+                            event, data, size = "", [], 0
                         elif line.startswith(":"):
                             continue
                         elif line.startswith("event:"):
@@ -136,12 +224,19 @@ class Client:
                     self._error = RuntimeError(f"bullship: stream returned {exc.code}")
                     self._ready.set()
                     return
+                retry_after = self._retry_after(exc.headers.get("Retry-After"))
                 self._report(exc)
-            except (HTTPException, URLError, OSError, TimeoutError, ValueError, json.JSONDecodeError) as exc:
+            except Exception as exc:
+                if self._closed.is_set():
+                    return
                 self._report(exc)
-            if self._closed.wait(random.uniform(0, min(self._reconnect_max, 2 ** min(attempt, 16)))):
+            if self._closed.wait(retry_after + random.uniform(0, min(self._reconnect_max, 2 ** min(attempt, 16)))):
                 return
             attempt += 1
+
+    def _retry_after(self, header: str | None) -> float:
+        value = (header or "").strip()
+        return min(int(value), self._reconnect_max) if value.isdecimal() and len(value) < 10 else 0.0
 
     def _report(self, error: Exception) -> None:
         if self._on_error is None:

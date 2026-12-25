@@ -76,7 +76,7 @@ If the transaction fails, memory does not change and no stream is woken. Readers
 
 ## Stream delivery
 
-A stream subscribes to the broker before it reads its first snapshot, so a change in between is not lost. Wake-ups are merged: a slow client gets the latest state, not every state in between, and never blocks a writer. The [wire protocol](../sdks/protocol.md) has the events and heartbeats.
+A stream subscribes to the broker before it reads its first snapshot, so a change in between is not lost. Wake-ups are merged: a slow client gets the latest state, not every state in between, and never blocks a writer. The config of a snapshot is encoded once for each set of projects, and all config streams send the same bytes. The [wire protocol](../sdks/protocol.md) has the events and heartbeats.
 
 ## Background work
 

@@ -35,7 +35,7 @@ export function notify(msg: string, tone: typeof toast.tone = 'on') {
   timer = setTimeout(() => (toast.msg = ''), 2600)
 }
 
-function hasStatus(error: unknown, status: number): boolean {
+export function hasStatus(error: unknown, status: number): boolean {
   return typeof error === 'object' && error !== null && 'status' in error && error.status === status
 }
 
@@ -61,15 +61,41 @@ export async function refresh() {
 }
 
 // run performs one API change, reports it in a toast and reloads the data.
-export async function run(action: () => Promise<unknown>, ok: string, tone: typeof toast.tone = 'on') {
+export async function run(action: () => Promise<unknown>, ok: string, tone: typeof toast.tone = 'on'): Promise<boolean> {
+  let done = false
   try {
     await action()
+    done = true
     notify(ok, tone)
   } catch (e) {
     notify(errMsg(e), 'err')
   }
   await refresh()
+  return done
 }
 
 // The autofocus attribute only works on page load; forms opened later focus their first field with this attachment.
 export const focus = (el: HTMLElement) => el.focus()
+
+export const jsonInput = (value: unknown, set: (value: unknown) => void) => (el: HTMLInputElement) => {
+  const text = JSON.stringify(value)
+  const parse = () => {
+    try {
+      return { value: JSON.parse(el.value) }
+    } catch {
+      return null
+    }
+  }
+  const shown = parse()
+  if (!shown || JSON.stringify(shown.value) !== text) el.value = text
+  el.setCustomValidity('')
+  el.oninput = () => {
+    const next = parse()
+    el.setCustomValidity(next ? '' : 'Enter valid JSON, for example true, 10 or "text"')
+    if (next) set(next.value)
+  }
+  el.onchange = () => {
+    const next = parse()
+    if (next) el.value = JSON.stringify(next.value)
+  }
+}

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/redcapedev/bullship/eval"
@@ -213,5 +214,42 @@ func TestPutStateInvalidKeyNamesOffender(t *testing.T) {
 	err := st.PutState(bg, "production", "Bad Flag", State{})
 	if !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "Bad Flag") {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestConfigJSONIsSharedPerView(t *testing.T) {
+	st, _ := testStore(t)
+	mustNil(t, st.PutProject(bg, Project{Key: "other", Name: "Other"}))
+	mustNil(t, st.PutFlag(bg, FlagDef{Key: "a", Project: "default"}))
+	mustNil(t, st.PutFlag(bg, FlagDef{Key: "b", Project: "other"}))
+	first := map[string]*byte{}
+	for name, projects := range map[string][]string{"all": nil, "default": {"default"}, "other": {"other"}} {
+		got := make([][]byte, 50)
+		var wg sync.WaitGroup
+		for i := range got {
+			wg.Go(func() { got[i], _ = st.ConfigJSON("production", projects) })
+		}
+		wg.Wait()
+		cfg, _ := st.Config("production", projects)
+		want, err := json.Marshal(cfg)
+		mustNil(t, err)
+		for _, b := range got {
+			if string(b) != string(want) {
+				t.Fatalf("%s: %s, want %s", name, b, want)
+			}
+			if &b[0] != &got[0][0] {
+				t.Fatalf("%s: two callers got separate copies", name)
+			}
+		}
+		first[name] = &got[0][0]
+	}
+	mustNil(t, st.PutState(bg, "production", "a", State{Enabled: true, Default: json.RawMessage(`true`)}))
+	b, err := st.ConfigJSON("production", nil)
+	mustNil(t, err)
+	if &b[0] == first["all"] || !strings.Contains(string(b), `"enabled":true`) {
+		t.Fatalf("stale config after a write: %s", b)
+	}
+	if _, err := st.ConfigJSON("nope", nil); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("unknown environment: %v", err)
 	}
 }

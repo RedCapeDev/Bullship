@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -10,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"net/mail"
+	"runtime"
 	"sort"
 	"strings"
 	"sync"
@@ -90,6 +92,9 @@ type Authz struct {
 	assign          map[string][]Assignment
 	vis             map[string]string
 	setupToken      string
+	throttle        loginThrottle
+	passwordChecks  chan struct{}
+	unusableHash    func() ([]byte, error)
 }
 
 func NewAuthz(db *sql.DB) (*Authz, error) {
@@ -98,6 +103,11 @@ func NewAuthz(db *sql.DB) (*Authz, error) {
 		usersByID: map[int64]*User{}, usersByEmail: map[string]*User{},
 		serviceAccounts: map[int64]*ServiceAccount{}, sessions: map[string]session{},
 		roles: map[string]Role{}, groups: map[string]Group{}, assign: map[string][]Assignment{}, vis: map[string]string{},
+		throttle:       newLoginThrottle(),
+		passwordChecks: make(chan struct{}, max(1, runtime.GOMAXPROCS(0)/2)),
+		unusableHash: sync.OnceValues(func() ([]byte, error) {
+			return bcrypt.GenerateFromPassword([]byte(rand.Text()), bcryptCost)
+		}),
 	}
 	if err := z.loadUsers(); err != nil {
 		return nil, err
@@ -351,10 +361,16 @@ func (z *Authz) UpdateUser(ctx context.Context, id int64, u UserUpdate) (User, e
 	if err != nil {
 		return User{}, err
 	}
+	endSessions := next.Disabled || u.Password != nil
 	err = audit.WithTx(ctx, z.db, func(tx *sql.Tx) error {
 		if _, err := tx.ExecContext(ctx, `UPDATE users SET name=?,root_role=?,password_hash=?,disabled=? WHERE id=?`,
 			next.Name, next.RootRole, hash, boolInt(next.Disabled), id); err != nil {
 			return err
+		}
+		if endSessions {
+			if _, err := tx.ExecContext(ctx, `DELETE FROM sessions WHERE user_id=?`, id); err != nil {
+				return err
+			}
 		}
 		return audit.Record(ctx, tx, audit.Event{Type: "user.updated", Target: cur.Email, Before: before, Data: data})
 	})
@@ -362,12 +378,8 @@ func (z *Authz) UpdateUser(ctx context.Context, id int64, u UserUpdate) (User, e
 		return User{}, err
 	}
 	*cur = next
-	if next.Disabled {
-		for hash, session := range z.sessions {
-			if session.UserID == id {
-				delete(z.sessions, hash)
-			}
-		}
+	if endSessions {
+		z.dropSessionsLocked(id)
 	}
 	return next, nil
 }
@@ -708,47 +720,62 @@ func (z *Authz) dropSessionsLocked(userID int64) {
 			delete(z.sessions, hash)
 		}
 	}
-	_, _ = z.db.Exec(`DELETE FROM sessions WHERE user_id=?`, userID)
-}
-
-func (z *Authz) dropSessions(userID int64) {
-	z.mu.Lock()
-	defer z.mu.Unlock()
-	z.dropSessionsLocked(userID)
 }
 
 func (z *Authz) Login(ctx context.Context, email, password, ip, userAgent string) (string, User, error) {
 	email = strings.ToLower(strings.TrimSpace(email))
-	generic := "invalid email or password"
-	z.mu.RLock()
-	u, exists := z.usersByEmail[email]
-	var hash []byte
-	if exists {
-		hash = append([]byte(nil), u.passwordHash...)
-	}
-	z.mu.RUnlock()
-	if !exists {
-		_, _ = bcrypt.GenerateFromPassword([]byte("invalid password"), bcrypt.MinCost)
-		z.recordLogin(ctx, email, nil, "password", false, generic, ip, userAgent)
-		return "", User{}, fmt.Errorf("%w: %s", ErrUnauthorized, generic)
-	}
-	if u.Disabled || len(hash) == 0 {
-		z.recordLogin(ctx, email, &u.ID, "password", false, generic, ip, userAgent)
-		return "", User{}, fmt.Errorf("%w: %s", ErrUnauthorized, generic)
-	}
-	if err := bcrypt.CompareHashAndPassword(hash, []byte(password)); err != nil {
-		z.recordLogin(ctx, email, &u.ID, "password", false, generic, ip, userAgent)
-		return "", User{}, fmt.Errorf("%w: %s", ErrUnauthorized, generic)
-	}
-	token, err := z.CreateSession(ctx, u.ID, ip, userAgent)
+	network := loginNetwork(ip)
+	leave, err := z.throttle.enter(network)
 	if err != nil {
 		return "", User{}, err
 	}
-	z.recordLogin(ctx, email, &u.ID, "password", true, "", ip, userAgent)
-	return token, *u, nil
+	defer leave()
+	select {
+	case z.passwordChecks <- struct{}{}:
+		defer func() { <-z.passwordChecks }()
+	case <-ctx.Done():
+		return "", User{}, ctx.Err()
+	}
+	attempts := loginKey(email, network)
+	if err := z.throttle.attempt(attempts, z.now()); err != nil {
+		return "", User{}, err
+	}
+	var u User
+	z.mu.RLock()
+	known, exists := z.usersByEmail[email]
+	if exists {
+		u = *known
+	}
+	z.mu.RUnlock()
+	var userID *int64
+	if exists {
+		userID = &u.ID
+	}
+	hash, usable := u.passwordHash, exists && !u.Disabled && len(u.passwordHash) > 0
+	if !usable {
+		if hash, err = z.unusableHash(); err != nil {
+			return "", User{}, err
+		}
+	}
+	if bcrypt.CompareHashAndPassword(hash, []byte(password)) != nil || !usable {
+		const generic = "invalid email or password"
+		z.recordLogin(ctx, email, userID, "password", false, generic, ip, userAgent)
+		return "", User{}, fmt.Errorf("%w: %s", ErrUnauthorized, generic)
+	}
+	token, err := z.createSession(ctx, u.ID, u.passwordHash, ip, userAgent)
+	if err != nil {
+		return "", User{}, err
+	}
+	z.throttle.clear(attempts)
+	z.recordLogin(ctx, email, userID, "password", true, "", ip, userAgent)
+	return token, u, nil
 }
 
 func (z *Authz) CreateSession(ctx context.Context, userID int64, ip, userAgent string) (string, error) {
+	return z.createSession(ctx, userID, nil, ip, userAgent)
+}
+
+func (z *Authz) createSession(ctx context.Context, userID int64, checkedHash []byte, ip, userAgent string) (string, error) {
 	random := make([]byte, 32)
 	if _, err := rand.Read(random); err != nil {
 		return "", err
@@ -759,8 +786,12 @@ func (z *Authz) CreateSession(ctx context.Context, userID int64, ip, userAgent s
 	expires := z.now().Add(12 * time.Hour)
 	z.mu.Lock()
 	defer z.mu.Unlock()
-	if u, ok := z.usersByID[userID]; !ok || u.Disabled {
+	u, ok := z.usersByID[userID]
+	if !ok || u.Disabled {
 		return "", fmt.Errorf("%w: disabled or unknown user", ErrUnauthorized)
+	}
+	if checkedHash != nil && !bytes.Equal(checkedHash, u.passwordHash) {
+		return "", fmt.Errorf("%w: the password changed during sign-in", ErrUnauthorized)
 	}
 	if _, err := z.db.ExecContext(ctx, `INSERT INTO sessions(token_hash,user_id,expires_at,ip,user_agent) VALUES(?,?,?,?,?)`,
 		hash, userID, expires.UnixMilli(), ip, userAgent); err != nil {

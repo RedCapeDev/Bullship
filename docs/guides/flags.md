@@ -52,18 +52,27 @@ A segment edit changes every rule that uses the segment, at once. The API refuse
 
 | Page | Actions |
 |---|---|
-| Flags | Create and delete flags, toggle a flag per environment, edit `default` and rules, view the timeline, start a release |
+| Flags | Create and delete flags, toggle a flag per environment, edit `default` and rules, [go back to an earlier version](#restore-or-copy-a-flag-state), copy a state between environments, view the timeline, start a release |
 | Experiments | Run [experiments](experiments.md#experiments-in-the-web-ui) |
 | Segments | Create and delete segments |
 | Projects | Manage projects |
 | Environments | Manage environments |
 | Playground | [Explain a value](#test-a-context-in-the-playground) for a context |
 
+The page writes a flag state only when nobody changed it since you opened it. If someone did, you load the current state and make your change again. Turning a flag off always works on the newest state.
+
 A toggle in the `production` environment asks for confirmation. When the environment requires approval, the Flags page offers to create a change request instead.
 
 The editors of rules and segments offer all [condition operators](../reference/evaluation.md#condition-operators). Version and regex operators take the value as plain text.
 
-In the rule editor, a new rule has the value `false`. When you add variants to it, set the rule value to `null`, or the save fails.
+In the rule editor, a new rule has the value `false`. The first variant takes over that value, and the rule has no value of its own while it has variants. When you remove the last variant, the rule takes the value of that variant. The weights must add up to 1000.
+
+### Restore or copy a flag state
+
+Open a flag on the Flags page and choose an environment. "View versions" lists the earlier versions of the state there. "Copy from…" takes the current state of another environment. Both load the state into the editor and show the difference to the live state. Nothing changes until you save, and the save follows the same rules as any other edit: it needs `state.write`, and a protected environment asks for a change request.
+
+- A state names its [segments](#segments) by key. The conditions of a segment are not restored or copied. When a segment no longer exists, the save returns 400.
+- The versions come from the audit log, so its [retention](audit.md) limits how far back you can go.
 
 ## HTTP API
 
@@ -73,6 +82,7 @@ In the rule editor, a new rule has the value `false`. When you add variants to i
 | `PUT /api/flags/{key}` | `flag.create` or `flag.update` | Create or update a flag |
 | `DELETE /api/flags/{key}` | `flag.delete` | Delete a flag and its states |
 | `PUT /api/environments/{env}/flags/{key}` | `state.write` | Replace a flag state |
+| `GET /api/environments/{env}/flags/{key}/history` | See the project | [List earlier versions of a flag state](#list-earlier-versions-of-a-flag-state) |
 | `GET /api/environments` | Signed in user or admin key | List environments |
 | `PUT /api/environments/{env}` | `env.manage` | Create or rename an environment |
 | `DELETE /api/environments/{env}` | `env.manage` | Delete an environment |
@@ -97,6 +107,7 @@ Every `PUT` here replaces the object. An omitted field takes its default, except
 |---|---|---|---|---|
 | `description` | string | No | empty | |
 | `project` | string | No | `default` | Must exist |
+| `move` | boolean | No | `true` | `false` returns 409 when the flag is in another project |
 
 Send `project` on every update. A `PUT` without it moves the flag to `default`.
 
@@ -152,7 +163,16 @@ The response is `{"ok":true}`. Returns 404 for an unknown flag. Returns 409 when
 | `default` | any JSON | No | `false` | |
 | `rules` | array | No | `[]` | See [rule fields](../reference/evaluation.md#rule-fields) |
 
-The server ignores a `version` in the body and does not compare it. The last write wins.
+The server ignores a `version` in the body. To write only when nobody changed the state since you read it, send the version that you read in the `If-Match` header, in double quotes. Without the header the last write wins.
+
+```sh
+curl -X PUT "$BULLSHIP_URL/api/environments/production/flags/new-checkout" \
+  -H "Authorization: Bearer $TOKEN" \
+  -H 'If-Match: "3"' \
+  -d '{"enabled":true,"default":false}'
+```
+
+When the current version is another one, the server writes nothing and returns 412, for example `precondition failed: new-checkout in production has version 4, not 3`. Any other form of the header, also `*`, returns 400.
 
 Returns 400 for an empty or `null` body, an invalid rollout or variant list, an invalid [version or regex value](../reference/evaluation.md#validation-on-save), or an unknown segment. Returns 404 for an unknown flag or environment. Returns 409 when the environment requires change requests, when a running experiment locks the rules, or when another request creates, moves or deletes the flag at the same time.
 
@@ -174,6 +194,27 @@ curl -X PUT "$BULLSHIP_URL/api/environments/production/flags/new-checkout" \
   "version": 1
 }
 ```
+
+### List earlier versions of a flag state
+
+Returns the writes of one flag state, newest first, 20 per page. For the next page, send the last `id` as `cursor`.
+
+```sh
+curl "$BULLSHIP_URL/api/environments/production/flags/new-checkout/history" -H "Authorization: Bearer $TOKEN"
+```
+
+```json
+[
+  {
+    "id": 42,
+    "at": "2026-12-24T19:27:41.758Z",
+    "actor_name": "Admin",
+    "state": {"enabled": true, "default": false, "rules": [], "version": 2}
+  }
+]
+```
+
+`state` is `null` when the state was removed. The list needs no `audit.read`. It holds only writes made while the flag was in its current project. Returns 404 for an unknown flag or environment, or a flag that you cannot see.
 
 ### Manage environments
 
@@ -222,6 +263,7 @@ curl -X PUT "$BULLSHIP_URL/api/projects/shop" \
 | `name` | string | No | empty | |
 | `description` | string | No | empty | |
 | `project` | string | No | empty (global) | Must exist |
+| `move` | boolean | No | `true` | `false` returns 409 when the segment exists with another `project` |
 | `conditions` | array | Yes | | At least one. Each needs a non-empty `attr`, a known `op` and a [valid value for it](../reference/evaluation.md#validation-on-save) |
 
 Returns 400 for missing or invalid conditions or an unknown project, and 409 in the cases listed under [segments](#segments).

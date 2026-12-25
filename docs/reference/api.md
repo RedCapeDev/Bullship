@@ -56,7 +56,9 @@ Keys of flags, environments, projects, segments, roles, groups, signal endpoints
 | 404 | Unknown object or route, a method that the path does not have, or a private project that the caller cannot see |
 | 405 | A method other than `POST` on `/mcp` |
 | 409 | Conflicts with the current state |
+| 412 | The `If-Match` version of a [flag state write](../guides/flags.md#replace-a-flag-state) is not the current one |
 | 413 | A body over 1 MiB on `/mcp` |
+| 429 | Too many [password sign-in attempts](../guides/access-control.md#password-sign-in-and-sessions). The response has `Retry-After` |
 | 500 | Internal error. The details are in the server log |
 | 502 | A monitoring backend is unavailable |
 | 503 | Too many open streams. The response has `Retry-After: 5` |
@@ -71,7 +73,7 @@ An error is plain text, not JSON: a category, a colon and a detail. [OFREP route
 conflict: built-in role viewer
 ```
 
-The categories are `invalid` (400), `unauthorized` (401), `forbidden` (403), `not found` (404) and `conflict` (409). A 500 body is `internal error`. A request that matches no route gets `404 page not found`. Stream and monitoring errors such as `too many open streams` have no category.
+The categories are `invalid` (400), `unauthorized` (401), `forbidden` (403), `not found` (404), `conflict` (409), `precondition failed` (412) and `too many attempts` (429). A 500 body is `internal error`. A request that matches no route gets `404 page not found`. Stream and monitoring errors such as `too many open streams` have no category.
 
 ## Limits and timeouts
 
@@ -88,7 +90,7 @@ The categories are `invalid` (400), `unauthorized` (401), `forbidden` (403), `no
 | Idle connection | 2 minutes |
 | Open streams | `BULLSHIP_MAX_STREAMS`, default 1000 |
 
-A body over its limit returns 400, or 413 on `/mcp`. Headers over the limit get 431. The server does not limit request rates.
+A body over its limit returns 400, or 413 on `/mcp`. Headers over the limit get 431. The server limits only the rate of [password sign-in attempts](../guides/access-control.md#password-sign-in-and-sessions).
 
 ## CORS
 
@@ -136,6 +138,7 @@ Every response except `/livez`, `/readyz` and the metrics listener has these hea
 | `POST /api/auth/login` | None | [Access control](../guides/access-control.md) |
 | `POST /api/auth/logout` | None | [Access control](../guides/access-control.md) |
 | `GET /api/auth/me` | Any credential | [Access control](../guides/access-control.md) |
+| `GET /api/auth/methods` | None | [Access control](../guides/access-control.md) |
 | `GET /api/auth/oidc/start` | None | [Access control](../guides/access-control.md) |
 | `GET /api/auth/oidc/callback` | None | [Access control](../guides/access-control.md) |
 
@@ -183,6 +186,7 @@ Every response except `/livez`, `/readyz` and the metrics listener has these hea
 | `PUT /api/environments/{env}` | `env.manage` | [Flags](../guides/flags.md) |
 | `DELETE /api/environments/{env}` | `env.manage` | [Flags](../guides/flags.md) |
 | `PUT /api/environments/{env}/flags/{key}` | `state.write` | [Flags](../guides/flags.md) |
+| `GET /api/environments/{env}/flags/{key}/history` | Management, project visible | [Flags](../guides/flags.md#list-earlier-versions-of-a-flag-state) |
 | `GET /api/projects` | Management, visible projects only | [Flags](../guides/flags.md) |
 | `PUT /api/projects/{project}` | `project.manage` | [Flags](../guides/flags.md) |
 | `DELETE /api/projects/{project}` | `project.manage` | [Flags](../guides/flags.md) |

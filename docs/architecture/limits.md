@@ -14,8 +14,9 @@ Each row is a limit that the code has on purpose or for now. Add a row in the sa
 | One pod, one writer | Nobody can change flags while the pod restarts. SDKs keep their flags | Gate readiness on the SDK, see [SDKs](../sdks/index.md). Use [Litestream](../operations/backup-restore.md) for continuous backup |
 | All flags are in memory | Fits thousands of flags. More need more memory | Raise the memory limit |
 | One goroutine and one channel per stream | Fits thousands of open streams | Raise `BULLSHIP_MAX_STREAMS` with the memory limit |
+| Each change makes every open stream of the environment evaluate all its flags again | With 1000 streams and 2000 flags on 4 cores, a change reached every client in under 0.4 seconds, but 100 changes in a row took 23 seconds | Send bulk changes at a quiet time |
 | One stream cap for all callers | One client key can use all streams. Pipeline run streams count too | Limit connections at the proxy |
-| No rate limits | Sign-in, signals and all other routes accept any rate | Set a rate limit at the proxy |
+| Only password sign-in has a rate limit, per email and client address | Signals and all other routes accept any rate. A flood of sign-ins from many addresses makes other password sign-ins wait. Tokens and OIDC are not affected | Set a rate limit at the proxy |
 | The automatic Go memory limit reads cgroup v2 only | No limit is set on a cgroup v1 node | Set `GOMEMLIMIT` |
 | The file lock needs a Unix system | There is no Windows build | Use the container image |
 | Metrics are counters and gauges | No latency histograms | Measure latency at the proxy |
@@ -33,7 +34,7 @@ Each row is a limit that the code has on purpose or for now. Add a row in the sa
 
 | Limit | Effect | What to do |
 |---|---|---|
-| A flag state write has no version check | Two people who edit the same flag state at once overwrite each other. The last write wins | Require [change requests](../guides/change-requests.md), which check versions |
+| The version check of a flag state write is optional | An API client, the MCP server or a pipeline `flag` block that does not send a version overwrites a concurrent change. The web UI always sends it | Send [`If-Match`](../guides/flags.md#replace-a-flag-state), and `expected_version` in a change request |
 | Conditions of a flag rule are not checked for a known `op` | A misspelled operator is stored and never matches | Test the flag in the Playground |
 | There are no date operators | Date targeting needs a computed context attribute | Compute the attribute in the application |
 | A `regex` value over 4096 bytes does not match | A long attribute is never targeted by a pattern | Send a shorter attribute |
@@ -46,8 +47,6 @@ Each row is a limit that the code has on purpose or for now. Add a row in the sa
 |---|---|---|
 | `audit.read` is global | Its holder sees events of private projects | Grant it only to people who may see everything |
 | A caller with `user.manage` can create a second account with their own rights | With `state.write` and `changerequest.approve` they can approve their own change request from it | Do not put these three permissions together. The [audit log](../guides/audit.md) shows new users |
-| A password change does not end sessions | An open session lasts up to 12 hours | Disable the user to end the sessions |
-| The UI has no link to OIDC sign-in | Users must open `/api/auth/oidc/start` | Publish that address |
 
 ## Insights
 

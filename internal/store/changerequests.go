@@ -15,10 +15,11 @@ import (
 )
 
 type Change struct {
-	Op          string `json:"op"`
-	Flag        string `json:"flag"`
-	Payload     *State `json:"payload,omitempty"`
-	BaseVersion int64  `json:"base_version"`
+	Op              string `json:"op"`
+	Flag            string `json:"flag"`
+	Payload         *State `json:"payload,omitempty"`
+	BaseVersion     int64  `json:"base_version"`
+	ExpectedVersion *int64 `json:"expected_version,omitempty"`
 }
 
 type Approval struct {
@@ -262,17 +263,28 @@ func (s *Store) insertChangeRequest(ctx context.Context, tx *sql.Tx, cr ChangeRe
 	return cr, err
 }
 
+func setBaseVersions(ctx context.Context, tx *sql.Tx, env string, changes []Change) error {
+	for i := range changes {
+		c := &changes[i]
+		var version int64
+		err := tx.QueryRowContext(ctx, `SELECT version FROM flag_env WHERE flag_key=? AND env_key=?`, c.Flag, env).Scan(&version)
+		if err != nil && err != sql.ErrNoRows {
+			return err
+		}
+		if c.ExpectedVersion != nil && *c.ExpectedVersion != version {
+			return fmt.Errorf("%w: %s in %s has version %d, not %d", ErrConflict, c.Flag, env, version, *c.ExpectedVersion)
+		}
+		c.BaseVersion, c.ExpectedVersion = version, nil
+	}
+	return nil
+}
+
 func (s *Store) CreateChangeRequest(ctx context.Context, tx *sql.Tx, cr ChangeRequest) (ChangeRequest, error) {
 	if !s.CRRequired(cr.Project, cr.Env) {
 		return ChangeRequest{}, fmt.Errorf("%w: environment does not require change requests", ErrConflict)
 	}
-	for i := range cr.Changes {
-		var version int64
-		err := tx.QueryRowContext(ctx, `SELECT version FROM flag_env WHERE flag_key=? AND env_key=?`, cr.Changes[i].Flag, cr.Env).Scan(&version)
-		if err != nil && err != sql.ErrNoRows {
-			return ChangeRequest{}, err
-		}
-		cr.Changes[i].BaseVersion = version
+	if err := setBaseVersions(ctx, tx, cr.Env, cr.Changes); err != nil {
+		return ChangeRequest{}, err
 	}
 	if cr.CreatedAt.IsZero() {
 		cr.CreatedAt = s.crNow().UTC()
@@ -310,13 +322,8 @@ func (s *Store) UpdateChangeRequest(ctx context.Context, id int64, title string,
 		if err != nil {
 			return err
 		}
-		for i := range changes {
-			var version int64
-			err := tx.QueryRowContext(ctx, `SELECT version FROM flag_env WHERE flag_key=? AND env_key=?`, changes[i].Flag, cr.Env).Scan(&version)
-			if err != nil && err != sql.ErrNoRows {
-				return err
-			}
-			changes[i].BaseVersion = version
+		if err := setBaseVersions(ctx, tx, cr.Env, changes); err != nil {
+			return err
 		}
 		encodedChanges, err := json.Marshal(changes)
 		if err != nil {
@@ -547,7 +554,7 @@ func (s *Store) applyCRTx(ctx context.Context, tx *sql.Tx, id int64, action stri
 	for _, change := range cr.Changes {
 		project, exists := s.FlagProject(change.Flag)
 		if exists && project != cr.Project {
-			err = fmt.Errorf("%w: flag moved to project %s", ErrConflict, project)
+			err = fmt.Errorf("%w: flag moved to another project", ErrConflict)
 		} else {
 			err = s.applyChangeTx(ctx, tx, cr.Env, change)
 		}

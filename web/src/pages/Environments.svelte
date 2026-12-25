@@ -28,9 +28,8 @@
     // PUT is an upsert: without this check it would rename the existing environment.
     if (db.envs.some((e) => e.key === key)) return (formError = `"${key}" already exists`)
     saving = true
-    await run(() => putEnv(key, name), `Environment ${name} created`)
+    creating = !(await run(() => putEnv(key, name), `Environment ${name} created`))
     saving = false
-    creating = false
   }
 
   function locked(e: Env) {

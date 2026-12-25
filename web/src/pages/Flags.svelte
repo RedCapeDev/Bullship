@@ -4,7 +4,7 @@
   import Search from '@lucide/svelte/icons/search'
   import { onMount } from 'svelte'
   import { deleteFlag, experiments, listFlags, putFlag, putState, sparklines, type Env, type Experiment, type FlagView, type State } from '../api'
-  import { db, errMsg, go, notify, PROD, refresh, run, slug, ui, focus } from '../store.svelte'
+  import { db, errMsg, go, hasStatus, jsonInput, notify, PROD, refresh, run, slug, ui, focus } from '../store.svelte'
   import RowDelete from '../RowDelete.svelte'
   import Skeleton from '../Skeleton.svelte'
   import Spinner from '../Spinner.svelte'
@@ -15,6 +15,8 @@
   import Sparkline from '../components/Sparkline.svelte'
   import CRDialog from '../components/CRDialog.svelte'
   import ReleasePanel from '../components/ReleasePanel.svelte'
+  import StateHistory from '../components/StateHistory.svelte'
+  import JsonDiff from '../components/JsonDiff.svelte'
   import CodeReferences from '../components/CodeReferences.svelte'
 
   let q = $state('')
@@ -41,9 +43,13 @@
   let dialog: HTMLDialogElement | undefined = $state()
   let detail = $state<FlagView | null>(null)
   let showTimeline = $state(false)
+  let showVersions = $state(false)
+  let draftSource = $state('')
   let detailEnv = $state('')
   let detailState = $state<State | null>(null)
   let detailError = $state('')
+  let detailStale = $state(false)
+  let rulesForm: HTMLFormElement | undefined = $state()
   let crIntent: { project: string; env: string; flag: string; payload: State } | null = $state(null)
 
   const visible = $derived(
@@ -82,9 +88,8 @@
     // PUT is an upsert: without this check it would overwrite the existing flag.
     if (db.flags.some((f) => f.key === key)) return (formError = `"${key}" already exists`)
     saving = true
-    await run(() => putFlag(key, form.description, form.project), `${key} created`)
+    creating = !(await run(() => putFlag(key, form.description, form.project), `${key} created`))
     saving = false
-    creating = false
   }
 
   function toggle(flag: FlagView, env: Env) {
@@ -96,6 +101,7 @@
   function openDetail(flag: FlagView) {
     detail = flag
     showTimeline = false
+    showVersions = false
     detailEnv = db.envs[0]?.key ?? ''
     selectDetailEnv(detailEnv)
   }
@@ -103,33 +109,50 @@
   function selectDetailEnv(env: string) {
     detailEnv = env
     detailError = ''
+    detailStale = false
+    draftSource = ''
     if (!detail) return
     const state = detail.environments[env]
-    detailState = state
-      ? JSON.parse(JSON.stringify(state)) as State
-      : { enabled: false, default: false, rules: [] }
+    detailState = state ? JSON.parse(JSON.stringify(state)) as State : { enabled: false, default: false, rules: [] }
   }
 
-  async function releaseChanged() {
+  function loadDraft(state: State, source: string) {
+    if (!detail) return
+    detailState = { ...(JSON.parse(JSON.stringify(state)) as State), version: detail.environments[detailEnv]?.version ?? 0 }
+    detailError = ''
+    draftSource = source
+  }
+
+  const content = (state?: State) => state && { enabled: state.enabled, default: state.default, rules: state.rules }
+
+  async function reloadDetail() {
     await refresh()
     detail = db.flags.find((f) => f.key === detail?.key) ?? null
     selectDetailEnv(detailEnv)
   }
 
   async function saveDetail() {
-    if (!detail || !detailState) return
+    if (!detail || !detailState || !rulesForm?.reportValidity()) return
     detailError = ''
+    detailStale = false
+    const flag = detail
+    const env = detailEnv
+    const draft = $state.snapshot(detailState)
+    const stillOpen = () => detail === flag && detailEnv === env
     try {
-      detailState = await putState(detailEnv, detail.key, detailState)
-      detail.environments[detailEnv] = detailState
+      const saved = await putState(env, flag.key, draft)
+      flag.environments[env] = saved
+      if (stillOpen()) selectDetailEnv(env)
       await refresh()
-      notify(`${detail.key} rules saved in ${detailEnv}`)
+      notify(`${flag.key} rules saved in ${env}`)
     } catch (e) {
       if (isCRRequired(e)) {
-        crIntent = { project: detail.project, env: detailEnv, flag: detail.key, payload: structuredClone(detailState) }
+        crIntent = { project: flag.project, env, flag: flag.key, payload: draft }
         return
       }
-      detailError = errMsg(e)
+      if (!stillOpen()) notify(`${flag.key} was not saved in ${env}: ${errMsg(e)}`, 'err')
+      else if (hasStatus(e, 412)) detailStale = true
+      else detailError = errMsg(e)
     }
   }
 
@@ -138,27 +161,39 @@
       errMsg(error).includes('change request required')
   }
 
-  // The spread uses state fetched right before the PUT, so default and rules set through the API are kept.
-  // ponytail: still a read-modify-write window between the fetch and the PUT; closing it needs a server-side partial update.
+  const turnOffAttempts = 5
+
   async function apply(flag: FlagView, env: Env, on: boolean) {
     pending = null
+    const seen = flag.environments[env.key]?.version
     try {
-      const current = (await listFlags()).find((f) => f.key === flag.key)?.environments[env.key]
-      if (!current) throw new Error(`${flag.key} no longer exists in ${env.name}`)
-      const payload = { ...current, enabled: on }
-      try {
-        flag.environments[env.key] = await putState(env.key, flag.key, payload)
-      } catch (e) {
-        if (isCRRequired(e)) {
-          crIntent = { project: flag.project, env: env.key, flag: flag.key, payload }
-          return
+      for (let attempt = 1; ; attempt++) {
+        const current = (await listFlags()).find((f) => f.key === flag.key)?.environments[env.key]
+        if (!current) throw new Error(`${flag.key} no longer exists in ${env.name}`)
+        if (on && current.version !== seen) return await changedSinceSeen(flag, env)
+        const payload = { ...current, enabled: on }
+        try {
+          flag.environments[env.key] = await putState(env.key, flag.key, payload)
+          break
+        } catch (e) {
+          if (isCRRequired(e)) {
+            crIntent = { project: flag.project, env: env.key, flag: flag.key, payload }
+            return
+          }
+          if (!hasStatus(e, 412)) throw e
+          if (on) return await changedSinceSeen(flag, env)
+          if (attempt === turnOffAttempts) throw e
         }
-        throw e
       }
       notify(`${flag.key} turned ${on ? 'on' : 'off'} in ${env.name}`, on ? 'on' : 'off')
     } catch (e) {
       notify(errMsg(e), 'err')
     }
+  }
+
+  async function changedSinceSeen(flag: FlagView, env: Env) {
+    await refresh()
+    notify(`${flag.key} changed in ${env.name}. Check it, then turn it on again.`, 'err')
   }
 </script>
 
@@ -263,7 +298,7 @@
   {#if detail && detailState}
     <section class="panel detail">
       <div class="panel-head">
-        <div><b class="mono">{detail.key}</b><small>{detail.description || 'No description'}</small></div>
+        <div class="name"><b class="mono">{detail.key}</b><small>{detail.description || 'No description'}</small></div>
         <button class="secondary" type="button" onclick={() => detail = null}>Close</button>
       </div>
       <div class="tabs">
@@ -271,20 +306,60 @@
           <button type="button" aria-pressed={detailEnv === env.key} onclick={() => selectDetailEnv(env.key)}>{env.name || env.key}</button>
         {/each}
       </div>
-      <label><input type="checkbox" bind:checked={detailState.enabled} /> Enabled</label>
-      <label>Default JSON<input value={JSON.stringify(detailState?.default)} oninput={(e) => {
-        try { if (detailState) detailState.default = JSON.parse(e.currentTarget.value) } catch {}
-      }} /></label>
+      {#key `${detail.key}/${detailEnv}`}
+      <form class="rules" bind:this={rulesForm} onsubmit={(ev) => ev.preventDefault()}>
+      <label class="enabled"><input type="checkbox" bind:checked={detailState.enabled} /> Enabled</label>
+      <div class="fields"><label>Default JSON<input {@attach jsonInput(detailState.default, (value) => { if (detailState) detailState.default = value })} /></label></div>
       <RuleEditor bind:rules={detailState.rules} segments={db.segments} project={detail.project} />
+      </form>
+      {/key}
+      {#if draftSource}
+        <div class="draft" role="status">
+          <div class="stale">
+            <p>Loaded from {draftSource}. Nothing has changed in {detailEnv} yet. Save the rules to apply this:</p>
+            <button class="secondary" type="button" onclick={() => selectDetailEnv(detailEnv)}>Discard</button>
+          </div>
+          <JsonDiff before={content(detail.environments[detailEnv])} after={content(detailState)} />
+        </div>
+      {/if}
       {#if detailError}<p class="error" role="alert">{detailError}</p>{/if}
+      {#if detailStale}
+        <div class="stale" role="alert">
+          <p class="error">{detail.key} changed in {detailEnv} after you opened it. Nothing was saved. Load the current state, then make your change again.</p>
+          <button class="secondary" type="button" onclick={reloadDetail}>Load current state</button>
+        </div>
+      {/if}
       <div class="panel-foot">
-        <button class="secondary" type="button" aria-expanded={showTimeline} onclick={() => showTimeline = !showTimeline}>
-          {showTimeline ? 'Hide timeline' : 'View timeline'}
-        </button>
+        <div class="tools">
+          <button class="secondary" type="button" aria-expanded={showTimeline} onclick={() => showTimeline = !showTimeline}>
+            {showTimeline ? 'Hide timeline' : 'View timeline'}
+          </button>
+          <button class="secondary" type="button" aria-expanded={showVersions} onclick={() => showVersions = !showVersions}>
+            {showVersions ? 'Hide versions' : 'View versions'}
+          </button>
+          {#if db.envs.length > 1}
+            <select
+              aria-label="Copy the state from another environment into the editor"
+              value=""
+              onchange={(e) => {
+                const source = e.currentTarget.value
+                e.currentTarget.value = ''
+                const state = detail?.environments[source]
+                if (state) loadDraft(state, source)
+              }}
+            >
+              <option value="" disabled>Copy from…</option>
+              {#each db.envs.filter((e) => e.key !== detailEnv) as env (env.key)}<option value={env.key}>{env.name || env.key}</option>{/each}
+            </select>
+          {/if}
+        </div>
         <button class="primary" type="button" onclick={saveDetail}>Save rules</button>
       </div>
+      {#if showVersions}
+        <StateHistory env={detailEnv} flag={detail.key} current={detail.environments[detailEnv]?.version ?? 0} onload={loadDraft} />
+      {/if}
       {#key `${detail.key}/${detailEnv}`}
-        <ReleasePanel env={detailEnv} flag={detail.key} onchange={releaseChanged} />
+        <ReleasePanel env={detailEnv} flag={detail.key} onchange={reloadDetail} />
       {/key}
       <CodeReferences flag={detail.key} />
       {#if showTimeline && detail}<Timeline flag={detail.key} />{/if}
@@ -317,6 +392,16 @@
 {/if}
 
 <style>
+  .stale { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
+  .stale p { margin: 0; }
+  .name { display: grid; gap: 4px; }
+  .name b { overflow-wrap: anywhere; text-transform: none; letter-spacing: 0; }
+  .detail .tabs { align-self: flex-start; }
+  .rules { display: contents; }
+  .enabled { align-self: flex-start; display: flex; align-items: center; gap: 8px; }
+  .enabled input { accent-color: var(--accent); }
+  .draft { display: grid; gap: 10px; padding: 14px; border: 1px solid var(--steel-line); border-radius: 14px; font-size: 13px; }
+  .tools { display: flex; flex-wrap: wrap; gap: 8px; }
   .experiment { align-self: flex-start; max-width: 100%; margin-top: 3px; border: 1px solid var(--steel-line); background: var(--steel-wash); }
   .experiment span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .experiment:hover { border-color: var(--steel); color: var(--strong); }

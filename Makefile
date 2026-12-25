@@ -7,7 +7,7 @@ KUBECONFORM ?= kubeconform
 # bash with pipefail in the piped recipes: a failed "helm template" must fail the target.
 SHELL := /bin/bash
 
-.PHONY: web build test image run chart chart-e2e
+.PHONY: web build test ui-test image run chart chart-e2e
 
 # web builds the UI into web/dist, which the Go binary embeds.
 web:
@@ -20,6 +20,9 @@ build: web
 test:
 	go vet ./...
 	go test -race -count=1 ./...
+
+ui-test: build
+	cd e2e && npm ci && npx playwright install --only-shell chromium && npm test
 
 # image needs only Docker: Node and Go run inside the build.
 image:

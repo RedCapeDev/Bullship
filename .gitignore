@@ -1,6 +1,8 @@
 /bullship
 *.db*
 web/node_modules
+e2e/node_modules
+e2e/test-results
 web/dist/*
 !web/dist/.gitkeep
 .omc

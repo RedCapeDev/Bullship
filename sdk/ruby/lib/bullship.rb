@@ -1,25 +1,31 @@
 require "base64"
 require "json"
 require "net/http"
+require "securerandom"
 require "thread"
 require "timeout"
 require "uri"
+require_relative "bullship/experiments"
 
 module Bullship
   class Client
+    VERSION = "0.3.0"
     MAX_EVENT_BYTES = 16 * 1024 * 1024
 
-    def initialize(url:, key:, env:, context: {}, reconnect_max: 30, idle_timeout: 50, on_change: nil, on_error: nil)
+    def initialize(url:, key:, env:, context: {}, reconnect_max: 30, idle_timeout: 50, experiments: false, on_change: nil, on_error: nil)
       parsed = URI.parse(url)
       raise ArgumentError, "url must be an absolute http(s) base URL" unless %w[http https].include?(parsed.scheme) && parsed.host && !parsed.query && !parsed.fragment
       raise ArgumentError, "key and env are required" if [key, env].any?(&:empty?)
       raise ArgumentError, "context must be a JSON object" unless context.is_a?(Hash)
-      raise ArgumentError, "context exceeds the 8 KiB limit" if JSON.generate(context).bytesize > 8 * 1024
+
+      context_json = JSON.generate(context)
+      raise ArgumentError, "context exceeds the 8 KiB limit" if context_json.bytesize > 8 * 1024
 
       @url = url.sub(%r{/+$}, "")
       @key = key
       @env = env
-      @context = context
+      @context = Base64.strict_encode64(context_json)
+      @instance = SecureRandom.hex(8)
       @reconnect_max = [reconnect_max.to_f, 0.01].max
       @idle_timeout = [idle_timeout.to_f, 0.1].max
       @on_change = on_change
@@ -29,8 +35,10 @@ module Bullship
       @closed = false
       @permanent_error = nil
       @attempt = 0
+      @retry_after = 0
       @mutex = Mutex.new
       @condition = ConditionVariable.new
+      @reporter = experiments ? experiment_reporter : nil
       @worker = Thread.new { run }
       @worker.name = "bullship-sdk" if @worker.respond_to?(:name=)
     end
@@ -53,27 +61,52 @@ module Bullship
     end
 
     def get_value(key, fallback = nil)
-      @mutex.synchronize { @values.fetch(key, fallback) }
+      @mutex.synchronize do
+        @reporter&.expose(key)
+        @values.fetch(key, fallback)
+      end
+    end
+
+    def track(metric, value = 1)
+      @reporter&.track(metric.to_s, value)
     end
 
     def close
+      @reporter&.stop
       @mutex.synchronize { @closed = true }
+      unless Thread.current == @worker
+        @worker.kill
+        @worker.join(2)
+      end
+      @reporter&.join
       @worker.kill
-      @worker.join(2)
     end
 
     private
 
+    def experiment_reporter
+      ExperimentReporter.new(
+        url: @url,
+        headers: identity.merge("Authorization" => "Bearer #{@key}"),
+        report: ->(error) { report(error, "experiment events failed") }
+      )
+    end
+
+    def identity
+      { "User-Agent" => "bullship-ruby/#{VERSION}", "X-Bullship-Instance" => @instance }
+    end
+
     def run
-      path = "/api/environments/#{URI::DEFAULT_PARSER.escape(@env)}/stream"
-      context = Base64.strict_encode64(JSON.generate(@context))
+      path = "/api/environments/#{URI.encode_www_form_component(@env).gsub("+", "%20")}/stream"
       until closed?
         begin
           uri = URI("#{@url}#{path}")
           request = Net::HTTP::Get.new(uri)
           request["Accept"] = "text/event-stream"
           request["Authorization"] = "Bearer #{@key}"
-          request["Bullship-Context"] = context
+          request["Bullship-Context"] = @context
+          identity.each { |name, value| request[name] = value }
+          request["Bullship-Experiments"] = "1" if @reporter
           http = Net::HTTP.new(uri.host, uri.port)
           http.use_ssl = uri.scheme == "https"
           http.open_timeout = 10
@@ -90,7 +123,10 @@ module Bullship
                 permanent = true
                 next
               end
-              raise IOError, "bullship: stream returned #{response.code}" unless response.code.to_i == 200
+              unless response.code.to_i == 200
+                @retry_after = seconds(response["Retry-After"])
+                raise IOError, "bullship: stream returned #{response.code}"
+              end
 
               consume(response)
             end
@@ -101,13 +137,18 @@ module Bullship
           report(error)
         end
         ceiling = [@reconnect_max, 2**[@attempt, 16].min].min
-        sleep(rand * ceiling)
+        sleep(@retry_after + rand * ceiling)
+        @retry_after = 0
         @attempt += 1
       end
     end
 
-    def report(error)
-      return warn("Bullship stream reconnecting: #{error.message}") unless @on_error
+    def seconds(header)
+      header.to_s.match?(/\A\d{1,9}\z/) ? [header.to_i, @reconnect_max].min : 0
+    end
+
+    def report(error, problem = "stream reconnecting")
+      return warn("Bullship #{problem}: #{error.message}") unless @on_error
 
       @on_error.call(error)
     rescue StandardError => callback_error
@@ -119,6 +160,7 @@ module Bullship
       data = []
       size = 0
       buffer = +""
+      assignments = {}
       response.read_body do |chunk|
         buffer << chunk
         while (newline = buffer.index("\n"))
@@ -128,7 +170,12 @@ module Bullship
 
           line = line.chomp
           if line.empty?
-            apply(data.join("\n")) if event == "flags" && !data.empty?
+            if event == "flags" && !data.empty?
+              apply(data.join("\n"), assignments)
+              assignments = {}
+            elsif event == "experiments" && !data.empty? && @reporter
+              assignments = parse_assignments(data.join("\n"))
+            end
             event = ""
             data = []
             size = 0
@@ -142,7 +189,18 @@ module Bullship
       end
     end
 
-    def apply(json)
+    def parse_assignments(json)
+      assignments = JSON.parse(json)
+      valid = assignments.is_a?(Hash) && assignments.each_value.all? do |assignment|
+        assignment.is_a?(Hash) && assignment["experiment"].is_a?(String) && assignment["unit"].is_a?(String) &&
+          assignment["variant"].is_a?(Integer) && assignment["metrics"].is_a?(Array)
+      end
+      raise JSON::ParserError, "experiments event must map flags to assignments" unless valid
+
+      assignments
+    end
+
+    def apply(json, assignments)
       next_values = JSON.parse(json)
       raise JSON::ParserError, "flags event must be a JSON object" unless next_values.is_a?(Hash)
 
@@ -150,6 +208,7 @@ module Bullship
       changed = @mutex.synchronize do
         changed = !@received || @values != next_values
         @values = next_values
+        @reporter&.assign(assignments)
         @received = true
         @condition.broadcast
         changed

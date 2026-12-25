@@ -1,6 +1,6 @@
 {
   "name": "@bullship/sdk",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Bullship feature flag SDK (remote evaluation over the flag stream)",
   "license": "Apache-2.0",
   "repository": { "type": "git", "url": "git+https://github.com/RedCapeDev/Bullship.git", "directory": "sdk/js" },
@@ -20,7 +20,7 @@
   },
   "devDependencies": {
     "@types/node": "^26.6.12",
-    "typescript": "~7.0.2",
+    "typescript": "~7.1.2",
     "vitest": "^5.1.2"
   }
 }

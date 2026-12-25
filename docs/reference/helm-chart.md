@@ -5,11 +5,11 @@ description: Every value of the Bullship Helm chart with its type, default and e
 
 # Helm chart
 
-The Bullship Helm chart is `oci://ghcr.io/redcapedev/charts/bullship`, version `0.2.0`. It needs Kubernetes 1.25 or later. Its source is `charts/bullship/`. The file `values.schema.json` rejects unknown keys at the top level and in most objects.
+The Bullship Helm chart is `oci://ghcr.io/redcapedev/charts/bullship`, version `0.3.0`. It needs Kubernetes 1.25 or later. Its source is `charts/bullship/`. The file `values.schema.json` rejects unknown keys at the top level and in most objects.
 
 ```bash
 helm install bullship oci://ghcr.io/redcapedev/charts/bullship \
-  --version 0.2.0 --set auth.existingSecret=bullship-admin
+  --version 0.3.0 --set auth.existingSecret=bullship-admin
 ```
 
 ## Objects the chart creates
@@ -72,7 +72,7 @@ kubectl rollout restart statefulset/bullship
 | `corsOrigins` | list of strings | `[]` | Sets `BULLSHIP_CORS_ORIGINS`. |
 | `streams.max` | integer, 0 or more | `1000` | Sets `BULLSHIP_MAX_STREAMS`. `0` means no cap. |
 
-A stream costs about 40 KiB of memory, and about 190 KiB with the largest request the server accepts. A client key is public, so keep `streams.max` times 190 KiB under the memory limit.
+A stream costs about 40 KiB of memory, and about 190 KiB with the largest request the server accepts. A `/stream` client adds the size of its own flag values. Clients of `/config/stream` with the same projects share one copy of the config. A client key is public, so keep `streams.max` times 190 KiB under the memory limit.
 
 ## Persistence values
 

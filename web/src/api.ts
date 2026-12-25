@@ -3,7 +3,8 @@ export type Rollout = { percent: number; stickiness?: string }
 export type Variant = { value: unknown; weight: number }
 export type Rule = { conditions: Condition[]; segments?: string[]; value: unknown; rollout?: Rollout; variants?: Variant[] }
 export type State = { enabled: boolean; default: unknown; rules: Rule[]; version?: number }
-export type Change = { op: 'set_state' | 'clear_state'; flag: string; payload?: State; base_version: number }
+export type StateVersion = { id: number; at: string; actor_name: string; state: State | null }
+export type Change = { op: 'set_state' | 'clear_state'; flag: string; payload?: State; base_version: number; expected_version?: number }
 export type Approval = { user_id: number; at: string }
 export type ChangeRequest = {
   id: number
@@ -337,8 +338,8 @@ export function onUnauthorized(fn: () => void): () => void {
   return () => unauthListeners.delete(fn)
 }
 
-async function send(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<Response> {
-  const headers: Record<string, string> = {}
+async function send(method: string, path: string, body?: unknown, signal?: AbortSignal, extra?: Record<string, string>): Promise<Response> {
+  const headers: Record<string, string> = { ...extra }
   if (body !== undefined) {
     headers['Content-Type'] = 'application/json'
   }
@@ -385,11 +386,11 @@ export function quietly<T>(fn: () => T): T {
   }
 }
 
-async function call<T>(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
+async function call<T>(method: string, path: string, body?: unknown, signal?: AbortSignal, headers?: Record<string, string>): Promise<T> {
   const counted = !silent
   if (counted) track(1)
   try {
-    return (await (await send(method, path, body, signal)).json()) as T
+    return (await (await send(method, path, body, signal, headers)).json()) as T
   } finally {
     if (counted) track(-1)
   }
@@ -413,7 +414,12 @@ export const deleteEnv = async (key: string) => {
 }
 
 export const putState = (env: string, flag: string, st: State) =>
-  call<State>('PUT', `/api/environments/${encodeURIComponent(env)}/flags/${encodeURIComponent(flag)}`, st)
+  call<State>('PUT', `/api/environments/${encodeURIComponent(env)}/flags/${encodeURIComponent(flag)}`, st, undefined, {
+    'If-Match': `"${st.version ?? 0}"`,
+  })
+
+export const flagHistory = (env: string, flag: string, cursor?: number) =>
+  call<StateVersion[]>('GET', `/api/environments/${encodeURIComponent(env)}/flags/${encodeURIComponent(flag)}/history${qs({ cursor })}`)
 
 export const explainFlag = (env: string, flag: string, ctx: unknown) =>
   call<Explanation>('POST', `/api/environments/${encodeURIComponent(env)}/explain/${encodeURIComponent(flag)}`, ctx)
@@ -473,6 +479,7 @@ export const revokeKey = async (id: string) => {
 
 export const login = (email: string, password: string) =>
   call<{ id: number; email: string; name: string; root_role: string }>('POST', '/api/auth/login', { email, password })
+export const authMethods = () => call<{ oidc: boolean }>('GET', '/api/auth/methods')
 export const logout = () => call<{ ok: boolean }>('POST', '/api/auth/logout')
 export const me = () => call<{ id: string; name: string; root_role: string }>('GET', '/api/auth/me')
 

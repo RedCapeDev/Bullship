@@ -5,7 +5,7 @@ description: "Audit event fields, the full list of event types, filters, NDJSON 
 
 # Audit log
 
-Bullship records configuration changes as audit events in the SQLite database. A change and its event are written in one transaction, except for some pipeline events. Events never contain tokens, password hashes, key hashes, or webhook URLs and signing secrets. [Webhooks](webhooks.md) can send events to other systems.
+Bullship records configuration changes as audit events in the SQLite database. A change and its event are written in one transaction. The event of an approval step is written before the run continues. Events never contain tokens, password hashes, key hashes, or webhook URLs and signing secrets. [Webhooks](webhooks.md) can send events to other systems.
 
 ## Audit event fields
 

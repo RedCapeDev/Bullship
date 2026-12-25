@@ -7,11 +7,11 @@ import (
 	"regexp"
 )
 
-// Wrap with fmt.Errorf("%w: detail", ErrX); the HTTP layer maps them to 400/404/409.
 var (
-	ErrInvalid  = errors.New("invalid")
-	ErrNotFound = errors.New("not found")
-	ErrConflict = errors.New("conflict")
+	ErrInvalid            = errors.New("invalid")
+	ErrNotFound           = errors.New("not found")
+	ErrConflict           = errors.New("conflict")
+	ErrPreconditionFailed = errors.New("precondition failed")
 )
 
 var keyRE = regexp.MustCompile("^[a-z0-9._-]{1,64}$")

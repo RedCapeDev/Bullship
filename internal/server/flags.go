@@ -42,6 +42,7 @@ func (a *App) flagRoutes(mux *http.ServeMux) {
 		var body struct {
 			Description string `json:"description"`
 			Project     string `json:"project"`
+			Move        *bool  `json:"move"`
 		}
 		if err := decode(w, r, &body); err != nil {
 			reply(w, nil, err)
@@ -51,24 +52,36 @@ func (a *App) flagRoutes(mux *http.ServeMux) {
 		if d.Project == "" {
 			d.Project = "default"
 		}
-		if err := a.putFlag(r, d); err != nil {
+		if err := a.putFlag(r, d, body.Move == nil || *body.Move); err != nil {
 			reply(w, nil, err)
 			return
 		}
 		reply(w, d, nil)
 	})))
 	mux.Handle("DELETE /api/flags/{key}", admin(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if project, exists := a.store.FlagProject(r.PathValue("key")); exists {
-			if err := a.authorizeFlag(r, auth.PermFlagDelete, project, "", r.PathValue("key")); err != nil {
+		key := r.PathValue("key")
+		project, exists := a.store.FlagProject(key)
+		if exists {
+			if err := a.authorizeFlag(r, auth.PermFlagDelete, project, "", key); err != nil {
 				reply(w, nil, err)
 				return
 			}
 		}
-		reply(w, map[string]bool{"ok": true}, a.store.DeleteFlag(r.Context(), r.PathValue("key")))
+		err := a.withTx(r.Context(), func(tx *sql.Tx) error {
+			if current, ok := a.store.FlagProject(key); ok != exists || current != project {
+				return errFlagChanged(key)
+			}
+			return a.store.DeleteFlagTx(r.Context(), tx, key)
+		})
+		reply(w, map[string]bool{"ok": true}, err)
 	})))
 }
 
-func (a *App) putFlag(r *http.Request, d store.FlagDef) error {
+func errFlagChanged(key string) error {
+	return fmt.Errorf("%w: flag %s was created, moved or deleted at the same time", store.ErrConflict, key)
+}
+
+func (a *App) putFlag(r *http.Request, d store.FlagDef, mayMove bool) error {
 	var origin store.FlagOrigin
 	err := a.withTx(r.Context(), func(tx *sql.Tx) (err error) {
 		origin, err = a.store.FlagOriginTx(r.Context(), tx, d.Key)
@@ -85,13 +98,16 @@ func (a *App) putFlag(r *http.Request, d store.FlagDef) error {
 	if err != nil {
 		return err
 	}
+	if origin.Live && origin.Project != d.Project && !mayMove {
+		return fmt.Errorf("%w: flag %s is in project %s", store.ErrConflict, d.Key, origin.Project)
+	}
 	return a.withTx(r.Context(), func(tx *sql.Tx) error {
 		current, err := a.store.FlagOriginTx(r.Context(), tx, d.Key)
 		if err != nil {
 			return err
 		}
 		if current != origin {
-			return fmt.Errorf("%w: flag %s was created, moved or deleted at the same time", store.ErrConflict, d.Key)
+			return errFlagChanged(d.Key)
 		}
 		return a.store.PutFlagTx(r.Context(), tx, d)
 	})

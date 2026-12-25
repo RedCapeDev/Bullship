@@ -2,6 +2,7 @@ package pipeline
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -163,11 +164,13 @@ func (e *Engine) setFlag(ctx context.Context, s *stepRun, p map[string]any) erro
 			return err
 		}
 	}
-	if err := e.flags.PutState(ctx, env, key, st); err != nil {
-		return err
-	}
-	return e.repo.Record(context.Background(), Actor{Name: s.run.Actor}, "flag.set_by_pipeline", key,
-		map[string]any{"env": env, "enabled": enabled, "default": json.RawMessage(st.Default), "run": s.run.ID, "node": s.node.ID})
+	return e.flags.WithTx(ctx, func(tx *sql.Tx) error {
+		if err := e.flags.PutStateTx(ctx, tx, env, key, st); err != nil {
+			return err
+		}
+		return e.repo.record(ctx, tx, Actor{Name: s.run.Actor}, "flag.set_by_pipeline", key,
+			map[string]any{"env": env, "enabled": enabled, "default": json.RawMessage(st.Default), "run": s.run.ID, "node": s.node.ID})
+	})
 }
 
 func (e *Engine) flagGate(ctx context.Context, s *stepRun, p map[string]any) error {
@@ -342,11 +345,8 @@ func (e *Engine) promote(s *stepRun, p map[string]any) error {
 	if !slices.ContainsFunc(e.flags.Envs(), func(x store.Env) bool { return x.Key == env }) {
 		return fmt.Errorf("unknown environment %q", env)
 	}
-	bg := context.Background()
-	if err := e.repo.AddRelease(bg, Release{PipelineID: s.run.PipelineID, Env: env, Version: ver, RunID: s.run.ID}); err != nil {
-		return err
-	}
-	return e.repo.Record(bg, Actor{Name: s.run.Actor}, "release.promoted", s.run.PipelineID, map[string]any{"env": env, "version": ver, "run": s.run.ID})
+	rel := Release{PipelineID: s.run.PipelineID, Env: env, Version: ver, RunID: s.run.ID}
+	return e.repo.AddRelease(context.Background(), rel, Actor{Name: s.run.Actor})
 }
 
 func (e *Engine) rollback(ctx context.Context, s *stepRun, p map[string]any) (map[string]string, error) {

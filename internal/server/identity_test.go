@@ -5,8 +5,11 @@ import (
 	"net/http"
 	"net/http/cookiejar"
 	"net/url"
+	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/redcapedev/bullship/internal/config"
 )
 
 func TestPasswordLoginSessionLogout(t *testing.T) {
@@ -61,5 +64,36 @@ func TestPasswordLoginSessionLogout(t *testing.T) {
 	res.Body.Close()
 	if res.StatusCode == 200 {
 		t.Fatal("me succeeded after logout")
+	}
+}
+
+func TestLoginAnswersTooManyRequests(t *testing.T) {
+	_, srv := newTestApp(t)
+	for i := range 11 {
+		res, err := srv.Client().Post(srv.URL+"/api/auth/login", "application/json", strings.NewReader(`{"email":"u@example.com","password":"wrong password"}`))
+		mustNil(t, err)
+		body, _ := io.ReadAll(res.Body)
+		res.Body.Close()
+		if i < 10 {
+			if res.StatusCode != http.StatusUnauthorized {
+				t.Fatalf("attempt %d: %d %s", i, res.StatusCode, body)
+			}
+			continue
+		}
+		if seconds, err := strconv.Atoi(res.Header.Get("Retry-After")); res.StatusCode != http.StatusTooManyRequests || err != nil || seconds < 1 || seconds > 900 {
+			t.Fatalf("%d %s, Retry-After %q", res.StatusCode, body, res.Header.Get("Retry-After"))
+		}
+	}
+	if code, _ := do(t, srv, "GET", "/api/flags", ""); code != http.StatusOK {
+		t.Fatalf("admin token: %d", code)
+	}
+}
+
+func TestAuthMethods(t *testing.T) {
+	for issuer, want := range map[string]string{"": `{"oidc":false}`, "https://login.example.test": `{"oidc":true}`} {
+		_, srv := newTestApp(t, func(c *config.Config) { c.OIDIssuer = issuer })
+		if code, body := doAs(t, srv, "", "GET", "/api/auth/methods", ""); code != http.StatusOK || strings.TrimSpace(body) != want {
+			t.Errorf("issuer %q: %d %s, want %s", issuer, code, body, want)
+		}
 	}
 }

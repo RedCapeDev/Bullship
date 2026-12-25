@@ -5,7 +5,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"regexp"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/redcapedev/bullship/eval"
 	"github.com/redcapedev/bullship/internal/auth"
@@ -72,9 +75,19 @@ func (a *App) envRoutes(mux *http.ServeMux) {
 				return
 			}
 		}
-		err := a.withTx(r.Context(), func(tx *sql.Tx) error {
+		version, check, err := ifMatchVersion(r)
+		if err != nil {
+			reply(w, nil, err)
+			return
+		}
+		err = a.withTx(r.Context(), func(tx *sql.Tx) error {
 			if current, ok := a.store.FlagProject(key); ok != exists || current != project {
-				return fmt.Errorf("%w: flag %s was created, moved or deleted at the same time", store.ErrConflict, key)
+				return errFlagChanged(key)
+			}
+			if check {
+				if err := a.store.CheckStateVersion(env, key, version); err != nil {
+					return err
+				}
 			}
 			return a.store.PutStateTx(r.Context(), tx, env, key, *st)
 		})
@@ -89,6 +102,7 @@ func (a *App) envRoutes(mux *http.ServeMux) {
 		}
 		reply(w, stored, nil)
 	})))
+	mux.Handle("GET /api/environments/{env}/flags/{key}/history", admin(http.HandlerFunc(a.stateHistory)))
 	mux.Handle("POST /api/environments/{env}/evaluate/{key}", sdk(a.trackClient(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		env, key := r.PathValue("env"), r.PathValue("key")
 		if err := checkKeys(env, key); err != nil {
@@ -146,6 +160,60 @@ func (a *App) envRoutes(mux *http.ServeMux) {
 		}
 		reply(w, cfg, nil)
 	}))))
+}
+
+var stateTagRE = regexp.MustCompile(`^"([0-9]{1,18})"$`)
+
+func ifMatchVersion(r *http.Request) (version int64, set bool, err error) {
+	values := r.Header.Values("If-Match")
+	if len(values) == 0 {
+		return 0, false, nil
+	}
+	tag := stateTagRE.FindStringSubmatch(values[0])
+	if len(values) > 1 || tag == nil {
+		return 0, false, fmt.Errorf("%w: If-Match must be one flag state version in double quotes", store.ErrInvalid)
+	}
+	version, err = strconv.ParseInt(tag[1], 10, 64)
+	return version, true, err
+}
+
+const stateHistoryPage = 20
+
+type stateRecord struct {
+	ID        int64           `json:"id"`
+	At        time.Time       `json:"at"`
+	ActorName string          `json:"actor_name"`
+	State     json.RawMessage `json:"state"`
+}
+
+func (a *App) stateHistory(w http.ResponseWriter, r *http.Request) {
+	env, key := r.PathValue("env"), r.PathValue("key")
+	if err := checkKeys(env, key); err != nil {
+		reply(w, nil, err)
+		return
+	}
+	project, ok := a.store.FlagProject(key)
+	if !ok || !a.store.HasEnv(env) || a.requireVisible(r, project) != nil {
+		reply(w, nil, fmt.Errorf("%w: flag %s in environment %s", store.ErrNotFound, key, env))
+		return
+	}
+	cursor, err := parseAuditInt64(r.URL.Query().Get("cursor"), "cursor")
+	if err != nil {
+		reply(w, nil, err)
+		return
+	}
+	events, err := a.store.EventsContext(r.Context(), store.EventQuery{
+		Type: "state.updated", Project: project, Env: env, Flag: key, Cursor: cursor, Limit: stateHistoryPage,
+	})
+	if err != nil {
+		reply(w, nil, err)
+		return
+	}
+	out := make([]stateRecord, len(events))
+	for i, e := range events {
+		out[i] = stateRecord{ID: e.ID, At: e.At, ActorName: e.ActorName, State: e.Data}
+	}
+	reply(w, out, nil)
 }
 
 const maxExplainedActual = 1024

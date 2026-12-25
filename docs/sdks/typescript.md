@@ -9,7 +9,7 @@ The TypeScript SDK `@bullship/sdk` receives the flag values that the server eval
 
 ## Install the TypeScript SDK
 
-The package `@bullship/sdk` (version 0.2.0) is not published by the repository's workflows. Build it from a source checkout and install the directory:
+The package `@bullship/sdk` (version 0.3.0) is not published by the repository's workflows. Build it from a source checkout and install the directory:
 
 ```bash
 cd bullship/sdk/js
@@ -86,6 +86,7 @@ The package also exports the types `Options`, `Context` and `Storage`.
 ## TypeScript SDK reconnect behaviour
 
 - The wait is random between 0 and min(`reconnectMs`, min(1000, `reconnectMs`) times 2 to the power of the attempt). Received values reset the attempt.
+- The client follows no redirect. A redirect counts as a failed attempt.
 - On a failed response with `Retry-After`, the client adds that many seconds to the wait, capped at `reconnectMs`.
 - The client replaces a stream that sends nothing for `idleMs`.
 - An event longer than 16777216 characters drops the connection.

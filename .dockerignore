@@ -4,6 +4,7 @@
 .claude
 .omc
 docs
+e2e
 sdk
 charts
 Makefile
