@@ -69,7 +69,7 @@ var EventTypes = []string{
 	"segment.created", "segment.updated", "segment.deleted",
 	"setting.updated", "apikey.created", "apikey.revoked",
 	"user.created", "user.updated", "user.deleted",
-	"service_account.created", "service_account.deleted",
+	"service_account.created", "service_account.updated", "service_account.deleted",
 	"role.created", "role.updated", "role.deleted",
 	"group.created", "group.updated", "group.deleted", "access.updated",
 	"cr.settings", "cr.created", "cr.updated", "cr.submitted", "cr.approved", "cr.rejected", "cr.cancelled",

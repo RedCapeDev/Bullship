@@ -143,6 +143,44 @@ func TestRBACRoutePermissions(t *testing.T) {
 	}
 }
 
+func TestUpdateServiceAccount(t *testing.T) {
+	a, srv := newTestApp(t)
+	key, id := serviceAccountKey(t, a, "viewer")
+	serviceAccountKey(t, a, "editor")
+	viewer, _ := sessionToken(t, a, "viewer")
+	path := fmt.Sprintf("/api/service-accounts/%d", id)
+	if code, _ := doSession(t, srv, viewer, "PUT", path, `{"name":"x"}`); code != 403 {
+		t.Errorf("update as a viewer = %d", code)
+	}
+	for _, tc := range []struct {
+		path, body string
+		want       int
+	}{
+		{path, `{"root_role":"nope"}`, 400},
+		{path, `{"name":""}`, 400},
+		{path, `{"name":"SA-editor"}`, 409},
+		{"/api/service-accounts/999", `{"name":"x"}`, 404},
+		{"/api/service-accounts/x", `{"name":"x"}`, 400},
+		{path, `{"name":"SA-viewer"}`, 200},
+	} {
+		if code, body := do(t, srv, "PUT", tc.path, tc.body); code != tc.want {
+			t.Errorf("PUT %s %s: %d %s, want %d", tc.path, tc.body, code, body, tc.want)
+		}
+	}
+	if code, _ := doAs(t, srv, key, "PUT", "/api/flags/new", `{}`); code != 403 {
+		t.Errorf("create a flag as a viewer account = %d", code)
+	}
+	if code, body := do(t, srv, "PUT", path, `{"root_role":"editor"}`); code != 200 || !strings.Contains(body, `"name":"SA-viewer","root_role":"editor"`) {
+		t.Errorf("change the root role: %d %s", code, body)
+	}
+	if code, body := doAs(t, srv, key, "PUT", "/api/flags/new", `{}`); code != 200 {
+		t.Errorf("create a flag as an editor account: %d %s", code, body)
+	}
+	if _, body := do(t, srv, "GET", "/api/events?type=service_account.updated", ""); !strings.Contains(body, `"root_role":"viewer"`) || !strings.Contains(body, `"root_role":"editor"`) {
+		t.Errorf("audit event without before and after: %s", body)
+	}
+}
+
 func TestRBACGroupOIDCClaimSync(t *testing.T) {
 	a, _ := newTestApp(t)
 	u, err := a.authz.CreateUser(context.Background(), "oidc@example.test", "OIDC", "correct horse", "viewer")
@@ -241,6 +279,8 @@ func TestNobodyGrantsMoreThanTheyHold(t *testing.T) {
 
 		{"admin service account", "POST", "/api/service-accounts", `{"name":"x","root_role":"admin"}`, 403},
 		{"viewer service account", "POST", "/api/service-accounts", `{"name":"x","root_role":"viewer"}`, 200},
+		{"promote a service account", "PUT", fmt.Sprintf("/api/service-accounts/%d", viewerSA), `{"root_role":"admin"}`, 403},
+		{"rename a stronger service account", "PUT", fmt.Sprintf("/api/service-accounts/%d", adminSA), `{"name":"renamed","root_role":"admin"}`, 200},
 		{"key of an admin service account", "POST", keys(adminSA), `{"name":"k"}`, 403},
 		{"key of a service account with a stronger project role", "POST", keys(viewerSA), `{"name":"k"}`, 403},
 		{"key of an equal service account", "POST", keys(delegateSA), `{"name":"k"}`, 200},

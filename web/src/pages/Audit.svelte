@@ -12,7 +12,7 @@
     'segment.created', 'segment.updated', 'segment.deleted',
     'setting.updated', 'apikey.created', 'apikey.revoked',
     'user.created', 'user.updated', 'user.deleted',
-    'service_account.created', 'service_account.deleted',
+    'service_account.created', 'service_account.updated', 'service_account.deleted',
     'role.created', 'role.updated', 'role.deleted',
     'group.created', 'group.updated', 'group.deleted', 'access.updated',
     'pipeline.created', 'pipeline.saved', 'pipeline.deleted', 'run.started', 'run.finished',

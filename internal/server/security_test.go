@@ -140,6 +140,7 @@ func TestEveryAPIRouteRequiresAuth(t *testing.T) {
 		"PUT /api/environments/production/flags/x", "POST /api/environments/production/explain/x",
 		"GET /api/projects", "PUT /api/projects/x", "DELETE /api/projects/x",
 		"GET /api/api-keys", "POST /api/api-keys", "DELETE /api/api-keys/x",
+		"GET /api/service-accounts", "POST /api/service-accounts", "PUT /api/service-accounts/1", "DELETE /api/service-accounts/1", "POST /api/service-accounts/1/keys",
 		"GET /api/events",
 		"GET /api/code-references", "PUT /api/code-references/x", "DELETE /api/code-references/x", "GET /api/flags/x/code-references",
 	}
@@ -301,14 +302,16 @@ func TestRemovedAccessEndsOpenStreams(t *testing.T) {
 		}
 		wantStreamEnd(t, tc.name, bufio.NewReader(res.Body))
 	}
-	reader, _ := openSSE(t, srv, "/api/environments/production/config/stream", key)
-	if _, _, err := readEvent(t, reader); err != nil {
-		t.Fatal(err)
+	for _, tc := range []struct{ method, body string }{{"PUT", `{"root_role":"editor"}`}, {"DELETE", ""}} {
+		reader, _ := openSSE(t, srv, "/api/environments/production/config/stream", key)
+		if _, _, err := readEvent(t, reader); err != nil {
+			t.Fatal(err)
+		}
+		if code, body := do(t, srv, tc.method, fmt.Sprintf("/api/service-accounts/%d", accountID), tc.body); code != http.StatusOK {
+			t.Fatalf("%s the service account: %d %s", tc.method, code, body)
+		}
+		wantStreamEnd(t, tc.method+" service account", reader)
 	}
-	if code, body := do(t, srv, "DELETE", fmt.Sprintf("/api/service-accounts/%d", accountID), ""); code != http.StatusOK {
-		t.Fatalf("delete the service account: %d %s", code, body)
-	}
-	wantStreamEnd(t, "service account", reader)
 }
 
 func startApprovalRun(t *testing.T, srv *httptest.Server) string {

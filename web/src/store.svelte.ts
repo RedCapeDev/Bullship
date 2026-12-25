@@ -1,6 +1,6 @@
 import { listEnvs, listFlags, listKeys, listProjects, listSegments, type ApiKey, type Env, type FlagView, type Project, type Segment } from './api'
 
-export type Page = 'flags' | 'experiments' | 'segments' | 'playground' | 'projects' | 'environments' | 'change-requests' | 'insights' | 'release-templates' | 'signals' | 'webhooks' | 'apikeys' | 'roles' | 'pipelines' | 'runs' | 'releases' | 'audit' | 'monitoring'
+export type Page = 'flags' | 'experiments' | 'segments' | 'playground' | 'projects' | 'environments' | 'change-requests' | 'insights' | 'release-templates' | 'signals' | 'webhooks' | 'apikeys' | 'service-accounts' | 'roles' | 'pipelines' | 'runs' | 'releases' | 'audit' | 'monitoring'
 
 // Seeded by migration0. Toggles here ask for confirmation and the environment cannot be deleted from the UI.
 // ponytail: client-side guard only; move to a server-side `protected` column when more environments need it.
@@ -20,7 +20,7 @@ export function go(page: Page, create: typeof ui.create = '') {
   ui.experiment = ''
   ui.create = create
 }
-export const db = $state({ flags: [] as FlagView[], projects: [] as Project[], segments: [] as Segment[], envs: [] as Env[], keys: [] as ApiKey[], loaded: false })
+export const db = $state({ flags: [] as FlagView[], projects: [] as Project[], segments: [] as Segment[], envs: [] as Env[], keys: [] as ApiKey[], keysReadable: true, loaded: false })
 export const toast = $state({ msg: '', tone: 'on' as 'on' | 'off' | 'err' })
 
 export const errMsg = (e: unknown) => String(e instanceof Error ? e.message : e)
@@ -48,9 +48,11 @@ export async function refresh() {
     db.envs = e
     try {
       db.keys = (await listKeys()).filter((x) => !x.revoked_at)
+      db.keysReadable = true
     } catch (error) {
       if (!hasStatus(error, 403)) throw error
       db.keys = []
+      db.keysReadable = false
     }
   } catch (e) {
     notify(errMsg(e), 'err')
