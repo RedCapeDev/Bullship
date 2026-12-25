@@ -1,6 +1,8 @@
 package server
 
 import (
+	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/cookiejar"
@@ -9,7 +11,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/redcapedev/bullship/internal/auth"
 	"github.com/redcapedev/bullship/internal/config"
+	"github.com/redcapedev/bullship/internal/store"
 )
 
 func TestPasswordLoginSessionLogout(t *testing.T) {
@@ -86,6 +90,110 @@ func TestLoginAnswersTooManyRequests(t *testing.T) {
 	}
 	if code, _ := do(t, srv, "GET", "/api/flags", ""); code != http.StatusOK {
 		t.Fatalf("admin token: %d", code)
+	}
+}
+
+func TestChangeOwnPassword(t *testing.T) {
+	a, srv := newTestApp(t)
+	const first, second = "correct-horse-battery", "another-horse-battery"
+	viewer, id := newUser(t, a, "viewer@example.com", "viewer")
+	other, _, err := a.authz.Login(bg, "viewer@example.com", first, "127.0.0.1", "other")
+	mustNil(t, err)
+	bystander, _ := newUser(t, a, "bystander@example.com", "viewer")
+	change := func(session, current, next string) (int, string) {
+		return doUser(t, srv, session, "POST", "/api/auth/password", fmt.Sprintf(`{"current_password":%q,"new_password":%q}`, current, next))
+	}
+	for name, tt := range map[string]struct {
+		current, next string
+		want          int
+	}{
+		"wrong current password": {"wrong password", second, 403},
+		"short new password":     {first, "short", 400},
+	} {
+		if code, body := change(viewer, tt.current, tt.next); code != tt.want {
+			t.Errorf("%s: %d %s, want %d", name, code, body, tt.want)
+		}
+	}
+	if code, body := do(t, srv, "POST", "/api/auth/password", `{"current_password":"`+first+`","new_password":"`+second+`"}`); code != 403 {
+		t.Errorf("admin key: %d %s, want 403", code, body)
+	}
+	if code, _ := doUser(t, srv, other, "GET", "/api/flags", ""); code != 200 {
+		t.Fatalf("a refused change ended a session: %d", code)
+	}
+	stream, cancel := openSSE(t, srv, "/api/environments/production/config/stream", testAdminToken)
+	defer cancel()
+	if ev, _, err := readEvent(t, stream); err != nil || ev != "config" {
+		t.Fatalf("stream: %q %v", ev, err)
+	}
+
+	req, err := http.NewRequest("POST", srv.URL+"/api/auth/password", strings.NewReader(`{"current_password":"`+first+`","new_password":"`+second+`"}`))
+	mustNil(t, err)
+	req.AddCookie(&http.Cookie{Name: sessionCookie, Value: viewer})
+	res, err := srv.Client().Do(req)
+	mustNil(t, err)
+	res.Body.Close()
+	if res.StatusCode != 200 || len(res.Cookies()) != 1 {
+		t.Fatalf("change: %d, cookies %v", res.StatusCode, res.Cookies())
+	}
+	put(t, srv, "/api/flags/after", `{}`)
+	if ev, _, err := readEvent(t, stream); err != nil || ev != "config" {
+		t.Errorf("a viewer's new password ended an SDK stream: %q %v", ev, err)
+	}
+	for name, tt := range map[string]struct {
+		session string
+		want    int
+	}{
+		"new session": {res.Cookies()[0].Value, 200}, "old session": {viewer, 401}, "other session": {other, 401}, "other user": {bystander, 200},
+	} {
+		if code, _ := doUser(t, srv, tt.session, "GET", "/api/flags", ""); code != tt.want {
+			t.Errorf("%s: %d, want %d", name, code, tt.want)
+		}
+	}
+	if _, _, err := a.authz.Login(bg, "viewer@example.com", first, "127.0.0.1", ""); !errors.Is(err, auth.ErrUnauthorized) {
+		t.Errorf("the old password still works: %v", err)
+	}
+	if _, u, err := a.authz.Login(bg, "viewer@example.com", second, "127.0.0.1", ""); err != nil || u.ID != id || u.RootRole != "viewer" {
+		t.Errorf("sign in with the new password: %+v %v", u, err)
+	}
+	events, err := a.store.Events(store.EventQuery{Type: "user.updated"})
+	if err != nil || len(events) != 1 || events[0].Target != "viewer@example.com" {
+		t.Errorf("audit events: %+v %v", events, err)
+	}
+}
+
+func TestChangeOwnPasswordIsThrottled(t *testing.T) {
+	a, srv := newTestApp(t)
+	session, _ := newUser(t, a, "u@example.com", "viewer")
+	body := func(current string) string {
+		return `{"current_password":"` + current + `","new_password":"another-horse-battery"}`
+	}
+	for i := range 10 {
+		if code, out := doUser(t, srv, session, "POST", "/api/auth/password", body("wrong password")); code != 403 {
+			t.Fatalf("attempt %d: %d %s", i, code, out)
+		}
+	}
+	if code, out := doUser(t, srv, session, "POST", "/api/auth/password", body("correct-horse-battery")); code != 429 {
+		t.Fatalf("after 10 wrong passwords: %d %s, want 429", code, out)
+	}
+	failed := 0
+	for _, e := range a.authz.LoginEvents(100) {
+		if !e.OK && e.Reason == "wrong current password" && e.Email == "u@example.com" {
+			failed++
+		}
+	}
+	if failed != 10 {
+		t.Fatalf("%d wrong passwords in the sign-in history, want 10", failed)
+	}
+}
+
+func TestChangeOwnPasswordNeedsAPassword(t *testing.T) {
+	a, srv := newTestApp(t)
+	u, err := a.authz.CreateUser(bg, "sso@example.com", "SSO", "", "viewer")
+	mustNil(t, err)
+	session, err := a.authz.CreateSession(bg, u.ID, "127.0.0.1", "test")
+	mustNil(t, err)
+	if code, out := doUser(t, srv, session, "POST", "/api/auth/password", `{"current_password":"","new_password":"another-horse-battery"}`); code != 400 || !strings.Contains(out, "no password") {
+		t.Fatalf("%d %s, want 400", code, out)
 	}
 }
 

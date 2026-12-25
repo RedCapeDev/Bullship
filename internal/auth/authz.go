@@ -221,6 +221,20 @@ func (z *Authz) loadSessions() error {
 	return rows.Err()
 }
 
+func validPassword(password string) error {
+	if len(password) < 8 || len(password) > 72 {
+		return fmt.Errorf("%w: password must be 8-72 bytes", storeErrInvalid)
+	}
+	return nil
+}
+
+func hashPassword(password string) ([]byte, error) {
+	if err := validPassword(password); err != nil {
+		return nil, err
+	}
+	return bcrypt.GenerateFromPassword([]byte(password), bcryptCost)
+}
+
 func (z *Authz) CreateUser(ctx context.Context, email, name, password, rootRole string) (User, error) {
 	email = strings.ToLower(strings.TrimSpace(email))
 	if _, err := mail.ParseAddress(email); err != nil || !strings.Contains(email, "@") {
@@ -231,10 +245,7 @@ func (z *Authz) CreateUser(ctx context.Context, email, name, password, rootRole 
 	}
 	var hash *string
 	if password != "" {
-		if len(password) < 8 || len(password) > 72 {
-			return User{}, fmt.Errorf("%w: password must be 8-72 bytes", storeErrInvalid)
-		}
-		b, err := bcrypt.GenerateFromPassword([]byte(password), bcryptCost)
+		b, err := hashPassword(password)
 		if err != nil {
 			return User{}, err
 		}
@@ -335,10 +346,7 @@ func (z *Authz) UpdateUser(ctx context.Context, id int64, u UserUpdate) (User, e
 		}
 	}
 	if u.Password != nil {
-		if len(*u.Password) < 8 || len(*u.Password) > 72 {
-			return User{}, fmt.Errorf("%w: password must be 8-72 bytes", storeErrInvalid)
-		}
-		hash, err := bcrypt.GenerateFromPassword([]byte(*u.Password), bcryptCost)
+		hash, err := hashPassword(*u.Password)
 		if err != nil {
 			return User{}, err
 		}
@@ -727,23 +735,22 @@ func (z *Authz) dropSessionsLocked(userID int64) {
 	}
 }
 
-func (z *Authz) Login(ctx context.Context, email, password, ip, userAgent string) (string, User, error) {
-	email = strings.ToLower(strings.TrimSpace(email))
-	network := loginNetwork(ip)
+var errWrongPassword = errors.New("wrong password")
+
+func (z *Authz) checkPassword(ctx context.Context, email, password, network string) (User, error) {
 	leave, err := z.throttle.enter(network)
 	if err != nil {
-		return "", User{}, err
+		return User{}, err
 	}
 	defer leave()
 	select {
 	case z.passwordChecks <- struct{}{}:
 		defer func() { <-z.passwordChecks }()
 	case <-ctx.Done():
-		return "", User{}, ctx.Err()
+		return User{}, ctx.Err()
 	}
-	attempts := loginKey(email, network)
-	if err := z.throttle.attempt(attempts, z.now()); err != nil {
-		return "", User{}, err
+	if err := z.throttle.attempt(loginKey(email, network), z.now()); err != nil {
+		return User{}, err
 	}
 	var u User
 	z.mu.RLock()
@@ -752,43 +759,139 @@ func (z *Authz) Login(ctx context.Context, email, password, ip, userAgent string
 		u = *known
 	}
 	z.mu.RUnlock()
-	var userID *int64
-	if exists {
-		userID = &u.ID
-	}
 	hash, usable := u.passwordHash, exists && !u.Disabled && len(u.passwordHash) > 0
 	if !usable {
 		if hash, err = z.unusableHash(); err != nil {
-			return "", User{}, err
+			return User{}, err
 		}
 	}
 	if bcrypt.CompareHashAndPassword(hash, []byte(password)) != nil || !usable {
+		return u, errWrongPassword
+	}
+	return u, nil
+}
+
+func (z *Authz) Login(ctx context.Context, email, password, ip, userAgent string) (string, User, error) {
+	email = strings.ToLower(strings.TrimSpace(email))
+	network := loginNetwork(ip)
+	u, err := z.checkPassword(ctx, email, password, network)
+	var userID *int64
+	if u.ID != 0 {
+		userID = &u.ID
+	}
+	if errors.Is(err, errWrongPassword) {
 		const generic = "invalid email or password"
 		z.recordLogin(ctx, email, userID, "password", false, generic, ip, userAgent)
 		return "", User{}, fmt.Errorf("%w: %s", ErrUnauthorized, generic)
+	}
+	if err != nil {
+		return "", User{}, err
 	}
 	token, err := z.createSession(ctx, u.ID, u.passwordHash, ip, userAgent)
 	if err != nil {
 		return "", User{}, err
 	}
-	z.throttle.clear(attempts)
+	z.throttle.clear(loginKey(email, network))
 	z.recordLogin(ctx, email, userID, "password", true, "", ip, userAgent)
 	return token, u, nil
+}
+
+func (z *Authz) ChangePassword(ctx context.Context, userID int64, current, next, ip, userAgent string) (string, error) {
+	if err := validPassword(next); err != nil {
+		return "", err
+	}
+	z.mu.RLock()
+	known, ok := z.usersByID[userID]
+	var u User
+	if ok {
+		u = *known
+	}
+	z.mu.RUnlock()
+	if len(u.passwordHash) == 0 {
+		return "", fmt.Errorf("%w: this account has no password", storeErrInvalid)
+	}
+	network := loginNetwork(ip)
+	u, err := z.checkPassword(ctx, u.Email, current, network)
+	if errors.Is(err, errWrongPassword) {
+		z.recordLogin(ctx, u.Email, &userID, "password", false, "wrong current password", ip, userAgent)
+		return "", fmt.Errorf("%w: the current password is wrong", ErrForbidden)
+	}
+	if err != nil {
+		return "", err
+	}
+	hash, err := hashPassword(next)
+	if err != nil {
+		return "", err
+	}
+	token, s, err := z.newSession(u.ID, ip, userAgent)
+	if err != nil {
+		return "", err
+	}
+	if err := z.replacePassword(ctx, u, hash, s); err != nil {
+		return "", err
+	}
+	z.throttle.clear(loginKey(u.Email, network))
+	return token, nil
+}
+
+func (z *Authz) replacePassword(ctx context.Context, checked User, hash []byte, s session) error {
+	z.mu.Lock()
+	defer z.mu.Unlock()
+	cur, ok := z.usersByID[checked.ID]
+	if !ok || cur.Disabled || !bytes.Equal(cur.passwordHash, checked.passwordHash) {
+		return fmt.Errorf("%w: the account changed in the meantime", storeErrConflict)
+	}
+	data, err := json.Marshal(*cur)
+	if err != nil {
+		return err
+	}
+	if err := audit.WithTx(ctx, z.db, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, `UPDATE users SET password_hash=? WHERE id=?`, string(hash), cur.ID); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM sessions WHERE user_id=?`, cur.ID); err != nil {
+			return err
+		}
+		if err := insertSession(ctx, tx, s); err != nil {
+			return err
+		}
+		return audit.Record(ctx, tx, audit.Event{Type: "user.updated", Target: cur.Email, Before: data, Data: data})
+	}); err != nil {
+		return err
+	}
+	cur.passwordHash = hash
+	z.dropSessionsLocked(cur.ID)
+	z.sessions[s.TokenHash] = s
+	return nil
 }
 
 func (z *Authz) CreateSession(ctx context.Context, userID int64, ip, userAgent string) (string, error) {
 	return z.createSession(ctx, userID, nil, ip, userAgent)
 }
 
-func (z *Authz) createSession(ctx context.Context, userID int64, checkedHash []byte, ip, userAgent string) (string, error) {
+func (z *Authz) newSession(userID int64, ip, userAgent string) (string, session, error) {
 	random := make([]byte, 32)
 	if _, err := rand.Read(random); err != nil {
-		return "", err
+		return "", session{}, err
 	}
 	token := hex.EncodeToString(random)
 	sum := sha256.Sum256([]byte(token))
-	hash := hex.EncodeToString(sum[:])
-	expires := z.now().Add(12 * time.Hour)
+	return token, session{TokenHash: hex.EncodeToString(sum[:]), UserID: userID, ExpiresAt: z.now().Add(12 * time.Hour), IP: ip, UserAgent: userAgent}, nil
+}
+
+func insertSession(ctx context.Context, db interface {
+	ExecContext(context.Context, string, ...any) (sql.Result, error)
+}, s session) error {
+	_, err := db.ExecContext(ctx, `INSERT INTO sessions(token_hash,user_id,expires_at,ip,user_agent) VALUES(?,?,?,?,?)`,
+		s.TokenHash, s.UserID, s.ExpiresAt.UnixMilli(), s.IP, s.UserAgent)
+	return err
+}
+
+func (z *Authz) createSession(ctx context.Context, userID int64, checkedHash []byte, ip, userAgent string) (string, error) {
+	token, s, err := z.newSession(userID, ip, userAgent)
+	if err != nil {
+		return "", err
+	}
 	z.mu.Lock()
 	defer z.mu.Unlock()
 	u, ok := z.usersByID[userID]
@@ -798,11 +901,10 @@ func (z *Authz) createSession(ctx context.Context, userID int64, checkedHash []b
 	if checkedHash != nil && !bytes.Equal(checkedHash, u.passwordHash) {
 		return "", fmt.Errorf("%w: the password changed during sign-in", ErrUnauthorized)
 	}
-	if _, err := z.db.ExecContext(ctx, `INSERT INTO sessions(token_hash,user_id,expires_at,ip,user_agent) VALUES(?,?,?,?,?)`,
-		hash, userID, expires.UnixMilli(), ip, userAgent); err != nil {
+	if err := insertSession(ctx, z.db, s); err != nil {
 		return "", err
 	}
-	z.sessions[hash] = session{TokenHash: hash, UserID: userID, ExpiresAt: expires, IP: ip, UserAgent: userAgent}
+	z.sessions[s.TokenHash] = s
 	return token, nil
 }
 

@@ -135,6 +135,7 @@ func TestEveryAPIRouteRequiresAuth(t *testing.T) {
 	server := mkKey(t, srv, `{"name":"s","type":"server","env":"production"}`)
 	client := mkKey(t, srv, `{"name":"c","type":"client","env":"production"}`)
 	adminRoutes := []string{
+		"POST /api/auth/password",
 		"GET /api/flags", "PUT /api/flags/x", "DELETE /api/flags/x",
 		"GET /api/environments", "PUT /api/environments/x", "DELETE /api/environments/x",
 		"PUT /api/environments/production/flags/x", "POST /api/environments/production/explain/x", "GET /api/environments/production/flags/x/history",

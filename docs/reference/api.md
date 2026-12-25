@@ -137,6 +137,7 @@ Every response except `/livez`, `/readyz` and the metrics listener has these hea
 | `POST /api/auth/setup` | Setup token | [Access control](../guides/access-control.md) |
 | `POST /api/auth/login` | None | [Access control](../guides/access-control.md) |
 | `POST /api/auth/logout` | None | [Access control](../guides/access-control.md) |
+| `POST /api/auth/password` | A signed-in user | [Access control](../guides/access-control.md#change-your-own-password) |
 | `GET /api/auth/me` | Any credential | [Access control](../guides/access-control.md) |
 | `GET /api/auth/methods` | None | [Access control](../guides/access-control.md) |
 | `GET /api/auth/oidc/start` | None | [Access control](../guides/access-control.md) |
